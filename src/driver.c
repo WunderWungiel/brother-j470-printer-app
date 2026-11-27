@@ -119,7 +119,8 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
   d->raster_types = PAPPL_PWG_RASTER_TYPE_SRGB_8 | PAPPL_PWG_RASTER_TYPE_SGRAY_8;
   d->color_supported = PAPPL_COLOR_MODE_AUTO | PAPPL_COLOR_MODE_COLOR |
                        PAPPL_COLOR_MODE_MONOCHROME;
-  d->color_default = PAPPL_COLOR_MODE_AUTO;
+  // Matches the device. CUPS turns "auto" into a *Gray default queue.
+  d->color_default = PAPPL_COLOR_MODE_COLOR;
   d->sides_supported = PAPPL_SIDES_ONE_SIDED | PAPPL_SIDES_TWO_SIDED_LONG_EDGE |
                        PAPPL_SIDES_TWO_SIDED_SHORT_EDGE;
   d->sides_default = PAPPL_SIDES_ONE_SIDED;

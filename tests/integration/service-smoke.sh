@@ -91,6 +91,10 @@ grep -q 'printer-make-and-model (textWithoutLanguage) = Brother MFC-J470DW$' <<<
   fail "printer-make-and-model is not 'Brother MFC-J470DW'"
 grep 'document-format-supported' <<<"$ATTRS" | grep -q 'image/pwg-raster' ||
   fail "document-format-supported lacks image/pwg-raster"
+# CUPS's "everywhere" PPD turns print-color-mode-default=auto into *Gray, so
+# every CUPS job would print grey. The device itself defaults to color.
+grep -q 'print-color-mode-default (keyword) = color$' <<<"$ATTRS" ||
+  fail "print-color-mode-default is not 'color' (CUPS would default to Gray)"
 
 # 4. Print through to the fake.
 "$MKPWG" "$TMP/page.pwg"

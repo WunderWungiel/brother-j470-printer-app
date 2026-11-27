@@ -1,0 +1,11 @@
+[Unit]
+Description=Brother MFC-J470DW printer application (IPP Everywhere on localhost:8631)
+Documentation=file://@DOCDIR@/usage.md
+
+[Service]
+ExecStart=@BINDIR@/brother-j470 server
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

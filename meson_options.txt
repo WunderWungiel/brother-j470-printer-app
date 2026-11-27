@@ -1,2 +1,4 @@
 option('manual', type: 'boolean', value: false,
        description: 'Build manual tests that talk to the real printer')
+option('systemd_user_unit_dir', type: 'string', value: '',
+       description: 'Where to install the systemd user unit (default: <datadir>/systemd/user)')

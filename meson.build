@@ -46,3 +46,21 @@ if get_option('manual')
   executable('status_live', 'tests/manual/status_live.c',
     dependencies: libbrj_dep)
 endif
+
+# systemd --user unit. <datadir>/systemd/user is on the user manager's search
+# path for /usr, /usr/local and ~/.local prefixes alike (<prefix>/lib is not
+# for ~/.local).
+unit_dir = get_option('systemd_user_unit_dir')
+if unit_dir == ''
+  unit_dir = get_option('prefix') / get_option('datadir') / 'systemd' / 'user'
+endif
+configure_file(
+  input: 'systemd/brother-j470.service.in',
+  output: 'brother-j470.service',
+  configuration: {
+    'BINDIR': get_option('prefix') / get_option('bindir'),
+    'DOCDIR': get_option('prefix') / get_option('datadir') / 'doc' / 'brother-j470',
+  },
+  install: true,
+  install_dir: unit_dir)
+install_data('docs/usage.md', install_dir: get_option('datadir') / 'doc' / 'brother-j470')
