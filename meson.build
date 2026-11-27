@@ -19,13 +19,14 @@ libbrj_dep = declare_dependency(
   dependencies: cups_dep)
 
 # The PAPPL service. PAPPL is needed only here, never by libbrj.
-if import('fs').exists('src/main.c')
-  pappl_dep = dependency('pappl', version: '>= 1.4')
-  executable('brother-j470',
-    'src/main.c',
-    dependencies: [libbrj_dep, pappl_dep],
-    install: true)
-endif
+pappl_dep = dependency('pappl', version: '>= 1.4')
+brother_j470 = executable('brother-j470',
+  'src/main.c',
+  'src/driver.c',
+  'src/system.c',
+  c_args: ['-DVERSION="' + meson.project_version() + '"'],
+  dependencies: [libbrj_dep, pappl_dep],
+  install: true)
 
 test_inc = include_directories('tests')
 foreach t : ['model', 'status', 'raster_util', 'passthru']
@@ -33,6 +34,13 @@ foreach t : ['model', 'status', 'raster_util', 'passthru']
     include_directories: test_inc,
     dependencies: libbrj_dep))
 endforeach
+
+mkpwg = executable('mkpwg', 'tests/integration/mkpwg.c',
+  dependencies: cups_dep)
+test('service-smoke', find_program('tests/integration/service-smoke.sh'),
+  args: [brother_j470, mkpwg],
+  depends: [brother_j470, mkpwg],
+  timeout: 90)
 
 if get_option('manual')
   executable('status_live', 'tests/manual/status_live.c',

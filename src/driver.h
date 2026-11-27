@@ -1,0 +1,40 @@
+// PAPPL driver for the MFC-J470DW: driver data from the libbrj model
+// table, raster callbacks onto brj_passthru_*, and device status refresh.
+#ifndef BRJ_SVC_DRIVER_H
+#define BRJ_SVC_DRIVER_H
+
+#include <pappl/pappl.h>
+
+#define BRJ_DRIVER_NAME "brother_mfcj470dw"
+
+// Device URI scheme of the printer. "brj-ipp://host:port/resource" names
+// the device's own IPP endpoint; opening it is a no-op because the
+// pass-through submits over IPP itself.
+#define BRJ_DEVICE_SCHEME "brj-ipp"
+
+extern pappl_pr_driver_t brj_drivers[1];
+
+// Where pass-through jobs spool (set by system.c before any job runs).
+extern char brj_passthru_spool_dir[1024];
+
+void brj_device_register_scheme(void);
+// Formats "brj-ipp://host:port/ipp/print" into buf.
+void brj_device_uri(char *buf, size_t bufsize, const char *host, int port);
+
+const char *brj_autoadd_cb(const char *device_info, const char *device_uri,
+                           const char *device_id, void *data);
+bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
+                   const char *device_uri, const char *device_id,
+                   pappl_pr_driver_data_t *driver_data, ipp_t **driver_attrs,
+                   void *data);
+
+// Queries every printer's device and updates supplies and reasons. Runs
+// in a background thread; a refresh already in flight is not doubled.
+void brj_status_refresh_async(pappl_system_t *system);
+// Timer callback form of brj_status_refresh_async (always returns true).
+bool brj_status_timer_cb(pappl_system_t *system, void *data);
+
+// Maps a comma-joined printer-state-reasons string onto PAPPL bits.
+pappl_preason_t brj_reasons_to_pappl(const char *reasons);
+
+#endif

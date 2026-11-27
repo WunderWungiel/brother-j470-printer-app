@@ -1,0 +1,373 @@
+// PAPPL driver for the MFC-J470DW (Phase 1: PWG pass-through).
+#include "driver.h"
+
+#include <brj.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+
+pappl_pr_driver_t brj_drivers[1] = {
+  { BRJ_DRIVER_NAME, "Brother MFC-J470DW", "MFG:Brother;MDL:MFC-J470DW;", NULL },
+};
+
+char brj_passthru_spool_dir[1024];
+
+// ---- device scheme -------------------------------------------------------
+
+static bool dev_open(pappl_device_t *device, const char *device_uri,
+                     const char *name) {
+  (void)device; (void)device_uri; (void)name;
+  return true;
+}
+
+static void dev_close(pappl_device_t *device) { (void)device; }
+
+static ssize_t dev_read(pappl_device_t *device, void *buffer, size_t bytes) {
+  (void)device; (void)buffer; (void)bytes;
+  return 0;
+}
+
+static ssize_t dev_write(pappl_device_t *device, const void *buffer,
+                         size_t bytes) {
+  (void)device; (void)buffer;
+  return (ssize_t)bytes;  // nothing is ever sent over the device
+}
+
+static bool dev_list(pappl_device_cb_t cb, void *data,
+                     pappl_deverror_cb_t err_cb, void *err_data) {
+  (void)err_cb; (void)err_data;
+  char uri[1024];
+  brj_device_uri(uri, sizeof(uri), "BRW2C337A54A224.local", 631);
+  cb("Brother MFC-J470DW (IPP pass-through)", uri,
+     "MFG:Brother;MDL:MFC-J470DW;", data);
+  return false;  // false = keep listing other schemes
+}
+
+void brj_device_register_scheme(void) {
+  papplDeviceAddScheme(BRJ_DEVICE_SCHEME, PAPPL_DEVTYPE_CUSTOM_NETWORK,
+                       dev_list, dev_open, dev_close, dev_read, dev_write,
+                       NULL, NULL);
+}
+
+void brj_device_uri(char *buf, size_t bufsize, const char *host, int port) {
+  httpAssembleURI(HTTP_URI_CODING_ALL, buf, (int)bufsize, BRJ_DEVICE_SCHEME,
+                  NULL, host, port, "/ipp/print");
+}
+
+// Splits a brj-ipp device URI into host, port and resource.
+static bool split_device_uri(const char *uri, char *host, size_t hostlen,
+                             int *port, char *resource, size_t reslen) {
+  char scheme[32], userpass[256];
+  if (!uri ||
+      httpSeparateURI(HTTP_URI_CODING_ALL, uri, scheme, sizeof(scheme),
+                      userpass, sizeof(userpass), host, (int)hostlen, port,
+                      resource, (int)reslen) < HTTP_URI_STATUS_OK ||
+      strcmp(scheme, BRJ_DEVICE_SCHEME) != 0)
+    return false;
+  if (*port <= 0)
+    *port = 631;
+  return true;
+}
+
+// ---- autoadd / driver data -----------------------------------------------
+
+const char *brj_autoadd_cb(const char *device_info, const char *device_uri,
+                           const char *device_id, void *data) {
+  (void)device_info; (void)device_uri; (void)data;
+  return device_id && strstr(device_id, "MDL:MFC-J470DW") ? BRJ_DRIVER_NAME
+                                                          : NULL;
+}
+
+static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *options,
+                      pappl_device_t *device);
+static bool rstartpage(pappl_job_t *job, pappl_pr_options_t *options,
+                       pappl_device_t *device, unsigned page);
+static bool rwriteline(pappl_job_t *job, pappl_pr_options_t *options,
+                       pappl_device_t *device, unsigned y,
+                       const unsigned char *line);
+static bool rendpage(pappl_job_t *job, pappl_pr_options_t *options,
+                     pappl_device_t *device, unsigned page);
+static bool rendjob(pappl_job_t *job, pappl_pr_options_t *options,
+                    pappl_device_t *device);
+static bool status_cb(pappl_printer_t *printer);
+
+bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
+                   const char *device_uri, const char *device_id,
+                   pappl_pr_driver_data_t *d, ipp_t **driver_attrs,
+                   void *data) {
+  (void)device_uri; (void)device_id; (void)driver_attrs; (void)data;
+  if (strcmp(driver_name, BRJ_DRIVER_NAME) != 0) {
+    papplLog(system, PAPPL_LOGLEVEL_ERROR, "Unknown driver '%s'.", driver_name);
+    return false;
+  }
+  const brj_model_t *m = brj_model_j470dw();
+
+  d->rstartjob_cb = rstartjob;
+  d->rstartpage_cb = rstartpage;
+  d->rwriteline_cb = rwriteline;
+  d->rendpage_cb = rendpage;
+  d->rendjob_cb = rendjob;
+  d->status_cb = status_cb;
+
+  snprintf(d->make_and_model, sizeof(d->make_and_model), "%s", m->make_and_model);
+  d->ppm = 33;        // device's pages-per-minute
+  d->ppm_color = 27;  // device's pages-per-minute-color
+  d->kind = PAPPL_KIND_DOCUMENT | PAPPL_KIND_PHOTO;
+  d->has_supplies = true;
+
+  d->raster_types = PAPPL_PWG_RASTER_TYPE_SRGB_8 | PAPPL_PWG_RASTER_TYPE_SGRAY_8;
+  d->color_supported = PAPPL_COLOR_MODE_AUTO | PAPPL_COLOR_MODE_COLOR |
+                       PAPPL_COLOR_MODE_MONOCHROME;
+  d->color_default = PAPPL_COLOR_MODE_AUTO;
+  d->sides_supported = PAPPL_SIDES_ONE_SIDED | PAPPL_SIDES_TWO_SIDED_LONG_EDGE |
+                       PAPPL_SIDES_TWO_SIDED_SHORT_EDGE;
+  d->sides_default = PAPPL_SIDES_ONE_SIDED;
+  d->duplex = PAPPL_DUPLEX_NORMAL;  // libbrj rotates back sides itself
+  d->quality_default = IPP_QUALITY_NORMAL;
+
+  d->num_resolution = 1;
+  d->x_resolution[0] = d->y_resolution[0] = 300;
+  d->x_default = d->y_default = 300;
+
+  d->left_right = m->margin_left;
+  d->bottom_top = m->margin_top;
+  d->borderless = false;
+  d->num_media = 0;
+  for (size_t i = 0; i < m->num_sizes && d->num_media < PAPPL_MAX_MEDIA; i++) {
+    d->media[d->num_media++] = m->sizes[i].pwg_name;
+    if (m->sizes[i].borderless)
+      d->borderless = true;
+  }
+  d->num_type = 0;
+  for (size_t i = 0; i < m->num_media_types && d->num_type < PAPPL_MAX_TYPE; i++)
+    d->type[d->num_type++] = m->media_types[i];
+
+  d->num_source = 1;
+  d->source[0] = "main";
+
+  const brj_media_size_t *a4 = brj_model_find_size(m, "iso_a4_210x297mm");
+  pappl_media_col_t *mc = &d->media_ready[0];
+  memset(mc, 0, sizeof(*mc));
+  snprintf(mc->size_name, sizeof(mc->size_name), "%s", a4->pwg_name);
+  mc->size_width = a4->width;
+  mc->size_length = a4->length;
+  mc->left_margin = m->margin_left;
+  mc->right_margin = m->margin_right;
+  mc->top_margin = m->margin_top;
+  mc->bottom_margin = m->margin_bottom;
+  snprintf(mc->source, sizeof(mc->source), "main");
+  snprintf(mc->type, sizeof(mc->type), "stationery");
+  d->media_default = *mc;
+  return true;
+}
+
+// ---- raster callbacks -----------------------------------------------------
+
+static const char *sides_keyword(pappl_sides_t sides) {
+  switch (sides) {
+  case PAPPL_SIDES_TWO_SIDED_LONG_EDGE: return "two-sided-long-edge";
+  case PAPPL_SIDES_TWO_SIDED_SHORT_EDGE: return "two-sided-short-edge";
+  default: return "one-sided";
+  }
+}
+
+static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
+                      pappl_device_t *device) {
+  (void)device;
+  pappl_printer_t *printer = papplJobGetPrinter(job);
+  char host[256], resource[256];
+  int port;
+  if (!split_device_uri(papplPrinterGetDeviceURI(printer), host, sizeof(host),
+                        &port, resource, sizeof(resource))) {
+    papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Bad device URI '%s'.",
+                papplPrinterGetDeviceURI(printer));
+    return false;
+  }
+  brj_passthru_cfg_t cfg = {
+    .host = host, .port = port, .resource = resource,
+    .spool_dir = brj_passthru_spool_dir,
+    .max_attempts = 3, .retry_delay_ms = 10000,
+  };
+  brj_passthru_job_t pj = {
+    .job_name = papplJobGetName(job),
+    .user = papplJobGetUsername(job),
+    .media = o->media.size_name[0] ? o->media.size_name : NULL,
+    .media_type = o->media.type[0] ? o->media.type : NULL,
+    .sides = sides_keyword(o->sides),
+    .color_mode = o->header.cupsColorSpace == CUPS_CSPACE_SW ? "monochrome"
+                                                             : "color",
+    // The device supports only normal and high; PAPPL also offers draft.
+    .quality = o->print_quality == IPP_QUALITY_HIGH ? IPP_QUALITY_HIGH
+                                                     : IPP_QUALITY_NORMAL,
+    // PAPPL renders each copy as pages for formats it rasterizes itself
+    // (JPEG, PNG), but streams PWG raster input once: there the device
+    // must make the copies.
+    .copies = strcmp(papplJobGetFormat(job), "image/pwg-raster") == 0
+                ? o->copies : 1,
+  };
+  brj_passthru_t *p = brj_passthru_begin(&cfg, &pj);
+  if (!p) {
+    papplLogJob(job, PAPPL_LOGLEVEL_ERROR,
+                "Unable to create pass-through spool in '%s'.", cfg.spool_dir);
+    return false;
+  }
+  papplJobSetData(job, p);
+  papplLogJob(job, PAPPL_LOGLEVEL_INFO, "Passing through to ipp://%s:%d%s.",
+              host, port, resource);
+  return true;
+}
+
+static bool rstartpage(pappl_job_t *job, pappl_pr_options_t *o,
+                       pappl_device_t *device, unsigned page) {
+  (void)device;
+  brj_passthru_t *p = papplJobGetData(job);
+  // PAPPL counts pages from 0; libbrj from 1 (even = back side).
+  return p && brj_passthru_start_page(p, &o->header, page + 1);
+}
+
+static bool rwriteline(pappl_job_t *job, pappl_pr_options_t *o,
+                       pappl_device_t *device, unsigned y,
+                       const unsigned char *line) {
+  (void)o; (void)device;
+  brj_passthru_t *p = papplJobGetData(job);
+  return p && brj_passthru_write_line(p, y, line);
+}
+
+static bool rendpage(pappl_job_t *job, pappl_pr_options_t *o,
+                     pappl_device_t *device, unsigned page) {
+  (void)o; (void)device; (void)page;
+  brj_passthru_t *p = papplJobGetData(job);
+  return p && brj_passthru_end_page(p);
+}
+
+static bool rendjob(pappl_job_t *job, pappl_pr_options_t *o,
+                    pappl_device_t *device) {
+  (void)o; (void)device;
+  brj_passthru_t *p = papplJobGetData(job);
+  papplJobSetData(job, NULL);
+  if (!p)
+    return false;
+  if (papplJobIsCanceled(job)) {
+    brj_passthru_abort(p);
+    return true;
+  }
+  char err[512] = "";
+  if (!brj_passthru_finish(p, err, sizeof(err))) {
+    papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "%s", err);
+    return false;
+  }
+  return true;
+}
+
+// ---- status ---------------------------------------------------------------
+
+static bool has_prefix_token(const char *reasons, const char *prefix) {
+  size_t n = strlen(prefix);
+  for (const char *s = reasons; s && *s;) {
+    if (strncmp(s, prefix, n) == 0)
+      return true;
+    s = strchr(s, ',');
+    if (s)
+      s++;
+  }
+  return false;
+}
+
+pappl_preason_t brj_reasons_to_pappl(const char *reasons) {
+  pappl_preason_t r = PAPPL_PREASON_NONE;
+  if (has_prefix_token(reasons, "media-empty")) r |= PAPPL_PREASON_MEDIA_EMPTY;
+  if (has_prefix_token(reasons, "media-jam")) r |= PAPPL_PREASON_MEDIA_JAM;
+  if (has_prefix_token(reasons, "cover-open") ||
+      has_prefix_token(reasons, "door-open"))
+    r |= PAPPL_PREASON_COVER_OPEN;
+  if (has_prefix_token(reasons, "marker-supply-low"))
+    r |= PAPPL_PREASON_MARKER_SUPPLY_LOW;
+  if (has_prefix_token(reasons, "marker-supply-empty"))
+    r |= PAPPL_PREASON_MARKER_SUPPLY_EMPTY;
+  return r;
+}
+
+// Reasons this driver owns; everything else PAPPL manages itself.
+static const pappl_preason_t owned_reasons =
+  PAPPL_PREASON_OTHER | PAPPL_PREASON_MEDIA_EMPTY | PAPPL_PREASON_MEDIA_JAM |
+  PAPPL_PREASON_COVER_OPEN | PAPPL_PREASON_MARKER_SUPPLY_LOW |
+  PAPPL_PREASON_MARKER_SUPPLY_EMPTY;
+
+static void marker_to_supply(const brj_marker_t *mk, pappl_supply_t *s) {
+  static const struct { const char *name; pappl_supply_color_t color;
+                        const char *desc; } map[] = {
+    { "BK", PAPPL_SUPPLY_COLOR_BLACK, "Black Ink" },
+    { "C", PAPPL_SUPPLY_COLOR_CYAN, "Cyan Ink" },
+    { "M", PAPPL_SUPPLY_COLOR_MAGENTA, "Magenta Ink" },
+    { "Y", PAPPL_SUPPLY_COLOR_YELLOW, "Yellow Ink" },
+  };
+  memset(s, 0, sizeof(*s));
+  s->color = PAPPL_SUPPLY_COLOR_NO_COLOR;
+  snprintf(s->description, sizeof(s->description), "%s", mk->name);
+  for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+    if (strcmp(mk->name, map[i].name) == 0) {
+      s->color = map[i].color;
+      snprintf(s->description, sizeof(s->description), "%s", map[i].desc);
+    }
+  }
+  s->is_consumed = true;
+  s->level = mk->level == BRJ_LEVEL_UNKNOWN ? -1 : mk->level;
+  s->type = PAPPL_SUPPLY_TYPE_INK;
+}
+
+static void refresh_printer(pappl_printer_t *printer, void *data) {
+  (void)data;
+  char host[256], resource[256];
+  int port;
+  brj_status_t st;
+  if (!split_device_uri(papplPrinterGetDeviceURI(printer), host, sizeof(host),
+                        &port, resource, sizeof(resource)))
+    return;
+  if (!brj_status_query(host, port, resource, 5000, &st)) {
+    papplLogPrinter(printer, PAPPL_LOGLEVEL_WARN,
+                    "Device unreachable at ipp://%s:%d%s.", host, port, resource);
+    papplPrinterSetReasons(printer, PAPPL_PREASON_OTHER,
+                           owned_reasons & ~PAPPL_PREASON_OTHER);
+    return;
+  }
+  pappl_supply_t supplies[BRJ_MAX_MARKERS];
+  for (size_t i = 0; i < st.num_markers; i++)
+    marker_to_supply(&st.markers[i], &supplies[i]);
+  papplPrinterSetSupplies(printer, (int)st.num_markers, supplies);
+  pappl_preason_t add = brj_reasons_to_pappl(st.reasons);
+  papplPrinterSetReasons(printer, add, owned_reasons & ~add);
+}
+
+static atomic_bool refresh_running;
+
+static void *refresh_thread(void *arg) {
+  papplSystemIteratePrinters(arg, refresh_printer, NULL);
+  atomic_store(&refresh_running, false);
+  return NULL;
+}
+
+void brj_status_refresh_async(pappl_system_t *system) {
+  if (atomic_exchange(&refresh_running, true))
+    return;
+  pthread_t t;
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+  if (pthread_create(&t, &attr, refresh_thread, system) != 0)
+    atomic_store(&refresh_running, false);
+  pthread_attr_destroy(&attr);
+}
+
+bool brj_status_timer_cb(pappl_system_t *system, void *data) {
+  (void)data;
+  brj_status_refresh_async(system);
+  return true;
+}
+
+static bool status_cb(pappl_printer_t *printer) {
+  // Never block a client request on the network: refresh in the
+  // background; this request sees the last known values.
+  brj_status_refresh_async(papplPrinterGetSystem(printer));
+  return true;
+}
