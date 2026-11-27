@@ -1,0 +1,2 @@
+option('manual', type: 'boolean', value: false,
+       description: 'Build manual tests that talk to the real printer')
