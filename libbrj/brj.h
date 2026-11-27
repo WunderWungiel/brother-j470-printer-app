@@ -4,5 +4,7 @@
 
 #include "model.h"
 #include "status.h"
+#include "raster_util.h"
+#include "passthru.h"
 
 #endif

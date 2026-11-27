@@ -9,6 +9,8 @@ libbrj_inc = include_directories('libbrj')
 libbrj = static_library('brj',
   'libbrj/model.c',
   'libbrj/status.c',
+  'libbrj/raster_util.c',
+  'libbrj/passthru.c',
   include_directories: libbrj_inc,
   dependencies: cups_dep)
 libbrj_dep = declare_dependency(
@@ -26,7 +28,7 @@ if import('fs').exists('src/main.c')
 endif
 
 test_inc = include_directories('tests')
-foreach t : ['model', 'status']
+foreach t : ['model', 'status', 'raster_util', 'passthru']
   test(t, executable('test_' + t, 'tests/test_' + t + '.c',
     include_directories: test_inc,
     dependencies: libbrj_dep))
