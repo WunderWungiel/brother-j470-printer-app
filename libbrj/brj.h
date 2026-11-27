@@ -3,5 +3,6 @@
 #define BRJ_H
 
 #include "model.h"
+#include "status.h"
 
 #endif
