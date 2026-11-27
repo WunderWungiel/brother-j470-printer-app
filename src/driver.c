@@ -3,9 +3,9 @@
 
 #include <brj.h>
 #include <pthread.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 pappl_pr_driver_t brj_drivers[1] = {
   { BRJ_DRIVER_NAME, "Brother MFC-J470DW", "MFG:Brother;MDL:MFC-J470DW;", NULL },
@@ -317,21 +317,154 @@ static void marker_to_supply(const brj_marker_t *mk, pappl_supply_t *s) {
   s->type = PAPPL_SUPPLY_TYPE_INK;
 }
 
-static void refresh_printer(pappl_printer_t *printer, void *data) {
-  (void)data;
-  char host[256], resource[256];
-  int port;
+// Status refresh. One worker thread does the network queries and keeps the
+// results in the cache below; it never touches PAPPL objects, so it can
+// neither hold a PAPPL lock while waiting on the network nor use the
+// system after shutdown. brj_status_timer_cb (PAPPL's main loop) applies
+// cached results to the printers and asks for new queries.
+
+#define MAX_SLOTS 8
+#define QUERY_TIMEOUT_MS 5000
+#define MIN_QUERY_GAP 5  // seconds between queries of one printer
+
+typedef struct {
+  int printer_id;          // 0 = unused
+  char uri[1024];
+  bool want;               // query requested, not yet taken by the worker
+  time_t last_query;       // when the worker last took the request
+  unsigned gen, applied;   // result generation; last one applied
+  bool reachable;
   brj_status_t st;
-  if (!split_device_uri(papplPrinterGetDeviceURI(printer), host, sizeof(host),
-                        &port, resource, sizeof(resource)))
+  int logged;              // -1 nothing logged yet, 0 unreachable, 1 reachable
+} status_slot_t;
+
+static pthread_mutex_t slots_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t slots_cond = PTHREAD_COND_INITIALIZER;
+static status_slot_t slots[MAX_SLOTS];
+static pthread_once_t worker_once = PTHREAD_ONCE_INIT;
+static bool worker_ok;
+
+static void *status_worker(void *arg) {
+  (void)arg;
+  for (;;) {
+    struct { int id; char uri[1024]; } todo[MAX_SLOTS];
+    size_t n = 0;
+    pthread_mutex_lock(&slots_lock);
+    for (;;) {
+      for (size_t i = 0; i < MAX_SLOTS; i++)
+        if (slots[i].printer_id && slots[i].want) {
+          slots[i].want = false;
+          slots[i].last_query = time(NULL);
+          todo[n].id = slots[i].printer_id;
+          snprintf(todo[n].uri, sizeof(todo[n].uri), "%s", slots[i].uri);
+          n++;
+        }
+      if (n)
+        break;
+      pthread_cond_wait(&slots_cond, &slots_lock);
+    }
+    pthread_mutex_unlock(&slots_lock);
+
+    for (size_t k = 0; k < n; k++) {
+      char host[256], resource[256];
+      int port;
+      brj_status_t st;
+      bool ok = split_device_uri(todo[k].uri, host, sizeof(host), &port,
+                                 resource, sizeof(resource)) &&
+                brj_status_query(host, port, resource, QUERY_TIMEOUT_MS, &st);
+      pthread_mutex_lock(&slots_lock);
+      for (size_t i = 0; i < MAX_SLOTS; i++)
+        if (slots[i].printer_id == todo[k].id &&
+            strcmp(slots[i].uri, todo[k].uri) == 0) {
+          slots[i].reachable = ok;
+          if (ok)
+            slots[i].st = st;
+          slots[i].gen++;
+        }
+      pthread_mutex_unlock(&slots_lock);
+    }
+  }
+  return NULL;
+}
+
+static void start_worker(void) {
+  pthread_t t;
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+  worker_ok = pthread_create(&t, &attr, status_worker, NULL) == 0;
+  pthread_attr_destroy(&attr);
+}
+
+// Slot for printer id with device uri; (re)claimed if needed. Lock held.
+static status_slot_t *find_slot(int id, const char *uri) {
+  status_slot_t *free_slot = NULL;
+  for (size_t i = 0; i < MAX_SLOTS; i++) {
+    if (slots[i].printer_id == id) {
+      if (strcmp(slots[i].uri, uri) != 0) {  // device URI changed
+        memset(&slots[i], 0, sizeof(slots[i]));
+        slots[i].printer_id = id;
+        snprintf(slots[i].uri, sizeof(slots[i].uri), "%s", uri);
+        slots[i].logged = -1;
+      }
+      return &slots[i];
+    }
+    if (!slots[i].printer_id && !free_slot)
+      free_slot = &slots[i];
+  }
+  if (free_slot) {
+    memset(free_slot, 0, sizeof(*free_slot));
+    free_slot->printer_id = id;
+    snprintf(free_slot->uri, sizeof(free_slot->uri), "%s", uri);
+    free_slot->logged = -1;
+  }
+  return free_slot;
+}
+
+// Asks the worker to query this printer's device, unless it did so lately.
+static void request_query(pappl_printer_t *printer, bool force) {
+  const char *uri = papplPrinterGetDeviceURI(printer);
+  if (!uri)
     return;
-  if (!brj_status_query(host, port, resource, 5000, &st)) {
-    papplLogPrinter(printer, PAPPL_LOGLEVEL_WARN,
-                    "Device unreachable at ipp://%s:%d%s.", host, port, resource);
+  pthread_once(&worker_once, start_worker);
+  if (!worker_ok)
+    return;
+  pthread_mutex_lock(&slots_lock);
+  status_slot_t *s = find_slot(papplPrinterGetID(printer), uri);
+  if (s && (force || time(NULL) - s->last_query >= MIN_QUERY_GAP)) {
+    s->want = true;
+    pthread_cond_signal(&slots_cond);
+  }
+  pthread_mutex_unlock(&slots_lock);
+}
+
+// Applies this printer's latest query result, if it has not been yet.
+static void apply_status(pappl_printer_t *printer) {
+  const char *uri = papplPrinterGetDeviceURI(printer);
+  if (!uri)
+    return;
+  pthread_mutex_lock(&slots_lock);
+  status_slot_t *s = find_slot(papplPrinterGetID(printer), uri);
+  if (!s || s->gen == s->applied) {
+    pthread_mutex_unlock(&slots_lock);
+    return;
+  }
+  s->applied = s->gen;
+  bool reachable = s->reachable, changed = s->logged != (int)reachable;
+  s->logged = reachable;
+  brj_status_t st = s->st;
+  pthread_mutex_unlock(&slots_lock);
+
+  if (!reachable) {
+    if (changed)
+      papplLogPrinter(printer, PAPPL_LOGLEVEL_WARN,
+                      "Device unreachable at %s.", uri);
     papplPrinterSetReasons(printer, PAPPL_PREASON_OTHER,
                            owned_reasons & ~PAPPL_PREASON_OTHER);
     return;
   }
+  if (changed)
+    papplLogPrinter(printer, PAPPL_LOGLEVEL_INFO, "Device reachable at %s.", uri);
   pappl_supply_t supplies[BRJ_MAX_MARKERS];
   for (size_t i = 0; i < st.num_markers; i++)
     marker_to_supply(&st.markers[i], &supplies[i]);
@@ -340,35 +473,26 @@ static void refresh_printer(pappl_printer_t *printer, void *data) {
   papplPrinterSetReasons(printer, add, owned_reasons & ~add);
 }
 
-static atomic_bool refresh_running;
-
-static void *refresh_thread(void *arg) {
-  papplSystemIteratePrinters(arg, refresh_printer, NULL);
-  atomic_store(&refresh_running, false);
-  return NULL;
-}
-
-void brj_status_refresh_async(pappl_system_t *system) {
-  if (atomic_exchange(&refresh_running, true))
-    return;
-  pthread_t t;
-  pthread_attr_t attr;
-  pthread_attr_init(&attr);
-  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-  if (pthread_create(&t, &attr, refresh_thread, system) != 0)
-    atomic_store(&refresh_running, false);
-  pthread_attr_destroy(&attr);
+static void timer_printer(pappl_printer_t *printer, void *data) {
+  apply_status(printer);
+  if (*(bool *)data)
+    request_query(printer, true);
 }
 
 bool brj_status_timer_cb(pappl_system_t *system, void *data) {
   (void)data;
-  brj_status_refresh_async(system);
+  static time_t last_request;
+  time_t now = time(NULL);
+  bool query = now - last_request >= BRJ_STATUS_INTERVAL;
+  if (query)
+    last_request = now;
+  papplSystemIteratePrinters(system, timer_printer, &query);
   return true;
 }
 
 static bool status_cb(pappl_printer_t *printer) {
-  // Never block a client request on the network: refresh in the
-  // background; this request sees the last known values.
-  brj_status_refresh_async(papplPrinterGetSystem(printer));
+  // Never block a client request on the network: ask for a fresh query;
+  // this request sees the last applied values.
+  request_query(printer, false);
   return true;
 }

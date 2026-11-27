@@ -15,7 +15,6 @@
 #define DEFAULT_DEVICE_HOST "BRW2C337A54A224.local"
 #define DEFAULT_IPP_PORT 631
 #define DEFAULT_LISTEN_PORT 8631
-#define STATUS_INTERVAL 30
 
 static char state_file[1024];
 
@@ -167,7 +166,7 @@ pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
   if (created && !papplSystemSaveState(system, state_file))
     papplLog(system, PAPPL_LOGLEVEL_WARN, "Unable to save state to '%s'.",
              state_file);
-  papplSystemAddTimerCallback(system, time(NULL), STATUS_INTERVAL,
+  papplSystemAddTimerCallback(system, time(NULL), BRJ_STATUS_TICK,
                               brj_status_timer_cb, NULL);
   return system;
 }

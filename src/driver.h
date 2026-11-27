@@ -28,10 +28,13 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
                    pappl_pr_driver_data_t *driver_data, ipp_t **driver_attrs,
                    void *data);
 
-// Queries every printer's device and updates supplies and reasons. Runs
-// in a background thread; a refresh already in flight is not doubled.
-void brj_status_refresh_async(pappl_system_t *system);
-// Timer callback form of brj_status_refresh_async (always returns true).
+// How often each printer's device is queried, in seconds.
+#define BRJ_STATUS_INTERVAL 30
+// How often to run brj_status_timer_cb, in seconds.
+#define BRJ_STATUS_TICK 5
+// Timer callback: applies finished device queries to the printers'
+// supplies and reasons, and every BRJ_STATUS_INTERVAL asks a background
+// worker for new ones. Never blocks on the network; always returns true.
 bool brj_status_timer_cb(pappl_system_t *system, void *data);
 
 // Maps a comma-joined printer-state-reasons string onto PAPPL bits.
