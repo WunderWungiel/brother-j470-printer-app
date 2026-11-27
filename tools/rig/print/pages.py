@@ -11,7 +11,12 @@ import sys
 SIZES_PT = {
     "A4": (595, 842), "Letter": (612, 792), "A5": (420, 595), "A6": (298, 420),
     "4x6": (288, 432), "DL": (312, 624),
+    # Phase 2 gap sizes (PostScript points, matching the device's media sizes).
+    "Executive": (522, 756), "5x8": (360, 576), "PhotoL": (252, 360), "5x7": (359, 505),
+    "Env10": (297, 684), "Monarch": (279, 540), "C5": (459, 649),
 }
+
+TOP_MARGIN_PT = 9        # bordered top margin (300/10000 in ~ 3 mm ~ 9 pt)
 
 MM = 72 / 25.4
 
@@ -101,9 +106,18 @@ def edge_marks(w, h):
     return ["\n".join(out)]
 
 
+def _square_at(inches):
+    """1-inch solid K square, 1 in from the left, `inches` below the top margin."""
+    def page(w, h):
+        top = h - TOP_MARGIN_PT - inches * 72
+        return [f"0 setgray 72 {top - 72} 72 72 rectfill"]
+    return page
+
+
 PAGES = {"white": white, "k100": k100, "cmyk-patches": cmyk_patches, "grey-ramp": grey_ramp,
          "rgb-ramp": rgb_ramp, "text-10pt": text_10pt, "photo-like": photo_like,
-         "duplex-4p": duplex_4p, "edge-marks": edge_marks}
+         "duplex-4p": duplex_4p, "edge-marks": edge_marks,
+         "square-0in": _square_at(0), "square-1in": _square_at(1), "square-2in": _square_at(2)}
 
 
 def main(argv):

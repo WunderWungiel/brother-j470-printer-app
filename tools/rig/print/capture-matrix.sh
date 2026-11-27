@@ -58,6 +58,76 @@ sz-a5|cmyk-patches|A5|pt=A5
 sz-a6|cmyk-patches|A6|pt=A6
 sz-4x6|cmyk-patches|4x6|pt=BrPostC4x6_S
 sz-dl|cmyk-patches|DL|pt=EnvDL thick=Env
+sz-executive|edge-marks|Executive|pt=Executive
+sz-5x8|edge-marks|5x8|pt=BrIndexC5x8_S
+sz-photol|edge-marks|PhotoL|pt=BrPhotoL_S
+sz-5x7|edge-marks|5x7|pt=BrPhoto2L_S
+sz-env10|edge-marks|Env10|pt=Env10 thick=Env
+sz-monarch|edge-marks|Monarch|pt=EnvMonarch thick=Env
+sz-c5|edge-marks|C5|pt=EnvC5 thick=Env
+szg-a4|edge-marks|A4|pt=A4 md=Glossy reso=Photo
+szg-letter|edge-marks|Letter|pt=Letter md=Glossy reso=Photo
+szg-a5|edge-marks|A5|pt=A5 md=Glossy reso=Photo
+szg-a6|edge-marks|A6|pt=A6 md=Glossy reso=Photo
+szg-4x6|edge-marks|4x6|pt=BrPostC4x6_S md=Glossy reso=Photo
+szg-executive|edge-marks|Executive|pt=Executive md=Glossy reso=Photo
+szg-5x8|edge-marks|5x8|pt=BrIndexC5x8_S md=Glossy reso=Photo
+szg-photol|edge-marks|PhotoL|pt=BrPhotoL_S md=Glossy reso=Photo
+szg-5x7|edge-marks|5x7|pt=BrPhoto2L_S md=Glossy reso=Photo
+bl-a4-plain|edge-marks|A4|pt=BrA4_B
+bl-letter-plain|edge-marks|Letter|pt=BrLetter_B
+bl-a6-plain|edge-marks|A6|pt=BrA6_B
+bl-4x6-plain|edge-marks|4x6|pt=BrPostC4x6_B
+bl-5x8-plain|edge-marks|5x8|pt=BrIndexC5x8_B
+bl-photol-plain|edge-marks|PhotoL|pt=BrPhotoL_B
+bl-5x7-plain|edge-marks|5x7|pt=BrPhoto2L_B
+bl-a4-glossy|edge-marks|A4|pt=BrA4_B md=Glossy reso=Photo
+bl-letter-glossy|edge-marks|Letter|pt=BrLetter_B md=Glossy reso=Photo
+bl-a6-glossy|edge-marks|A6|pt=BrA6_B md=Glossy reso=Photo
+bl-4x6-glossy|edge-marks|4x6|pt=BrPostC4x6_B md=Glossy reso=Photo
+bl-5x8-glossy|edge-marks|5x8|pt=BrIndexC5x8_B md=Glossy reso=Photo
+bl-photol-glossy|edge-marks|PhotoL|pt=BrPhotoL_B md=Glossy reso=Photo
+bl-5x7-glossy|edge-marks|5x7|pt=BrPhoto2L_B md=Glossy reso=Photo
+edge-hq-a4|edge-marks|A4|pt=A4 md=Glossy reso=Photo
+hq-mono|grey-ramp|A4|pt=A4 md=Glossy reso=Photo corm=Mono
+square-0in-plain|square-0in|A4|pt=A4
+square-1in-plain|square-1in|A4|pt=A4
+square-2in-plain|square-2in|A4|pt=A4
+square-0in-glossy|square-0in|A4|pt=A4 md=Glossy reso=Photo
+square-1in-glossy|square-1in|A4|pt=A4 md=Glossy reso=Photo
+square-2in-glossy|square-2in|A4|pt=A4 md=Glossy reso=Photo
+tall-hq|k100|A4|pt=A4 md=Glossy reso=Photo
+szs-photol|square-0in|PhotoL|pt=BrPhotoL_S
+szp-executive|cmyk-patches|Executive|pt=Executive
+szp-5x8|cmyk-patches|5x8|pt=BrIndexC5x8_S
+szp-photol|cmyk-patches|PhotoL|pt=BrPhotoL_S
+szp-5x7|cmyk-patches|5x7|pt=BrPhoto2L_S
+szp-env10|cmyk-patches|Env10|pt=Env10 thick=Env
+szp-monarch|cmyk-patches|Monarch|pt=EnvMonarch thick=Env
+szp-c5|cmyk-patches|C5|pt=EnvC5 thick=Env
+szgp-a4|cmyk-patches|A4|pt=A4 md=Glossy reso=Photo
+szgp-letter|cmyk-patches|Letter|pt=Letter md=Glossy reso=Photo
+szgp-a5|cmyk-patches|A5|pt=A5 md=Glossy reso=Photo
+szgp-a6|cmyk-patches|A6|pt=A6 md=Glossy reso=Photo
+szgp-4x6|cmyk-patches|4x6|pt=BrPostC4x6_S md=Glossy reso=Photo
+szgp-executive|cmyk-patches|Executive|pt=Executive md=Glossy reso=Photo
+szgp-5x8|cmyk-patches|5x8|pt=BrIndexC5x8_S md=Glossy reso=Photo
+szgp-photol|cmyk-patches|PhotoL|pt=BrPhotoL_S md=Glossy reso=Photo
+szgp-5x7|cmyk-patches|5x7|pt=BrPhoto2L_S md=Glossy reso=Photo
+blp-a4-plain|cmyk-patches|A4|pt=BrA4_B
+blp-a4-glossy|cmyk-patches|A4|pt=BrA4_B md=Glossy reso=Photo
+blp-letter-plain|cmyk-patches|Letter|pt=BrLetter_B
+blp-letter-glossy|cmyk-patches|Letter|pt=BrLetter_B md=Glossy reso=Photo
+blp-a6-plain|cmyk-patches|A6|pt=BrA6_B
+blp-a6-glossy|cmyk-patches|A6|pt=BrA6_B md=Glossy reso=Photo
+blp-4x6-plain|cmyk-patches|4x6|pt=BrPostC4x6_B
+blp-4x6-glossy|cmyk-patches|4x6|pt=BrPostC4x6_B md=Glossy reso=Photo
+blp-5x8-plain|cmyk-patches|5x8|pt=BrIndexC5x8_B
+blp-5x8-glossy|cmyk-patches|5x8|pt=BrIndexC5x8_B md=Glossy reso=Photo
+blp-photol-plain|cmyk-patches|PhotoL|pt=BrPhotoL_B
+blp-photol-glossy|cmyk-patches|PhotoL|pt=BrPhotoL_B md=Glossy reso=Photo
+blp-5x7-plain|cmyk-patches|5x7|pt=BrPhoto2L_B
+blp-5x7-glossy|cmyk-patches|5x7|pt=BrPhoto2L_B md=Glossy reso=Photo
 M
 )
 

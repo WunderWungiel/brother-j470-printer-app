@@ -16,7 +16,16 @@ import sys
 
 PLANES_COLOR = ("C", "M", "Y", "K")
 PLANES_MONO = ("K",)
-ROW_PIXELS_PER_BYTE = 2          # 4 bits per pixel, levels 0..4
+MODE_HQ = 0x31                   # I byte of the high-quality mode
+
+
+def bits_per_pixel(page):
+    """Plain mode: 4 bpp (levels 0..4, 600 dpi). HQ: 2 bpp (levels 0..3, 1200 dpi)."""
+    return 2 if page.get("I") == MODE_HQ else 4
+
+
+def pixels_per_byte(page):
+    return 8 // bits_per_pixel(page)
 
 
 class HbpError(Exception):
@@ -214,8 +223,29 @@ def page_summary(page):
     }
 
 
-# Imageable width in 1/600 in for size codes we have measured (row pixels at 600 dpi).
-IMAGEABLE_WIDTH_600 = {1: 4808}          # A4 bordered
+def border_class(header):
+    """'borderless' (S[0] < 0), 'envelope' (S[0] >= 400) or 'bordered'."""
+    s0 = (header.get("margins") or [0])[0]
+    return "borderless" if s0 < 0 else "envelope" if s0 >= 400 else "bordered"
+
+
+# Imageable width in 1/600 in per (size code, border class): decompressed row
+# bytes x 2, measured from the captures (hbp.md section 7). The same in both modes.
+IMAGEABLE_WIDTH_600 = {
+    (0, "bordered"): 4952, (0, "borderless"): 5088,      # Letter
+    (1, "bordered"): 4808, (1, "borderless"): 4944,      # A4
+    (3, "bordered"): 4200,                               # Executive
+    (6, "envelope"): 3680,                               # C5
+    (7, "bordered"): 3352,                               # A5
+    (10, "envelope"): 2456,                              # DL
+    (11, "bordered"): 2328, (11, "borderless"): 2464,    # A6
+    (12, "envelope"): 2328,                              # #10
+    (13, "envelope"): 2176,                              # Monarch
+    (19, "bordered"): 2856, (19, "borderless"): 2984,    # 5x8
+    (20, "bordered"): 2256, (20, "borderless"): 2384,    # 4x6
+    (24, "bordered"): 1952, (24, "borderless"): 2088,    # Photo L (3.5x5)
+    (25, "bordered"): 2840, (25, "borderless"): 2976,    # Photo 2L (5x7)
+}
 ROW_PITCH_UNITS = 80                     # nozzle pitch: 1/300 in in F units (1/24000 in)
 FEED_UNITS_PER_INCH = 24000
 
@@ -235,7 +265,7 @@ def page_resolution(page):
         for s, pl in ps["rows"]:
             ys.setdefault(s % len(planes), set()).add(y + (s // len(planes)) * ROW_PITCH_UNITS)
             if width is None and pl != b"\x00":
-                width = len(unpack_row(pl)) * ROW_PIXELS_PER_BYTE
+                width = len(unpack_row(pl)) * pixels_per_byte(page)
     step = 0
     for plane_ys in ys.values():
         srt = sorted(plane_ys)
@@ -243,8 +273,9 @@ def page_resolution(page):
             step = math.gcd(step, b - a)
     if not step:
         return None
-    code = (page["header"] or {}).get("size_code")
-    x = round(width * 600 / IMAGEABLE_WIDTH_600[code]) if code in IMAGEABLE_WIDTH_600 and width else None
+    h = page["header"] or {}
+    key = (h.get("size_code"), border_class(h))
+    x = round(width * 600 / IMAGEABLE_WIDTH_600[key]) if key in IMAGEABLE_WIDTH_600 and width else None
     return (x, FEED_UNITS_PER_INCH // step)
 
 
@@ -272,7 +303,8 @@ def decode_planes(d):
                     res[pl].append(None)
         for pl in planes:
             res[pl] = [r if r is not None else bytes(width or 0) for r in res[pl]]
-        out.append({"page": page["index"], "mode": page["mode"], "width_bytes": width, "planes": res})
+        out.append({"page": page["index"], "mode": page["mode"], "bpp": bits_per_pixel(page),
+                    "width_bytes": width, "planes": res})
     return out
 
 

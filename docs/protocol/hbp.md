@@ -1,6 +1,7 @@
 # Brother HBP print protocol — MFC-J470DW
 
-Status: Phase 0 capture analysis, complete enough to write Phase 2.
+Status: Phase 0 capture analysis, extended in Phase 2 Task 1 with the
+layout tables (§7) and the HQ pixel format (§4.3).
 
 Facts here come from running Brother's own Linux filter offline in the
 `brj-rig-print` container (`tools/rig/print/`) over the matrix in
@@ -8,7 +9,7 @@ Facts here come from running Brother's own Linux filter offline in the
 checked by `tests/tools/test_hbpdump.py` or reproducible with
 `hbpdump.py --summary`. No Brother code or data is copied here.
 
-"Observed" means: seen constant or seen varying as described across all 48
+"Observed" means: seen constant or seen varying as described across all 118
 captures, with meaning not confirmed by disassembly.
 
 ## 1. Filter pipeline (`mfcj470dwlpr-3.0.0-1.i386.deb`)
@@ -138,17 +139,10 @@ once before the body. The NUL runs are constant: 4608 before the first
 | `Y` u16 | `Y 00 00` | constant 0 (observed) |
 | `X` | | end of header |
 
-Size codes and `S` values seen:
-
-| PaperType | `s` | `S` |
-|---|---|---|
-| Letter | 0 | 63 76 70 11 |
-| A4 | 1 | 63 74 70 11 |
-| A5 | 7 | 63 73 70 11 |
-| EnvDL | 10 | 505 517 70 11 |
-| A6 | 11 | 63 76 70 11 |
-| BrPostC4x6_S | 20 | 63 76 70 11 |
-| BrA4_B, BrPostC4x6_B (borderless) | 1, 20 | −12 −95 12 −95 |
+Size codes and `S` values for every model size are in §7.1. In short:
+bordered sizes use `S = 63 {73|74|76} 70 11`, every borderless size uses
+`−12 −95 12 −95`, and envelopes use `505 {514|517} 70 11`. The size code
+`s` is the same for a size's bordered and borderless forms.
 
 The first two `S` values behave like top and bottom margins: DL's 505/517
 match its 62 pt envelope-flap margin at 600 dpi. They swap on a
@@ -173,10 +167,14 @@ Z        := 'Z'                         one all-blank row
 ```
 
 - The `F` before the first pass is the distance from the page reference to
-  the first pass. That reference sits 13 760 units (0.573 in) above the
-  first printable line (measured with a 1-inch square moved down 1, 2 and
-  3 in: feeds 37 760, 61 760, 85 760).
-- The final `F`s feed the page out. A blank page is just `F`s.
+  the first pass. Where the first pass goes depends on the mode; §7.2 has
+  the rules. In plain bordered mode the first imageable line (raster row 0)
+  sits 16 720 units below the reference (measured with a 1-inch square 0,
+  1 and 2 in below the top margin: first feeds 16 720, 40 720, 64 720).
+  (An earlier note here said 13 760 above the first printable line. That
+  was measured from the page top edge, not the top margin, and is wrong.)
+- The final `F`s feed the page out to a fixed target (§7.3). A blank page
+  is just `F`s.
 
 **Rows and planes.** Within a pass, rows are row-major by plane:
 
@@ -187,8 +185,8 @@ Z        := 'Z'                         one all-blank row
 |---|---|---|---|---|---|
 | Plain colour | 0x41 | 209 | 836 | 16 720 (= 209 rows × 80) | 600 × 300 dpi, 1 pass per line |
 | Plain mono | 0x40 | 209 | 209 | 16 720 | 600 × 300 dpi |
-| HQ colour | 0x31 | 203 | 812 | 2 030 | 600 × 2400 dpi, 8 interleaved passes |
-| Plain borderless / DL | 0x41 | 210 | 840 | 16 800 | 600 × 300 dpi |
+| HQ colour | 0x31 | 203 | 812 | 2 030 | 1200 × 2400 dpi, 8 interleaved passes |
+| Plain borderless / envelopes | 0x41 | 210 | 840 | 16 800 | 600 × 300 dpi |
 
 The nozzle pitch is 80 units (1/300 in). Row *r* of a pass printed at feed
 position *y* lands at *y* + 80·*r*. This was checked by rendering decoded
@@ -196,7 +194,8 @@ pages. A 160-unit pitch gives duplicate rows, which rules it out.
 
 In HQ, feed 2030 ≡ 30 (mod 80), so 8 consecutive passes fill the 8 phases
 10 units apart. Every 1/2400 in line is printed exactly once. HQ
-borderless starts with short ramp-in feeds (430, 910, 1470, then 2030).
+borderless has a ramp-in (430 × 7) and a ramp-out (1470, then 910s); HQ
+bordered has a ramp-out of 1015 steps. §7.2 has the details.
 
 PlainFast (disabled in the PPD) emits 604-byte rows (150 dpi) and does not
 fit the 1/300 pitch model. It is not supported; don't emit it.
@@ -210,17 +209,29 @@ for each control byte c:
     copy (c >> 5) literal bytes       # 0..7
 ```
 
-A decompressed row is always the full imageable width:
-`row_bytes = ceil(width_px / 2)`, e.g. 2404 bytes (4808 px) for A4.
+A decompressed row is always the full imageable width, and has the same
+byte count in both modes: `row_bytes = W600 / 2`, where `W600` is the
+imageable width in 600-dpi pixels from §7.1 (already a multiple of 8).
+For example A4 is 2404 bytes: 4808 px in plain mode, 9616 px in HQ.
 
-**Pixels.** 4 bits per pixel, 2 pixels per byte, high nibble first, at
-600 dpi. Only the values 0–4 occur:
+**Pixels, plain mode (`I 0x41`, `0x40`).** 4 bits per pixel, 2 pixels per
+byte, high nibble first, at 600 dpi. Only the values 0–4 occur:
 
 - 0 = no ink;
 - 1 … 4 = increasing ink.
 
 A 90 % RGB grey prints all 1s; solid K is mostly 4s; mid-tones mix 1–3.
-These are the drop-size levels. Their mapping to physical drop volumes is
+
+**Pixels, HQ mode (`I 0x31`).** 2 bits per pixel, 4 pixels per byte, most
+significant pair first, at **1200 dpi** across. Levels 0–3 (0 = no ink).
+Every HQ capture has bytes with several non-zero pairs (`0x88`, `0x22`,
+`0xc0`, `0x03`), spread over all four positions. Confirmed geometrically:
+on `edge-marks` the distance between the corner squares is 4709 px in
+plain mode and 9417 px in HQ, and a 1-inch square is 601 px wide in plain
+mode and 1202 px in HQ (`square-0in-*`). (Earlier text here said 4 bpp for
+every mode. That was wrong for HQ.)
+
+These are drop-size levels. Their mapping to physical drop volumes is
 **not yet confirmed**. Phase 2 must calibrate it on paper, or confirm it by
 disassembly, before tuning halftones.
 
@@ -245,22 +256,33 @@ This applies to the HBP path only. The device's own IPP path declares
    code (`s`) and `S` from the tables in §4.2. Add `2S`/`2R` for duplex.
    Copy `P`/`R`/`I`/`US` per mode.
 3. **Raster:**
-   - render to 600 dpi CMYK at the imageable width;
-   - halftone each plane to levels 0–4;
-   - plain mode: cut into 209-line bands, emit C/M/Y/K rows row-major,
-     `Z` for blank rows, `F 16720` between bands;
-   - HQ mode: render at 600×2400, dispatch line *n* to pass `n mod 8`
-     per the 2030-unit feed schedule;
-   - when bidirectional, emit `D` per pass: 00 (likely unidirectional) for
-     K-only passes, FF for colour passes.
+   - plain mode: render 600×300 dpi CMYK at the imageable width (§7.1),
+     halftone each plane to levels 0–4 (4 bpp);
+   - HQ mode: render 1200×2400 dpi, halftone to levels 0–3 (2 bpp);
+   - schedule passes per §7.2, emit C/M/Y/K rows row-major, `Z` for blank
+     rows, and feed the page out per §7.3;
+   - when bidirectional, emit `D` per pass per §7.4.
 4. **Compression:** the zero-run/literal scheme above. Any valid encoding
    decodes the same, so no Brother table is needed.
 5. **Duplex long edge:** rotate front pages 180°, swap the top/bottom `S`.
 6. **Open:**
-   - the physical drop size for each level 1–4;
+   - the physical drop size for each level (plain 1–4, HQ 1–3);
    - the meaning of `S[2..3]`, `P`, `M`, `T`, `y`, `Y`, `US` and body `T 306`;
    - which bytes a real device rejects. Test with the owner's permission
-     only.
+     only;
+   - **HQ bordered ramp-out** (§7.2): inside the last ~17 255 units before
+     `T_end` the passes step by 1015 and the inked rows land on a 5-unit
+     (1/4800 in) lattice, not the 10-unit one. Which image line each of
+     those rows carries is not decoded. The feeds are known;
+   - **HQ borderless ramp-in trigger** (§7.2): the ramp-in is used when ink
+     starts at raster row 0 and not when it starts ≥ 0.82 in lower. The
+     threshold in between is unmeasured;
+   - **`D` on mostly-K passes** (§7.4): 5 of 322 plain colour passes with
+     little C/M/Y ink get `D 00`. The exact rule is unknown;
+   - **Envelopes in HQ** and **A5/Executive borderless**: not captured
+     (the PPD does not offer them; Task 2 must not produce them);
+   - **Transparencies** shift the HQ pass grid by 1015 (§7.2); only A4 is
+     captured.
 
 ## 6. Tooling
 
@@ -273,3 +295,170 @@ This applies to the HBP path only. The device's own IPP path declares
   and `manifest.json`.
 - `tools/hbpdump.py file.hbp [--strict] [--json] [--rows] [--summary]`
 - `python3 -I -m unittest discover tests/tools -v`
+- Gap captures for §7 (Phase 2): `sz-*`/`szp-*` (plain, each gap size),
+  `szg-*`/`szgp-*` (Glossy bordered), `bl-*`/`blp-*` (borderless, Plain and
+  Glossy), `square-{0,1,2}in-*`, `edge-hq-a4`, `hq-mono`, `tall-hq`,
+  `szs-photol`. `edge-marks`/`square-*`/`k100` cases ink the bottom band;
+  `cmyk-patches` cases stop short of it.
+
+## 7. Layout tables
+
+Measured from the captures listed in §6 with `hbpdump.py` and the corner
+squares and marks of `edge-marks` (15 pt squares in two corners, marks at
+0/3/5 mm from each edge). Units: px = 1/600 in, feed units = 1/24000 in
+(40 units = 1 px at 600 dpi, 80 = one 300-dpi line, 10 = one 2400-dpi
+line). Tasks 2 and 4 take their values from this section only.
+
+### 7.1 Per size
+
+`W600`: imageable width in 600-dpi px (= decompressed row bytes × 2; HQ
+rows carry 2 × `W600` pixels at 1200 dpi). `H600`: imageable height in
+600-dpi px. `L`, `T`: left and top offset of raster pixel (0, 0) from the
+page's left and top edge, in 600-dpi px. `T_end`: page-out target (§7.3).
+
+| PWG size | PaperType | `s` | `S[0..3]` | `W600` | `H600` | `L` | `T` | `T_end` plain | `T_end` HQ |
+|---|---|---|---|---|---|---|---|---|---|
+| na_letter_8.5x11in | Letter | 0 | 63 76 70 11 | 4952 | 6452 | 75 | 75 | 274 800 | 274 050 |
+| na_letter_8.5x11in | BrLetter_B | 0 | −12 −95 12 −95 | 5088 | 6584 | 8 | 8 | 273 120 | 279 545 |
+| iso_a4_210x297mm | A4 | 1 | 63 74 70 11 | 4808 | 6868 | 75 | 75 | 291 440 | 290 290 |
+| iso_a4_210x297mm | BrA4_B | 1 | −12 −95 12 −95 | 4944 | 7000 | 8 | 8 | 289 920 | 295 785 |
+| na_executive_7.25x10.5in | Executive | 3 | 63 76 70 11 | 4200 | 6152 | 75 | 75 | 262 800 | 261 870 |
+| iso_c5_162x229mm | EnvC5 | 6 | 505 514 70 11 | 3680 | 4376 | 75 | 517 | 175 040 | — |
+| iso_a5_148x210mm | A5 | 7 | 63 73 70 11 | 3352 | 4808 | 75 | 75 | 209 040 | 208 075 |
+| iso_dl_110x220mm | EnvDL | 10 | 505 517 70 11 | 2456 | 4168 | 75 | 517 | 166 720 | — |
+| iso_a6_105x148mm | A6 | 11 | 63 76 70 11 | 2328 | 3352 | 75 | 75 | 150 800 | 150 220 |
+| iso_a6_105x148mm | BrA6_B | 11 | −12 −95 12 −95 | 2464 | 3484 | 8 | 8 | 155 520 | 155 260 |
+| na_number-10_4.125x9.5in | Env10 | 12 | 505 517 70 11 | 2328 | 4668 | 75 | 517 | 186 720 | — |
+| na_monarch_3.875x7.5in | EnvMonarch | 13 | 505 517 70 11 | 2176 | 3468 | 75 | 517 | 138 720 | — |
+| na_index-5x8_5x8in | BrIndexC5x8_S | 19 | 63 76 70 11 | 2856 | 4652 | 75 | 75 | 202 800 | 201 985 |
+| na_index-5x8_5x8in | BrIndexC5x8_B | 19 | −12 −95 12 −95 | 2984 | 4784 | 8 | 8 | 205 920 | 207 480 |
+| na_index-4x6_4x6in | BrPostC4x6_S | 20 | 63 76 70 11 | 2256 | 3452 | 75 | 75 | 154 800 | 154 280 |
+| na_index-4x6_4x6in | BrPostC4x6_B | 20 | −12 −95 12 −95 | 2384 | 3584 | 8 | 8 | 155 520 | 159 320 |
+| oe_photo-l_3.5x5in | BrPhotoL_S | 24 | 63 76 70 11 | 1952 | 2852 | 75 | 75 | 130 800 | 129 920 |
+| oe_photo-l_3.5x5in | BrPhotoL_B | 24 | −12 −95 12 −95 | 2088 | 2984 | 8 | 8 | 130 320 | 135 415 |
+| na_5x7_5x7in | BrPhoto2L_S | 25 | 63 73 70 11 | 2840 | 4060 | 75 | 75 | 179 120 | 178 640 |
+| na_5x7_5x7in | BrPhoto2L_B | 25 | −12 −95 12 −95 | 2976 | 4200 | 8 | 8 | 180 720 | 184 135 |
+
+How the columns were measured:
+
+- `W600` is the row byte count × 2, identical in plain and HQ captures of
+  the same size. It is the PPD's 600-dpi width rounded up to a multiple of
+  8 px.
+- `L`: bordered and envelope 75 px (9 pt), borderless 8 px (1 pt). From the
+  corner squares (75.0–76.5 and 8.0–9.0 measured) and the 5 mm marks.
+- `T`: bordered 75 px (9 pt): a square drawn exactly at the top margin
+  starts on raster row 0. Borderless 8 px (1 pt): corner squares measured
+  5–8 px. Envelopes 517 px (62 pt): the middle mark of `sz-env10` puts
+  row 0 at 61.8 pt.
+- `H600`: from the corner squares (bordered and borderless, exact in every
+  capture). For envelopes it is derived from `T_end = 40 · H600`, which
+  fits all four envelope sizes; the corners are clipped there.
+- `T_end`: the largest page feed total in each group; every capture of a
+  (size, border, mode) group agrees, except as §7.3 explains.
+- Header fields per mode: plain `R 02 01`, `US 02 01 00 51`,
+  `P 80 01 D1` bordered, `P 80 00 D1` borderless and envelope. HQ
+  `R 03 06` (`03 04` on Transparencies), `US 00 01 00 53`, `P 80 07 D1`
+  bordered, `P 80 00 CA` borderless. Envelopes need `N 04 04`.
+- The HQ path (Glossy) is not captured for envelopes, and no size other
+  than A4 is captured on Transparencies.
+
+### 7.2 Pass scheduling and the start rule
+
+Positions are absolute feed positions from the page reference (the sum of
+all `F` so far). A pass at position `y` prints its nozzle row `r` at
+`y + 80·r`. "Line" means a raster row of the page; raster row 0 sits at
+position `Y0`. A pass is only emitted if it carries at least one inked
+row; no capture has an empty pass.
+
+**Plain bordered** (`Y0` = 16 720; 209 rows per pass). Verified line by
+line on all plain bordered captures:
+
+1. The first pass starts exactly on the first inked line:
+   `F_first = 16720 + 80 · L_first`, with `L_first` the first inked
+   300-dpi line. No blank nozzles above the content.
+2. Each next pass starts on the first inked line at or after
+   `previous + 209 · 80`. Blank stretches are skipped with one larger `F`.
+
+**Envelopes** (`Y0` = 16 800; 210 rows per pass). Passes sit on a fixed
+grid `16800 · j`; the pass for line position `y` is `16800 · floor(y /
+16800)`. Verified on all envelope captures.
+
+**Plain borderless** (`Y0` = 16 800; 210 rows per pass). Verified line by
+line on all 16 plain borderless captures:
+
+- Let `Zb = T_end − 8400`.
+- A line at `y < Zb` goes to the band pass `12720 + 16800 · floor((y −
+  12720) / 16800)`.
+- A line at `y ≥ Zb` goes to the half-band pass `12720 + 8400 · floor((y
+  − 12720) / 8400)`, which only uses its rows 0–104.
+- So the first pass at the top of the page is at 12 720, with its first 51
+  rows above raster row 0 (blank). The last pass is at `T_end`, and its
+  rows reach past `T_end` by up to 104 rows.
+
+**HQ** (203 rows per pass, `F 2030` between consecutive passes; `Y0` =
+16 165 in both border modes). Each line is printed by the **latest**
+emitted pass that covers it, i.e. the one with `0 ≤ y − p ≤ 202·80` and
+`(y − p) ≡ 0 (mod 80)`. This holds for every inked row of every HQ capture.
+
+- **HQ bordered**: passes sit on the grid `1015 + 2030 · k` (Transparencies:
+  `2030 · k`, shifted by 1015). The first pass is the smallest grid point
+  whose last nozzle row reaches the first inked line:
+  `p + 202·80 ≥ y_first`. So the head starts up to 202 rows above the
+  content with blank nozzles. Verified on all 35 bordered HQ captures
+  (e.g. `square-{0,1,2}in-glossy`: first feeds 1015, 25 375, 49 735 for ink
+  at 16 205, 40 205, 64 205).
+- **HQ bordered ramp-out**: when ink reaches the last ~17 255 units before
+  `T_end`, the passes there step by 1015 instead of 2030: candidates
+  `T_end − 1015·n` for `n` = 17 … 1, followed by a final `F 2030` to the
+  last pass. The last pass is at `T_end − 1015` (and `F 1015` follows), or
+  at `T_end` for A5 and 5x8. Candidates with no inked rows are dropped, so
+  the exact list depends on the content. Observed feed lists after the last
+  regular 2030 step: A4, Letter, Executive: 1015 × 14, 2030, end 1015.
+  A6, 4x6, 5x7: 1015 × 12, 2030, end 1015. A5, 5x8: 1015 × 12, 2030,
+  end 0. **Open:** in this zone the inked rows sit on a 5-unit lattice, so
+  the line mapping above does not describe it (§5).
+- **HQ borderless**: the grid is `13195 + 2030 · k`. When ink starts at
+  raster row 0, a ramp-in comes first: passes at 13 015, then 7 × `F 430`
+  (13 445 … 16 025), then a jump onto the grid. When ink starts lower
+  (`blp-*`, ink from 35 805), there is no ramp-in and the first pass
+  follows the bordered rule on this grid (21 315). The threshold is Open.
+- **HQ borderless ramp-out**: after the last grid pass, `F 1470` once
+  (absent on 5x8), then `F 910` until the last pass, then an end feed of
+  0, 455 or 910 to `T_end`. Observed after the last 2030 step:
+  A4, Photo L, 5x7: 1470, 910 × 10, end 0. Letter: 1470, 910 × 9, end 910.
+  A6, 4x6: 1470, 910 × 9, end 455. 5x8: 910 × 10, end 455.
+  Rows stay on the regular 10-unit lattice here, and the latest-pass rule
+  holds.
+
+### 7.3 Page-out feed
+
+`T_end` (§7.1) is the page feed total.
+
+- **HQ, plain borderless, envelopes**: every page feeds to exactly
+  `T_end`, whatever the content. The final `F` is `T_end − last pass`.
+- **Plain bordered**: `T_end = 16720 + 40 · H600` (holds for all 9 sizes).
+  The final `F` is `T_end − last pass` when the last band ends at or above
+  `T_end` (`last + 209·80 ≤ T_end`). When the last band reaches past
+  `T_end` there is no final `F`; the page total is then the last pass
+  position (`k100`: 284 240, `edge-a4`: 289 440). `FF` still ends the page.
+- A blank page is `F`s to `T_end` and `FF` (`white`).
+
+### 7.4 Per-pass `D`
+
+- **Plain colour (`I 0x41`), bidirectional on**, every border mode: `D` is
+  emitted before every pass. `D 00` on every K-only pass (120 of 120), and
+  `D FF` on colour passes (317 of 322). The 5 exceptions are mostly-K
+  passes on `edge-marks` pages; the exact rule is Open (§5).
+- **Duplex2** (`2S 02`): `D 00` on every pass.
+- **Plain mono (`I 0x40`)**, **HQ** (both border modes), and
+  **bidirectional off** (header `D FF`): no per-pass `D`.
+- Phase 2 rule: `D 00` for K-only passes, `D FF` for any pass with C, M or
+  Y ink. This only affects head direction, not content.
+
+### 7.5 HQ mono
+
+`corm=Mono` on Glossy (`hq-mono`) produces the same stream as HQ colour:
+`I 0x31`, `R 03 06`, `US 00 01 00 53`, four planes, and the grey ramp is
+composite C+M+Y with an empty K plane (5004 inked rows each in C, M and Y,
+0 in K). It is not a mono mode. Phase 2 sends HQ mono jobs as HQ colour
+with equal C, M and Y.

@@ -56,12 +56,77 @@ class TestCaptures(unittest.TestCase):
         # The stream has no resolution field; resolution is implied by the
         # mode (I byte / R / pass geometry). No product setting yields 300 dpi
         # horizontally (see hbp.md "Resolution"), so the plan's 300/600 pair
-        # is checked as plain (600x300) vs high-quality media (600x2400).
-        for case, want in (("base", (600, 300)), ("md-glossy-photo", (600, 2400)),
-                           ("md-inkjet-photo", (600, 2400)), ("k100-mono", (600, 300))):
+        # is checked as plain (600x300) vs high-quality media (1200x2400).
+        for case, want in (("base", (600, 300)), ("md-glossy-photo", (1200, 2400)),
+                           ("md-inkjet-photo", (1200, 2400)), ("k100-mono", (600, 300))):
             with self.subTest(case=case):
                 _, pages = hbpdump.parse(load(case), keep_rows=True)
                 self.assertEqual(hbpdump.page_resolution(pages[0]), want)
+
+    def test_hq_pixel_format(self):
+        # HQ rows pack four 2-bit pixels per byte (levels 0..3) at 1200 dpi.
+        pg = hbpdump.decode_planes(load("md-glossy-photo"))[0]
+        self.assertEqual(pg["bpp"], 2)
+        multi = False
+        for rows in pg["planes"].values():
+            for r in rows:
+                for b in r:
+                    if sum(1 for k in range(4) if (b >> (2 * k)) & 3) >= 2:
+                        multi = True
+        self.assertTrue(multi, "no byte with two non-zero 2-bit fields")
+        _, pages = hbpdump.parse(load("md-glossy-photo"), keep_rows=True)
+        self.assertEqual(hbpdump.page_resolution(pages[0]), (1200, 2400))
+
+    def test_plain_levels(self):
+        pg = hbpdump.decode_planes(load("base"))[0]
+        self.assertEqual(pg["bpp"], 4)
+        seen = set()
+        for rows in pg["planes"].values():
+            for r in rows:
+                seen.update(r)
+        nibbles = {b >> 4 for b in seen} | {b & 15 for b in seen}
+        self.assertLessEqual(nibbles, set(range(5)))
+
+    def test_feed_total_per_size(self):
+        # The page-out target T_end is fixed per (size, border, mode). Plain
+        # bordered pages whose last 209-row band already reaches T_end end
+        # with no page-out feed, so their total is the last pass position.
+        groups = {}
+        for c in self.manifest:
+            if c["page"] == "duplex-4p" or c["case"] == "q-plainfast":
+                continue
+            _, pages = hbpdump.parse(load(c["case"]))
+            pg = pages[0]
+            h = pg["header"]
+            key = (h["size_code"], hbpdump.border_class(h), pg["I"] == 0x31)
+            groups.setdefault(key, []).append((c["case"], pg))
+        for key, caps in groups.items():
+            t_end = max(pg["feed_total"] for _, pg in caps)
+            for case, pg in caps:
+                with self.subTest(case=case):
+                    if pg["feed_total"] == t_end:
+                        continue
+                    self.assertEqual(key[1:], ("bordered", False), "only plain bordered may stop short")
+                    last = sum(ps["feed_before"] for ps in pg["passes"])
+                    self.assertEqual(pg["feed_total"], last, "no page-out feed")
+                    self.assertGreater(last + 209 * 80, t_end, "last band reaches T_end")
+        tot = {k: max(pg["feed_total"] for _, pg in v) for k, v in groups.items()}
+        self.assertEqual(tot[(1, "bordered", False)], 291440)
+        self.assertEqual(tot[(1, "borderless", False)], 289920)
+        self.assertEqual(tot[(10, "envelope", False)], 166720)
+
+    def test_imageable_width_every_size(self):
+        # Every size code captured has a measured imageable width, so
+        # page_resolution resolves x for every capture with ink. PlainFast
+        # (q-plainfast) is a 150-dpi mode we never emit (hbp.md 4.3).
+        for c in self.manifest:
+            if c["case"] == "q-plainfast":
+                continue
+            with self.subTest(case=c["case"]):
+                _, pages = hbpdump.parse(load(c["case"]), keep_rows=True)
+                r = hbpdump.page_resolution(pages[0])
+                if r is not None:
+                    self.assertIn(r[0], (600, 1200))
 
     def test_page_count(self):
         for case in ("duplex-none", "duplex-long", "duplex-short"):
