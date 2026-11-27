@@ -5,7 +5,7 @@
 #     -t brj-rig-print tools/rig/print
 FROM --platform=linux/386 debian:bookworm-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ghostscript file ca-certificates \
+ && apt-get install -y --no-install-recommends ghostscript file ca-certificates strace \
  && rm -rf /var/lib/apt/lists/*
 # setupPrintcapij (lpr postinst) mkdirs /var/spool/lpd/<model> non-recursively.
 RUN mkdir -p /var/spool/lpd && touch /etc/printcap

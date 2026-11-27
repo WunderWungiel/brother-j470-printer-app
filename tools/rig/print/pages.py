@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Generate synthetic PostScript test pages for the HBP capture matrix.
+
+usage: pages.py <name> <out.ps> [--size WxH_pt]
+       pages.py --list
+
+All pages are written by us; nothing here comes from Brother.
+"""
+import sys
+
+SIZES_PT = {
+    "A4": (595, 842), "Letter": (612, 792), "A5": (420, 595), "A6": (298, 420),
+    "4x6": (288, 432), "DL": (312, 624),
+}
+
+MM = 72 / 25.4
+
+
+def _doc(pages, w, h):
+    out = ["%!PS-Adobe-3.0", f"%%BoundingBox: 0 0 {w} {h}", f"%%Pages: {len(pages)}",
+           "%%EndComments",
+           f"<< /PageSize [{w} {h}] >> setpagedevice"]
+    for i, body in enumerate(pages, 1):
+        out += [f"%%Page: {i} {i}", "gsave", body, "grestore", "showpage"]
+    out.append("%%EOF")
+    return "\n".join(out) + "\n"
+
+
+def white(w, h):
+    return [""]
+
+
+def k100(w, h):
+    # DeviceGray black reaches Brother's filter as RGB (0,0,0) -> pure K.
+    # (0 0 0 1 setcmykcolor becomes rich black through Ghostscript's ICC path.)
+    return [f"0 setgray 0 0 {w} {h} rectfill"]
+
+
+def cmyk_patches(w, h):
+    s = 120
+    cells = [("1 0 0 0", 60, h - 60 - s), ("0 1 0 0", 60 + s + 40, h - 60 - s),
+             ("0 0 1 0", 60, h - 60 - 2 * s - 40), ("0 0 0 1", 60 + s + 40, h - 60 - 2 * s - 40)]
+    return ["\n".join(f"{c} setcmykcolor {x} {y} {s} {s} rectfill" for c, x, y in cells)]
+
+
+def grey_ramp(w, h):
+    n, x0, bw, bh = 21, 30, (w - 60) / 21, 150
+    return ["\n".join(f"{1 - i / 20:.3f} setgray {x0 + i * bw:.2f} {h / 2:.0f} {bw:.2f} {bh} rectfill"
+                      for i in range(n))]
+
+
+def rgb_ramp(w, h):
+    rows = []
+    for r, (cr, cg, cb) in enumerate([(1, 0, 0), (0, 1, 0), (0, 0, 1)]):
+        for i in range(32):
+            t = i / 31
+            rows.append(f"{cr * t:.3f} {cg * t:.3f} {cb * t:.3f} setrgbcolor "
+                        f"{30 + i * (w - 60) / 32:.2f} {h - 150 - r * 120} {(w - 60) / 32:.2f} 100 rectfill")
+    return ["\n".join(rows)]
+
+
+def text_10pt(w, h):
+    lines = ["/Helvetica findfont 10 scalefont setfont 0 setgray"]
+    y = h - 60
+    i = 0
+    while y > 60:
+        lines.append(f"50 {y} moveto (Line {i:03d}: The quick brown fox jumps over the lazy dog 0123456789) show")
+        y -= 13
+        i += 1
+    return ["\n".join(lines)]
+
+
+def photo_like(w, h):
+    # Smooth gradients via shfill (axial + radial), no Brother data.
+    return [f"""<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 {w} {h}]
+ /Function << /FunctionType 2 /Domain [0 1] /C0 [0.9 0.3 0.1] /C1 [0.1 0.4 0.9] /N 1 >> /Extend [true true] >> shfill
+<< /ShadingType 3 /ColorSpace /DeviceRGB /Coords [{w / 2} {h / 2} 0 {w / 2} {h / 2} {w / 3}]
+ /Function << /FunctionType 2 /Domain [0 1] /C0 [1 1 0.8] /C1 [0.2 0.6 0.2] /N 1 >> /Extend [false false] >> shfill"""]
+
+
+def duplex_4p(w, h):
+    pages = []
+    for n in range(1, 5):
+        pages.append(f"""/Helvetica-Bold findfont 200 scalefont setfont 0 setgray
+{w / 2 - 60} {h / 2 - 70} moveto ({n}) show
+newpath {w / 2} {h - 60} moveto {w / 2 - 50} {h - 140} lineto {w / 2 + 50} {h - 140} lineto closepath fill
+{w / 2 - 12} {h - 260} 24 120 rectfill""")
+    return pages
+
+
+def edge_marks(w, h):
+    out = ["0 setgray 0.5 setlinewidth"]
+    for d in (0, 3, 5):
+        o = d * MM
+        L = 20
+        out += [f"newpath {o} {h / 2 - L} moveto {o} {h / 2 + L} lineto stroke",
+                f"newpath {w - o} {h / 2 - L} moveto {w - o} {h / 2 + L} lineto stroke",
+                f"newpath {w / 2 - L} {o} moveto {w / 2 + L} {o} lineto stroke",
+                f"newpath {w / 2 - L} {h - o} moveto {w / 2 + L} {h - o} lineto stroke"]
+    out.append(f"0 0 0 1 setcmykcolor 0 0 15 15 rectfill {w - 15} {h - 15} 15 15 rectfill")
+    return ["\n".join(out)]
+
+
+PAGES = {"white": white, "k100": k100, "cmyk-patches": cmyk_patches, "grey-ramp": grey_ramp,
+         "rgb-ramp": rgb_ramp, "text-10pt": text_10pt, "photo-like": photo_like,
+         "duplex-4p": duplex_4p, "edge-marks": edge_marks}
+
+
+def main(argv):
+    if argv[1:2] == ["--list"]:
+        print("\n".join(PAGES))
+        return 0
+    if len(argv) < 3 or argv[1] not in PAGES:
+        print(__doc__, file=sys.stderr)
+        return 2
+    size = "A4"
+    if "--size" in argv:
+        size = argv[argv.index("--size") + 1]
+    w, h = SIZES_PT[size]
+    with open(argv[2], "w") as f:
+        f.write(_doc(PAGES[argv[1]](w, h), w, h))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
