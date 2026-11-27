@@ -31,8 +31,10 @@ typedef struct brj_passthru_job_s {
 // Starts a job: creates the spool directory and spool file. NULL on error.
 brj_passthru_t *brj_passthru_begin(const brj_passthru_cfg_t *cfg,
                                    const brj_passthru_job_t *job);
-// Starts page page_number (1-based). Two-sided even pages are rotated 180
-// degrees at end_page, so their header must have whole-byte pixels.
+// Starts the next page; page_number (1-based) is used only in error
+// messages. For two-sided-long-edge jobs every second page (counted by
+// libbrj) is rotated 180 degrees at end_page, so its header must have
+// whole-byte pixels.
 bool brj_passthru_start_page(brj_passthru_t *p, const cups_page_header2_t *hdr,
                              unsigned page_number);
 // Stores one line of cupsBytesPerLine bytes at row y.

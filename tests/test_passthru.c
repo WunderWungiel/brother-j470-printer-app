@@ -250,17 +250,33 @@ static bool wait_for_port(int port, long timeout_ms) {
   return false;
 }
 
-TEST(passthru_to_fake) {
+// Sends a two-page job with the given sides to an ippeveprinter fake and
+// reads back the first pixel of each page. page_arg is passed to
+// start_page for every page (as PAPPL does for image jobs) when nonzero;
+// otherwise pages are numbered 1, 2. Returns false and sets *skipped when
+// ippeveprinter is missing.
+typedef struct {
+  bool ok;
+  char err[256];
+  unsigned pages, w2, h2;
+  unsigned char first[2][3];
+  int spool_left;
+} fake_result_t;
+
+static bool run_fake_job(const char *sides, unsigned page_arg, fake_result_t *r,
+                         bool *skipped) {
+  memset(r, 0, sizeof(*r));
+  *skipped = false;
   if (!in_path("ippeveprinter")) {
-    printf("  skip: ippeveprinter not in PATH\n");
-    return;
+    *skipped = true;
+    return false;
   }
   char out[512], spool[512];
   make_tmpdir(out, sizeof(out));
   make_tmpdir(spool, sizeof(spool));
-  ASSERT_TRUE(out[0] && spool[0]);
   int port = free_port();
-  ASSERT_TRUE(port > 0);
+  if (!out[0] || !spool[0] || port <= 0)
+    return false;
   char portstr[16];
   snprintf(portstr, sizeof(portstr), "%d", port);
 
@@ -274,74 +290,138 @@ TEST(passthru_to_fake) {
            "Fake J470", (char *)NULL);
     _exit(127);
   }
-  ASSERT_TRUE(pid > 0);
+  if (pid < 0)
+    return false;
 
   bool up = wait_for_port(port, 10000);
-  bool ok = false;
-  char err[256] = "";
   if (up) {
     brj_passthru_cfg_t cfg = {.host = "localhost", .port = port,
                               .resource = "/ipp/print", .spool_dir = spool,
                               .max_attempts = 3, .retry_delay_ms = 0};
-    brj_passthru_job_t job = default_job("two-sided-long-edge");
+    brj_passthru_job_t job = default_job(sides);
     brj_passthru_t *p = brj_passthru_begin(&cfg, &job);
-    ok = p && write_small_page(p, "two-sided-long-edge", 1) &&
-         write_small_page(p, "two-sided-long-edge", 2);
+    // Pixel content always encodes the real page (1, 2).
+    r->ok = p;
+    for (unsigned pg = 1; r->ok && pg <= 2; pg++) {
+      cups_page_header2_t h = small_header(sides);
+      r->ok = brj_passthru_start_page(p, &h, page_arg ? page_arg : pg);
+      unsigned char line[24];
+      for (unsigned y = 0; r->ok && y < 8; y++) {
+        for (unsigned x = 0; x < 8; x++)
+          pixel(pg, x, y, line + x * 3);
+        r->ok = brj_passthru_write_line(p, y, line);
+      }
+      r->ok = r->ok && brj_passthru_end_page(p);
+    }
     if (p)
-      ok = brj_passthru_finish(p, err, sizeof(err)) && ok;
+      r->ok = brj_passthru_finish(p, r->err, sizeof(r->err)) && r->ok;
+  } else {
+    snprintf(r->err, sizeof(r->err), "fake did not come up");
   }
 
   char file[1024] = "";
   bool have_file = false;
-  for (int i = 0; ok && i < 100 && !have_file; i++) {
+  for (int i = 0; r->ok && i < 100 && !have_file; i++) {
     have_file = find_file(out, ".pwg", file, sizeof(file));
     if (!have_file)
       sleep_ms(100);
   }
-
-  unsigned pages = 0, w2 = 0, h2 = 0;
-  unsigned char first2[3] = {0};
   if (have_file) {
     int fd = open(file, O_RDONLY);
     cups_raster_t *ras = cupsRasterOpen(fd, CUPS_RASTER_READ);
     cups_page_header2_t h;
     unsigned char line[24];
     while (ras && cupsRasterReadHeader2(ras, &h)) {
-      pages++;
+      r->pages++;
       for (unsigned y = 0; y < h.cupsHeight; y++) {
         if (cupsRasterReadPixels(ras, line, h.cupsBytesPerLine) == 0)
           break;
-        if (pages == 2 && y == 0)
-          memcpy(first2, line, 3);
+        if (y == 0 && r->pages <= 2)
+          memcpy(r->first[r->pages - 1], line, 3);
       }
-      if (pages == 2) {
-        w2 = h.cupsWidth;
-        h2 = h.cupsHeight;
+      if (r->pages == 2) {
+        r->w2 = h.cupsWidth;
+        r->h2 = h.cupsHeight;
       }
     }
     cupsRasterClose(ras);
     close(fd);
+  } else if (r->ok) {
+    r->ok = false;
+    snprintf(r->err, sizeof(r->err), "no output file from the fake");
   }
 
   kill(pid, SIGTERM);
   waitpid(pid, NULL, 0);
-  int spool_left = count_entries(spool);
+  r->spool_left = count_entries(spool);
   rm_rf(out);
   rm_rf(spool);
+  return true;
+}
 
-  ASSERT_TRUE(up);
-  if (!ok)
-    TEST_FAIL_("finish failed: %s", err);
-  ASSERT_TRUE(have_file);
-  ASSERT_EQ_INT(pages, 2);
-  ASSERT_EQ_INT(w2, 8);
-  ASSERT_EQ_INT(h2, 8);
-  unsigned char last2[3];
-  pixel(2, 7, 7, last2); // last pixel written for page 2
-  ASSERT_EQ_INT(first2[0], last2[0]);
-  ASSERT_EQ_INT(first2[1], last2[1]);
-  ASSERT_EQ_INT(first2[2], last2[2]);
-  ASSERT_EQ_INT(spool_left, 0);
+// The first pixel of a page as written: (page, 0, 0); rotated: (page, 7, 7).
+static void expect_first(const unsigned char *got, unsigned page, bool rotated) {
+  unsigned char want[3];
+  pixel(page, rotated ? 7 : 0, rotated ? 7 : 0, want);
+  if (memcmp(got, want, 3) != 0)
+    TEST_FAIL_("page %u first pixel %u,%u,%u, want %u,%u,%u (%s)", page,
+               got[0], got[1], got[2], want[0], want[1], want[2],
+               rotated ? "rotated" : "upright");
+}
+
+TEST(passthru_to_fake_long_edge) {
+  fake_result_t r;
+  bool skipped;
+  bool ran = run_fake_job("two-sided-long-edge", 0, &r, &skipped);
+  if (skipped) {
+    printf("  skip: ippeveprinter not in PATH\n");
+    return;
+  }
+  ASSERT_TRUE(ran);
+  if (!r.ok)
+    TEST_FAIL_("job failed: %s", r.err);
+  ASSERT_EQ_INT(r.pages, 2);
+  ASSERT_EQ_INT(r.w2, 8);
+  ASSERT_EQ_INT(r.h2, 8);
+  // PWG sheet-back=Rotated: long-edge back sides are rotated, fronts not.
+  expect_first(r.first[0], 1, false);
+  expect_first(r.first[1], 2, true);
+  ASSERT_EQ_INT(r.spool_left, 0);
+}
+
+TEST(passthru_to_fake_short_edge) {
+  fake_result_t r;
+  bool skipped;
+  bool ran = run_fake_job("two-sided-short-edge", 0, &r, &skipped);
+  if (skipped) {
+    printf("  skip: ippeveprinter not in PATH\n");
+    return;
+  }
+  ASSERT_TRUE(ran);
+  if (!r.ok)
+    TEST_FAIL_("job failed: %s", r.err);
+  ASSERT_EQ_INT(r.pages, 2);
+  // Short edge (tumble) with sheet-back=Rotated: nothing is rotated.
+  expect_first(r.first[0], 1, false);
+  expect_first(r.first[1], 2, false);
+}
+
+TEST(passthru_parity_ignores_caller_page_number) {
+  // PAPPL passes page 0 for every copy of an image job; libbrj must count
+  // pages itself so the second sheet side is still rotated.
+  fake_result_t r;
+  bool skipped;
+  bool ran = run_fake_job("two-sided-long-edge", 1, &r, &skipped);
+  if (skipped) {
+    printf("  skip: ippeveprinter not in PATH\n");
+    return;
+  }
+  ASSERT_TRUE(ran);
+  if (!r.ok)
+    TEST_FAIL_("job failed: %s", r.err);
+  ASSERT_EQ_INT(r.pages, 2);
+  expect_first(r.first[0], 1, false);
+  expect_first(r.first[1], 2, true);
 }
 
 RUN_TESTS()

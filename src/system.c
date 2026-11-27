@@ -3,12 +3,14 @@
 
 #include "driver.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #define DEFAULT_DEVICE_HOST "BRW2C337A54A224.local"
 #define DEFAULT_IPP_PORT 631
@@ -67,6 +69,22 @@ static void pick_dir(char *buf, size_t len, const char *override,
              fallback, suffix);
 }
 
+// Deletes pass-through spool files left by a killed service.
+static void sweep_spool(const char *dir) {
+  DIR *d = opendir(dir);
+  if (!d)
+    return;
+  struct dirent *e;
+  while ((e = readdir(d))) {
+    if (strncmp(e->d_name, "brj-job-", 8) != 0)
+      continue;
+    char path[2048];
+    if (snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) < (int)sizeof(path))
+      unlink(path);
+  }
+  closedir(d);
+}
+
 static pappl_loglevel_t parse_loglevel(const char *s) {
   if (!s) return PAPPL_LOGLEVEL_INFO;
   if (!strcmp(s, "debug")) return PAPPL_LOGLEVEL_DEBUG;
@@ -115,6 +133,9 @@ pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
     papplSystemDelete(system);
     return NULL;
   }
+  // Only after the port is ours, so a second instance cannot delete the
+  // files of a running one.
+  sweep_spool(brj_passthru_spool_dir);
 
   brj_device_register_scheme();
   papplSystemSetPrinterDrivers(system, 1, brj_drivers, brj_autoadd_cb, NULL,
@@ -123,6 +144,7 @@ pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
   pappl_version_t version = { .name = "brother-j470", .sversion = VERSION };
   papplSystemSetVersions(system, 1, &version);
 
+  bool created = false;
   if (!papplSystemLoadState(system, state_file) ||
       papplSystemGetNextPrinterID(system) == 1) {
     char uri[1024];
@@ -137,8 +159,14 @@ pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
       return NULL;
     }
     papplSystemSetDefaultPrinterID(system, papplPrinterGetID(printer));
+    created = true;
   }
   papplSystemSetSaveCallback(system, save_state, state_file);
+  // PAPPL only saves on changes made while running, so a printer created
+  // here would otherwise keep following BRJ_DEVICE_* until the first edit.
+  if (created && !papplSystemSaveState(system, state_file))
+    papplLog(system, PAPPL_LOGLEVEL_WARN, "Unable to save state to '%s'.",
+             state_file);
   papplSystemAddTimerCallback(system, time(NULL), STATUS_INTERVAL,
                               brj_status_timer_cb, NULL);
   return system;

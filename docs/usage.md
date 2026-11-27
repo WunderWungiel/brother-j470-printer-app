@@ -106,6 +106,15 @@ It should read `Gray *RGB`.
 Open <http://localhost:8631>. It shows the printer, its ink levels and jobs,
 and lets you change default media, quality and duplex.
 
+## Current limitations
+
+- **No borderless printing yet.** The printer supports it on only some
+  sizes, and the service cannot yet offer it per size, so every size prints
+  with the 3 mm border. Use the old direct queue (below) for borderless.
+- **Envelope margins:** the printer needs about 22 mm at the top and bottom
+  of envelopes, but the service advertises 3 mm, so keep content away from
+  those edges.
+
 ## The old direct queue
 
 If you already had a driverless queue that prints straight to the printer

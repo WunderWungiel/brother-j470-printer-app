@@ -175,8 +175,13 @@ bool brj_passthru_start_page(brj_passthru_t *p, const cups_page_header2_t *hdr,
     set_err(p, "page %u has an empty raster header", page_number);
     return false;
   }
-  bool two_sided = p->sides && strncmp(p->sides, "two-sided", 9) == 0;
-  p->rotate = two_sided && page_number % 2 == 0;
+  // The device reports pwg-raster-document-sheet-back=Rotated: back sides
+  // of long-edge (non-tumble) duplex are rotated 180 degrees, short-edge
+  // back sides are not (PWG 5102.4). Parity comes from our own page count,
+  // since PAPPL passes 0 for every copy of an image job.
+  unsigned sheet_side = p->pages + 1;
+  p->rotate = p->sides && strcmp(p->sides, "two-sided-long-edge") == 0 &&
+              sheet_side % 2 == 0;
   if (p->rotate && (hdr->cupsBitsPerPixel % 8 != 0 ||
                     hdr->cupsBytesPerLine !=
                         hdr->cupsWidth * (hdr->cupsBitsPerPixel / 8))) {

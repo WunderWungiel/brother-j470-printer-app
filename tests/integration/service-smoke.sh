@@ -76,7 +76,9 @@ wait_for 15 ipptool -q "ipp://localhost:$FAKE_PORT/ipp/print" "$TMP/ping.test" |
 
 # 2. Service.
 PORT=$(free_port)
-mkdir -p "$TMP/state" "$TMP/spool"
+mkdir -p "$TMP/state" "$TMP/spool/passthru"
+# Left behind by a killed service; startup must remove it.
+touch "$TMP/spool/passthru/brj-job-stale"
 BRJ_DEVICE_HOST=127.0.0.1 BRJ_DEVICE_IPP_PORT=$FAKE_PORT BRJ_LISTEN_PORT=$PORT \
   BRJ_STATE_DIR="$TMP/state" BRJ_SPOOL_DIR="$TMP/spool" \
   "$SERVICE" server -o log-level=debug -o log-file="$TMP/service.log" &
@@ -95,6 +97,15 @@ grep 'document-format-supported' <<<"$ATTRS" | grep -q 'image/pwg-raster' ||
 # every CUPS job would print grey. The device itself defaults to color.
 grep -q 'print-color-mode-default (keyword) = color$' <<<"$ATTRS" ||
   fail "print-color-mode-default is not 'color' (CUPS would default to Gray)"
+
+# The device is borderless for only some sizes and PAPPL cannot say which,
+# so no size may be offered with 0 margins.
+if grep -E 'media-(left|right|top|bottom)-margin-supported' <<<"$ATTRS" |
+   grep -Eq '= (0,|.*,0(,|$)|0$)'; then
+  fail "a 0 (borderless) margin is advertised"
+fi
+[[ -s $TMP/state/state.conf ]] || fail "state.conf was not written on first start"
+[[ ! -e $TMP/spool/passthru/brj-job-stale ]] || fail "stale spool file was not removed"
 
 # 4. Print through to the fake.
 "$MKPWG" "$TMP/page.pwg"

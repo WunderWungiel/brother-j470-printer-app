@@ -133,13 +133,13 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
 
   d->left_right = m->margin_left;
   d->bottom_top = m->margin_top;
+  // PAPPL can only offer borderless for every size or none, and the device
+  // supports it for 8 of the 13. Phase 1 offers none; per-size margins
+  // (brj_media_size_t.borderless, envelope margins) come with Phase 2.
   d->borderless = false;
   d->num_media = 0;
-  for (size_t i = 0; i < m->num_sizes && d->num_media < PAPPL_MAX_MEDIA; i++) {
+  for (size_t i = 0; i < m->num_sizes && d->num_media < PAPPL_MAX_MEDIA; i++)
     d->media[d->num_media++] = m->sizes[i].pwg_name;
-    if (m->sizes[i].borderless)
-      d->borderless = true;
-  }
   d->num_type = 0;
   for (size_t i = 0; i < m->num_media_types && d->num_type < PAPPL_MAX_TYPE; i++)
     d->type[d->num_type++] = m->media_types[i];
@@ -223,7 +223,7 @@ static bool rstartpage(pappl_job_t *job, pappl_pr_options_t *o,
                        pappl_device_t *device, unsigned page) {
   (void)device;
   brj_passthru_t *p = papplJobGetData(job);
-  // PAPPL counts pages from 0; libbrj from 1 (even = back side).
+  // PAPPL counts pages from 0; libbrj from 1 (and tracks sides itself).
   return p && brj_passthru_start_page(p, &o->header, page + 1);
 }
 
