@@ -1,6 +1,7 @@
 """Minimal stdlib pcap reader with TCP stream reassembly (dev-only tool).
 
     read_tcp_streams(path, port=None) -> list[Stream]
+    read_udp(path, port=None) -> list[(src, dst, payload)]   src/dst = (ip_str, port)
 
 A Stream is one TCP connection. `.client` is the bytes the connecting side
 sent, `.server` the bytes the other side sent, both in sequence order with
@@ -135,6 +136,24 @@ def read_tcp_streams(path, port=None):
             s.client, s.server = bytes(s.client), bytes(s.server)
             s.events = [(d, bytes(b)) for d, b in s.events]
             out.append(s)
+    return out
+
+
+def read_udp(path, port=None):
+    out = []
+    for lt, frame in _packets(path):
+        ip = _ipv4(lt, frame)
+        if not ip or len(ip) < 20 or ip[0] >> 4 != 4 or ip[9] != 17:
+            continue
+        ihl = (ip[0] & 15) * 4
+        tot = struct.unpack(">H", ip[2:4])[0]
+        udp = ip[ihl:tot]
+        sp, dp, ln = struct.unpack(">HHH", udp[:6])
+        if port is not None and port not in (sp, dp):
+            continue
+        src = (".".join(map(str, ip[12:16])), sp)
+        dst = (".".join(map(str, ip[16:20])), dp)
+        out.append((src, dst, bytes(udp[8:ln])))
     return out
 
 
