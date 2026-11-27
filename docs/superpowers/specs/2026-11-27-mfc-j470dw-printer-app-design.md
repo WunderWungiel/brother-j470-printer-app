@@ -228,6 +228,17 @@ and errors by polling the device's IPP attributes. The builder can switch
 to IPP with `document-format=application/vnd.brother-hbp` if that gives
 better job feedback.
 
+**Device URI (decided in Phase 1).** The printer's device URI is
+`brj-ipp://<host>:631/ipp/print`, a custom PAPPL scheme whose open/write
+are no-ops: libbrj submits over IPP itself. Phase 1 chose this over the
+planned `socket://host:9100` because PAPPL opens the device for every job,
+so `socket://` would have held a pointless 9100 connection during each
+pass-through job. The URI is saved in `state.conf`. Phase 2 must therefore
+keep accepting `brj-ipp://` URIs from existing state. It either keeps the
+scheme and derives the 9100 and IPP endpoints from its host, or migrates
+saved URIs on load. It must not leave an existing install with a printer
+it can't open.
+
 ### 7.3 Scanning
 
 **`libbrj/scan`** is a client for Brother's network scan protocol (TCP
