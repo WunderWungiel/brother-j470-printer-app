@@ -6,5 +6,6 @@
 #include "status.h"
 #include "raster_util.h"
 #include "passthru.h"
+#include "hbp_settings.h"
 
 #endif

@@ -5,37 +5,77 @@
 //   - sizes: media-supported (fixed sizes; the custom_min/max range is
 //     not represented here);
 //   - borderless: the size has a media-col-database entry with 0 margins;
-//   - media_types: media-type-supported;
+//   - media_types: media-type-supported, extended in Phase 2 with the
+//     Brother media the HBP encoder can select;
 //   - margins: the bordered default (media-col-default, 300 on every side);
-//   - resolutions: printer-resolution-supported.
-// Phase 2 extends the table from docs/protocol/hbp.md.
+//   - resolutions: printer-resolution-supported, plus 600 dpi for the
+//     native HBP path.
+// The HBP layouts and media codes come from docs/protocol/hbp.md §2, §4.2
+// and §7.1 (values measured from captures; no Brother data file is used).
 #include "model.h"
 
 #include <string.h>
 
+// HBP layouts, hbp.md §7.1: {valid, s, S, W600, H600, L, T, T_end plain,
+// T_end HQ}. Envelopes have no HQ capture (T_end HQ 0).
+#define BORDERED(s, s1, w, h, tp, tq)                                      \
+  {true, s, {63, s1, 70, 11}, w, h, 75, 75, tp, tq}
+#define BORDERLESS(s, w, h, tp, tq)                                        \
+  {true, s, {-12, -95, 12, -95}, w, h, 8, 8, tp, tq}
+#define ENVELOPE(s, s1, w, h, tp)                                          \
+  {true, s, {505, s1, 70, 11}, w, h, 75, 517, tp, 0}
+#define NONE {0}
+
+// Short-edge duplex is not allowed for A6, 4x6, 5x8, Photo L, 5x7 (2L) or DL
+// (hbp.md §2); the other envelopes are not duplexed at all (hbp_settings.c).
 static const brj_media_size_t j470dw_sizes[] = {
-    {"iso_a4_210x297mm", 21000, 29700, true},
-    {"na_letter_8.5x11in", 21590, 27940, true},
-    {"na_executive_7.25x10.5in", 18415, 26670, false},
-    {"iso_a5_148x210mm", 14800, 21000, false},
-    {"iso_a6_105x148mm", 10500, 14800, true},
-    {"na_index-4x6_4x6in", 10160, 15240, true},
-    {"na_index-5x8_5x8in", 12700, 20320, true},
-    {"oe_photo-l_3.5x5in", 8890, 12700, true},
-    {"na_5x7_5x7in", 12700, 17780, true},
-    {"na_number-10_4.125x9.5in", 10477, 24130, false},
-    {"iso_dl_110x220mm", 11000, 22000, false},
-    {"na_monarch_3.875x7.5in", 9842, 19050, false},
-    {"iso_c5_162x229mm", 16200, 22900, false},
+    {"iso_a4_210x297mm", 21000, 29700, true, false, true,
+     BORDERED(1, 74, 4808, 6868, 291440, 290290),
+     BORDERLESS(1, 4944, 7000, 289920, 295785)},
+    {"na_letter_8.5x11in", 21590, 27940, true, false, true,
+     BORDERED(0, 76, 4952, 6452, 274800, 274050),
+     BORDERLESS(0, 5088, 6584, 273120, 279545)},
+    {"na_executive_7.25x10.5in", 18415, 26670, false, false, true,
+     BORDERED(3, 76, 4200, 6152, 262800, 261870), NONE},
+    {"iso_a5_148x210mm", 14800, 21000, false, false, true,
+     BORDERED(7, 73, 3352, 4808, 209040, 208075), NONE},
+    {"iso_a6_105x148mm", 10500, 14800, true, false, false,
+     BORDERED(11, 76, 2328, 3352, 150800, 150220),
+     BORDERLESS(11, 2464, 3484, 155520, 155260)},
+    {"na_index-4x6_4x6in", 10160, 15240, true, false, false,
+     BORDERED(20, 76, 2256, 3452, 154800, 154280),
+     BORDERLESS(20, 2384, 3584, 155520, 159320)},
+    {"na_index-5x8_5x8in", 12700, 20320, true, false, false,
+     BORDERED(19, 76, 2856, 4652, 202800, 201985),
+     BORDERLESS(19, 2984, 4784, 205920, 207480)},
+    {"oe_photo-l_3.5x5in", 8890, 12700, true, false, false,
+     BORDERED(24, 76, 1952, 2852, 130800, 129920),
+     BORDERLESS(24, 2088, 2984, 130320, 135415)},
+    {"na_5x7_5x7in", 12700, 17780, true, false, false,
+     BORDERED(25, 73, 2840, 4060, 179120, 178640),
+     BORDERLESS(25, 2976, 4200, 180720, 184135)},
+    {"na_number-10_4.125x9.5in", 10477, 24130, false, true, false,
+     ENVELOPE(12, 517, 2328, 4668, 186720), NONE},
+    {"iso_dl_110x220mm", 11000, 22000, false, true, false,
+     ENVELOPE(10, 517, 2456, 4168, 166720), NONE},
+    {"na_monarch_3.875x7.5in", 9842, 19050, false, true, false,
+     ENVELOPE(13, 517, 2176, 3468, 138720), NONE},
+    {"iso_c5_162x229mm", 16200, 22900, false, true, false,
+     ENVELOPE(6, 514, 3680, 4376, 175040), NONE},
 };
 
-static const char *const j470dw_media_types[] = {
-    "stationery",
-    "stationery-inkjet",
-    "photographic-glossy",
+// hbp.md §4.2 media codes; HQ = every non-plain media (§2).
+static const brj_media_type_t j470dw_media_types[] = {
+    {"stationery", 0, 0, false, true, true},
+    {"stationery-heavyweight", 0, 2, false, true, false},
+    {"stationery-inkjet", 1, 0, true, true, false},
+    {"photographic-matte", 1, 0, true, true, false},
+    {"photographic-glossy", 6, 0, true, true, false},
+    {"photographic-high-gloss", 7, 0, true, true, false},
+    {"transparency", 4, 0, true, false, false},
 };
 
-static const int j470dw_resolutions[] = {300};
+static const int j470dw_resolutions[] = {300, 600};
 
 static const brj_model_t j470dw = {
     .make_and_model = "Brother MFC-J470DW",
@@ -61,5 +101,15 @@ const brj_media_size_t *brj_model_find_size(const brj_model_t *m,
   for (size_t i = 0; i < m->num_sizes; i++)
     if (strcmp(m->sizes[i].pwg_name, pwg_name) == 0)
       return &m->sizes[i];
+  return NULL;
+}
+
+const brj_media_type_t *brj_model_find_type(const brj_model_t *m,
+                                            const char *pwg) {
+  if (!m || !pwg)
+    return NULL;
+  for (size_t i = 0; i < m->num_media_types; i++)
+    if (strcmp(m->media_types[i].pwg, pwg) == 0)
+      return &m->media_types[i];
   return NULL;
 }

@@ -11,6 +11,7 @@ libbrj = static_library('brj',
   'libbrj/status.c',
   'libbrj/raster_util.c',
   'libbrj/passthru.c',
+  'libbrj/hbp_settings.c',
   include_directories: libbrj_inc,
   dependencies: cups_dep)
 libbrj_dep = declare_dependency(
@@ -29,7 +30,7 @@ brother_j470 = executable('brother-j470',
   install: true)
 
 test_inc = include_directories('tests')
-foreach t : ['model', 'status', 'raster_util', 'passthru']
+foreach t : ['model', 'status', 'raster_util', 'passthru', 'hbp_settings']
   test(t, executable('test_' + t, 'tests/test_' + t + '.c',
     include_directories: test_inc,
     dependencies: libbrj_dep))

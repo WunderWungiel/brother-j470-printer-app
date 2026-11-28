@@ -142,7 +142,7 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
     d->media[d->num_media++] = m->sizes[i].pwg_name;
   d->num_type = 0;
   for (size_t i = 0; i < m->num_media_types && d->num_type < PAPPL_MAX_TYPE; i++)
-    d->type[d->num_type++] = m->media_types[i];
+    d->type[d->num_type++] = m->media_types[i].pwg;
 
   d->num_source = 1;
   d->source[0] = "main";
