@@ -37,6 +37,8 @@ typedef struct {
   hbpd_pass_t *passes;
   size_t num_passes;
   unsigned feed_total; // sum of every F on the page
+  unsigned *feeds;     // every F value on the page, in order
+  size_t num_feeds;
 } hbpd_page_t;
 
 typedef struct {
@@ -79,6 +81,7 @@ static inline void hbpd_free(hbpd_job_t *j) {
       free(pg->passes[q].row_len);
     }
     free(pg->passes);
+    free(pg->feeds);
   }
   free(j->pages);
   j->pages = NULL;
@@ -238,7 +241,7 @@ static inline bool hbpd_header_(hbpd_cur_t *c, hbpd_header_t *h) {
 
 // body := I (F+ pass)* F* FF ; the leading I is consumed by the caller.
 static inline bool hbpd_body_(hbpd_cur_t *c, hbpd_page_t *pg) {
-  size_t pass_cap = 0, slot_cap = 0;
+  size_t pass_cap = 0, slot_cap = 0, feed_cap = 0;
   unsigned feed = 0;
   bool fed = false, in_pass = false;
   int pending_D = -1;
@@ -259,6 +262,9 @@ static inline bool hbpd_body_(hbpd_cur_t *c, hbpd_page_t *pg) {
         return false;
       feed += v;
       pg->feed_total += v;
+      pg->feeds = (unsigned *)hbpd_grow_(pg->feeds, &feed_cap,
+                                         pg->num_feeds + 1, sizeof *pg->feeds);
+      pg->feeds[pg->num_feeds++] = v;
       fed = true;
       in_pass = false;
       break;
