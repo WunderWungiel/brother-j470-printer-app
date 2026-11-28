@@ -182,10 +182,10 @@ docs/usage.md                    native printing, options, the rendering switch
 - `tall-hq`: Glossy, `k100`, to see whether HQ has a ramp-out at the page
   end.
 
-- [ ] **Step 1:** Add the cases and pages. Run `tools/rig/print/capture-matrix.sh`.
+- [x] **Step 1:** Add the cases and pages. Run `tools/rig/print/capture-matrix.sh`.
   Expected: `manifest.json` lists the new cases, and every `.hbp` is
   non-empty.
-- [ ] **Step 2:** Add tests to `tests/tools/test_hbpdump.py` (skip if the
+- [x] **Step 2:** Add tests to `tests/tools/test_hbpdump.py` (skip if the
   fixtures are absent):
   - `test_hq_pixel_format`: in `md-glossy-photo` every decompressed byte's
     four 2-bit fields are in 0..3, at least one byte has two non-zero
@@ -198,14 +198,14 @@ docs/usage.md                    native printing, options, the rendering switch
 
   Run: `python3 -I -m unittest discover tests/tools -v`. Expected: the new
   tests FAIL.
-- [ ] **Step 3:** Update `hbpdump.py` until all the tests pass.
-- [ ] **Step 4:** Measure and write `hbp.md` §7. Correct §4.3: HQ is
+- [x] **Step 3:** Update `hbpdump.py` until all the tests pass.
+- [x] **Step 4:** Measure and write `hbp.md` §7. Correct §4.3: HQ is
   2 bpp, levels 0–3, 1200 dpi across. Confirm 1200 with `edge-marks` HQ,
   where the crop-mark spacing in pixels must equal 2× the plain-mode
   value. If any table cell can't be measured, write "unmeasured" there and
   list it under §5 "Open". Task 2 then leaves that size out of the HBP
   table, and that size falls back to pass-through.
-- [ ] **Step 5:** Commit:
+- [x] **Step 5:** Commit:
   `git add tools/rig/print tools/hbpdump.py tests/tools docs/protocol/hbp.md && git commit -m "recon: HBP layout tables, HQ 2-bpp pixel format, gap captures"`
 
 ### Task 2: Model tables and option resolution
@@ -320,7 +320,7 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
     (unidirectional, for better registration).
 12. `ink_scale` = 1.0 × 0.8 for `IPP_QUALITY_DRAFT` × 0.7 for `ink_save`.
 
-- [ ] **Step 1:** Update `tests/test_model.c`:
+- [x] **Step 1:** Update `tests/test_model.c`:
   - `res_300_600`: resolutions are `{300, 600}`;
   - `types_count`: 7 media types;
   - `find_type_bp71`: `photographic-high-gloss` has `hbp_media == 7`;
@@ -331,7 +331,7 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
   - `a6_no_short_edge`: A6 has `short_edge_ok == false`, and A4 has it true.
 
   Keep every Phase 1 test, but replace `res_300`.
-- [ ] **Step 2:** Write `tests/test_hbp_settings.c`:
+- [x] **Step 2:** Write `tests/test_hbp_settings.c`:
   - `settings_a4_plain_color`: stationery, A4, colour, normal. Expect
     PLAIN, `I 0x41`, `P {0x80,1,0xD1}`, `rows_per_pass` 209, `pass_feed`
     16720, `use_k`, `bidir`, empty warning.
@@ -359,13 +359,13 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
   - `settings_unknown_size`: `"iso_a3_297x420mm"` returns false, and `err`
     is non-empty.
   - `settings_unknown_type`: `"foo"` resolves as stationery.
-- [ ] **Step 3:** Run `meson test -C build model hbp_settings`. Expected:
+- [x] **Step 3:** Run `meson test -C build model hbp_settings`. Expected:
   FAIL.
-- [ ] **Step 4:** Implement the tables from `hbp.md` §7 and the rules
+- [x] **Step 4:** Implement the tables from `hbp.md` §7 and the rules
   above. Update `driver.c`'s media-type loop to use `->pwg`.
-- [ ] **Step 5:** Run `meson test -C build`. Expected: all PASS, including
+- [x] **Step 5:** Run `meson test -C build`. Expected: all PASS, including
   `service-smoke`.
-- [ ] **Step 6:** Commit: `git commit -m "libbrj: HBP layout tables and option resolution"`
+- [x] **Step 6:** Commit: `git commit -m "libbrj: HBP layout tables and option resolution"`
 
 ### Task 3: Row compression and the test decoder
 
@@ -408,7 +408,7 @@ simple and close to optimal):
 overruns its payload, a `G` length longer than the remaining bytes,
 unknown command bytes, and a job not framed by `NUL×4608 ESC| ESC@ … ESC@`.
 
-- [ ] **Step 1:** Write `tests/test_hbp_compress.c`:
+- [x] **Step 1:** Write `tests/test_hbp_compress.c`:
   - `compress_zero_row`: returns 0;
   - `compress_single_byte`: `{0,0,0,5}` encodes as `{0x23, 0x05}`;
   - `compress_long_zero_run`: 40 zeros then `0x11` encodes as
@@ -418,10 +418,10 @@ unknown command bytes, and a job not framed by `NUL×4608 ESC| ESC@ … ESC@`.
     ~70 % zeros. `hbpd_unpack_row` padded to n equals the input, and the
     length is ≤ `brj_hbp_compress_bound(n)`;
   - `decode_rejects_overrun`: payload `{0xE0, 1, 2}` fails.
-- [ ] **Step 2:** Run `meson test -C build hbp_compress`. Expected: FAIL.
-- [ ] **Step 3:** Implement both files.
-- [ ] **Step 4:** Run the test. Expected: PASS.
-- [ ] **Step 5:** Commit: `git commit -m "libbrj: HBP row compression, test decoder"`
+- [x] **Step 2:** Run `meson test -C build hbp_compress`. Expected: FAIL.
+- [x] **Step 3:** Implement both files.
+- [x] **Step 4:** Run the test. Expected: PASS.
+- [x] **Step 5:** Commit: `git commit -m "libbrj: HBP row compression, test decoder"`
 
 ### Task 4: Stream writer and pass scheduler
 
@@ -477,7 +477,7 @@ prints the row at `F_p + 80·r`.
 - **Feed-out:** split into `F` commands of at most 0x7FFF each, so that
   the page's `F` total equals `layout->feed_total`.
 
-- [ ] **Step 1:** Write `tests/test_hbp_writer.c`. Each test writes into a
+- [x] **Step 1:** Write `tests/test_hbp_writer.c`. Each test writes into a
   growable memory buffer, then parses it with `hbpd_parse`.
   - `writer_framing`: one blank A4 plain page. The bytes start with 4608
     NULs then `1B 7C 01 00 0C 1B 40`, end with `0C 1B 40`, and parse with
@@ -500,10 +500,10 @@ prints the row at `F_p + 80·r`.
     `brj_hbp_writer_buffered_rows(w) <= 1624`.
   - `writer_short_page`: 5 rows on A4. Feed total is still 291440.
   - `writer_feed_split`: no `F` value in any page is above 0x7FFF.
-- [ ] **Step 2:** Run `meson test -C build hbp_writer`. Expected: FAIL.
-- [ ] **Step 3:** Implement `hbp_writer.c`.
-- [ ] **Step 4:** Run the test. Expected: PASS.
-- [ ] **Step 5:** Commit: `git commit -m "libbrj: HBP stream writer with plain and HQ pass scheduling"`
+- [x] **Step 2:** Run `meson test -C build hbp_writer`. Expected: FAIL.
+- [x] **Step 3:** Implement `hbp_writer.c`.
+- [x] **Step 4:** Run the test. Expected: PASS.
+- [x] **Step 5:** Commit: `git commit -m "libbrj: HBP stream writer with plain and HQ pass scheduling"`
 
 ### Task 5: Colour pipeline v1 (convert, resample, halftone)
 
@@ -566,7 +566,7 @@ void brj_halftone_free(brj_halftone_t *h);
 - **Packing.** Plain: 4 bits, two pixels per byte, high nibble first. HQ:
   2 bits, four pixels per byte, MSB first. Pad bits are 0.
 
-- [ ] **Step 1:** Write `tests/test_color.c`:
+- [x] **Step 1:** Write `tests/test_color.c`:
   - `cmyk_white`: (255,255,255) gives all 0;
   - `cmyk_black_plain`: (0,0,0) with `use_k` gives `{0,0,0,255}`;
   - `cmyk_grey_is_k_only`: (128,128,128) with `use_k` gives c = m = y = 0
@@ -585,7 +585,7 @@ void brj_halftone_free(brj_halftone_t *h);
   - `resample_crop_oversize`: an input wider and taller than the page gives
     rows cropped to `width_px`, and the row count is ≤ the layout's
     printable height.
-- [ ] **Step 2:** Write `tests/test_halftone.c`:
+- [x] **Step 2:** Write `tests/test_halftone.c`:
   - `ht_zero`: an all-0 input gives an all-0 output, and the call returns
     false;
   - `ht_full`: 255 gives every pixel at `levels`, so plain bytes are
@@ -595,10 +595,10 @@ void brj_halftone_free(brj_halftone_t *h);
   - `ht_levels_range`: random input gives no plain nibble > 4 and no HQ
     field > 3;
   - `ht_deterministic`: the same input twice gives identical output.
-- [ ] **Step 3:** Run `meson test -C build color halftone`. Expected: FAIL.
-- [ ] **Step 4:** Implement both files.
-- [ ] **Step 5:** Run the tests. Expected: PASS.
-- [ ] **Step 6:** Commit: `git commit -m "libbrj: colour pipeline v1 (GCR, ink scale, resampling, error diffusion)"`
+- [x] **Step 3:** Run `meson test -C build color halftone`. Expected: FAIL.
+- [x] **Step 4:** Implement both files.
+- [x] **Step 5:** Run the tests. Expected: PASS.
+- [x] **Step 6:** Commit: `git commit -m "libbrj: colour pipeline v1 (GCR, ink scale, resampling, error diffusion)"`
 
 ### Task 6: HBP job API, spool, raw-socket send
 
@@ -655,11 +655,11 @@ void brj_hbp_abort(brj_hbp_job_t *j);                                 // frees a
   return true for a cancel.
 - **Cleanup.** The spool file is unlinked on every exit path.
 
-- [ ] **Step 1:** Write `tests/test_net.c`:
+- [x] **Step 1:** Write `tests/test_net.c`:
   - `net_connect_closed_port`: returns -1 within 2 s;
   - `net_roundtrip`: a listener thread on 127.0.0.1 receives exactly the
     1 MiB that `brj_net_write_all` sent.
-- [ ] **Step 2:** Write `tests/test_hbp_job.c`. Use a listener thread that
+- [x] **Step 2:** Write `tests/test_hbp_job.c`. Use a listener thread that
   stores what it receives, and can close early after N bytes. Each test
   also parses the received bytes with `hbpd_parse`.
   - `hbp_job_one_page`: one 8-line sRGB A4 page gives 1 page received, and
@@ -678,10 +678,10 @@ void brj_hbp_abort(brj_hbp_job_t *j);                                 // frees a
     poll. `finish` is true, and fewer bytes were received than a full job;
   - `hbp_spool_cleanup`: after `abort`, after a failed `finish` and after
     a good `finish`, the spool dir is empty.
-- [ ] **Step 3:** Run `meson test -C build net hbp_job`. Expected: FAIL.
-- [ ] **Step 4:** Implement `net.c`, then `hbp_job.c`.
-- [ ] **Step 5:** Run `meson test -C build`. Expected: all PASS.
-- [ ] **Step 6:** Commit: `git commit -m "libbrj: HBP job API with spool, copies, duplex, 9100 send"`
+- [x] **Step 3:** Run `meson test -C build net hbp_job`. Expected: FAIL.
+- [x] **Step 4:** Implement `net.c`, then `hbp_job.c`.
+- [x] **Step 5:** Run `meson test -C build`. Expected: all PASS.
+- [x] **Step 6:** Commit: `git commit -m "libbrj: HBP job API with spool, copies, duplex, 9100 send"`
 
 ### Task 7: `brj` CLI and fixture comparison
 
@@ -736,14 +736,14 @@ stationery plus duplex); `corm=Mono` → `print-color-mode=monochrome`;
 `cm-*`, `ce-on`, `dither`, `sd-on`, `q-plainfast`, `jpeg-*`,
 `duplex-long-d1/-d2`.
 
-- [ ] **Step 1:** Write `tests/tools/test_hbp_encoder.py`.
+- [x] **Step 1:** Write `tests/tools/test_hbp_encoder.py`.
   Run `meson test -C build hbp-encoder`. Expected: FAIL (no `brj`).
-- [ ] **Step 2:** Implement `src/brj.c` and `brj_hbp_finish_to_fd`.
-- [ ] **Step 3:** Run `meson test -C build hbp-encoder -v`. Expected: PASS.
+- [x] **Step 2:** Implement `src/brj.c` and `brj_hbp_finish_to_fd`.
+- [x] **Step 3:** Run `meson test -C build hbp-encoder -v`. Expected: PASS.
   Any mismatch means the Task 2 tables or the Task 4 scheduler disagree
   with Brother. Fix the code, not the test, unless `hbp.md` §7 was wrong.
   In that case, fix §7 first.
-- [ ] **Step 4:** Commit: `git commit -m "brj: CLI encoder/sender; encoder vs Brother fixture comparison"`
+- [x] **Step 4:** Commit: `git commit -m "brj: CLI encoder/sender; encoder vs Brother fixture comparison"`
 
 ### Task 8: Service integration
 
@@ -822,12 +822,12 @@ stationery plus duplex); `corm=Mono` → `print-color-mode=monochrome`;
   substitutes them). A native job to that instance must reach fake9100.
 - **Spool.** The service spool is empty after each job.
 
-- [ ] **Step 1:** Write `fake9100.py` and the smoke additions. Run
+- [x] **Step 1:** Write `fake9100.py` and the smoke additions. Run
   `meson test -C build service-smoke -v`. Expected: FAIL on the native job
   step.
-- [ ] **Step 2:** Implement the driver and system changes.
-- [ ] **Step 3:** Run `meson test -C build`. Expected: all PASS.
-- [ ] **Step 4:** Commit: `git commit -m "service: native HBP printing with pass-through switch and vendor options"`
+- [x] **Step 2:** Implement the driver and system changes.
+- [x] **Step 3:** Run `meson test -C build`. Expected: all PASS.
+- [x] **Step 4:** Commit: `git commit -m "service: native HBP printing with pass-through switch and vendor options"`
 
 ### Task 9: Live acceptance, exit criterion, docs
 
@@ -848,17 +848,17 @@ Before sending any HBP to the real printer:
 
 Only then ask.
 
-- [ ] **Step 1:** Read-only check. Run `ipptool -tv` against the service.
+- [x] **Step 1:** Read-only check. Run `ipptool -tv` against the service.
   Expect `printer-resolution-supported` 300 and 600 dpi,
   `print-quality-supported` 3,4,5, 7 media types, and the three
   `brother-*-supported` attributes.
-- [ ] **Step 2: Ask the owner for permission**, then send one A4 plain page
+- [x] **Step 2: Ask the owner for permission**, then send one A4 plain page
   of `cmyk-patches` via `lp -d MFC-J470DW-native`. Ask whether it printed,
   is positioned correctly (patch edges vs a ruler: within 1 mm of the
   Brother-equivalent position) and has no banding or misregistered bands.
   If the device rejects or mangles it, stop and debug with captures. Don't
   send further jobs.
-- [ ] **Step 3: Ask permission each time**, then run each of these one at a
+- [x] **Step 3: Ask permission each time**, then run each of these one at a
   time. Record the owner's verdict for each in `docs/acceptance/phase2.md`:
   - 600 dpi `text-10pt`, mono;
   - draft `cmyk-patches`;
@@ -870,21 +870,21 @@ Only then ask.
   - ink-save `cmyk-patches`;
   - DL envelope (owner loads an envelope), with the address area in the
     right place.
-- [ ] **Step 4: Exit criterion (spec §7.2).** With permission, print the
+- [x] **Step 4: Exit criterion (spec §7.2).** With permission, print the
   same `photo-like` + `grey-ramp` A4 chart at 300 dpi normal twice: once
   native and once with `brother-rendering=printer`. The owner compares
   them side by side.
-- [ ] **Step 5:** If the owner judges native worse in step 4, change the
+- [x] **Step 5:** If the owner judges native worse in step 4, change the
   `brother-rendering` default to `printer` in `driver.c`, record why in
   `docs/acceptance/phase2.md`, and run `meson test -C build`. Otherwise
   leave `native`.
-- [ ] **Step 6:** Update `docs/usage.md`. Cover:
+- [x] **Step 6:** Update `docs/usage.md`. Cover:
   - the new options and how they map (quality × media → mode);
   - the rendering switch in the web UI;
   - which combinations get downgraded;
   - that ink-save and draft scale ink in our pipeline;
   - firewall: none needed (outbound 9100).
-- [ ] **Step 7:** Commit: `git add docs src && git commit -m "phase 2: live acceptance and docs"`
+- [x] **Step 7:** Commit: `git add docs src && git commit -m "phase 2: live acceptance and docs"`
 
 ---
 
