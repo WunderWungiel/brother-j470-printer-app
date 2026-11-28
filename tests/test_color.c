@@ -27,6 +27,9 @@ static brj_hbp_settings_t settings(const char *type, bool color) {
   return settings_for(A4, type, color);
 }
 
+// Resample tests clear s.type so ink values pass through unlimited and
+// pixels can be traced from input to output.
+
 // Collects emitted rows: plane 0 (or the K plane) of each row.
 typedef struct {
   unsigned width, np, plane, rows, cap;
@@ -74,7 +77,7 @@ TEST(cmyk_black_plain) {
   ASSERT_EQ_INT(o[0], 0);
   ASSERT_EQ_INT(o[1], 0);
   ASSERT_EQ_INT(o[2], 0);
-  ASSERT_EQ_INT(o[3], 255);
+  ASSERT_EQ_INT(o[3], 240); // plain K limit 0.940 (hbp.md §7.6)
 }
 
 TEST(cmyk_grey_is_k_only) {
@@ -84,18 +87,48 @@ TEST(cmyk_grey_is_k_only) {
   ASSERT_EQ_INT(o[0], 0);
   ASSERT_EQ_INT(o[1], 0);
   ASSERT_EQ_INT(o[2], 0);
-  ASSERT_EQ_INT(o[3], 127);
+  ASSERT_EQ_INT(o[3], 119); // 127 x 0.940
 }
 
 TEST(cmyk_black_hq) {
+  // Composite black on glossy: each plane under its limit, and the sum
+  // capped at Brother's pure-black total (0.524 of full ink).
   brj_hbp_settings_t s = settings("photographic-glossy", true);
   ASSERT_TRUE(!s.use_k);
   uint8_t o[4];
   brj_color_rgb_to_cmyk(&s, 0, 0, 0, o);
-  ASSERT_EQ_INT(o[0], 255);
-  ASSERT_EQ_INT(o[1], 255);
-  ASSERT_EQ_INT(o[2], 255);
+  ASSERT_TRUE(o[0] > 0 && o[0] <= 56);  // C limit 0.219
+  ASSERT_TRUE(o[1] > 0 && o[1] <= 64);  // M limit 0.250
+  ASSERT_TRUE(o[2] > 0 && o[2] <= 64);  // Y limit 0.250
   ASSERT_EQ_INT(o[3], 0);
+  int sum = o[0] + o[1] + o[2];
+  ASSERT_TRUE(sum >= 132 && sum <= 135); // 0.524 x 255 = 133.6
+}
+
+TEST(cmyk_ink_limit_plain) {
+  // Solid cyan on plain paper: Brother inks 0.570 of full (hbp.md §7.6).
+  brj_hbp_settings_t s = settings("stationery", true);
+  uint8_t o[4];
+  brj_color_rgb_to_cmyk(&s, 0, 255, 255, o);
+  ASSERT_EQ_INT(o[0], 145);
+  ASSERT_EQ_INT(o[1], 0);
+  ASSERT_EQ_INT(o[2], 0);
+  ASSERT_EQ_INT(o[3], 0);
+}
+
+TEST(cmyk_ink_limit_every_type) {
+  // Every media type limits every plane below full ink.
+  const brj_model_t *m = brj_model_j470dw();
+  for (size_t i = 0; i < m->num_media_types; i++) {
+    brj_hbp_settings_t s = settings(m->media_types[i].pwg, true);
+    uint8_t o[4];
+    brj_color_rgb_to_cmyk(&s, 0, 255, 255, o);
+    ASSERT_TRUE(o[0] > 0 && o[0] < 160);
+    brj_color_rgb_to_cmyk(&s, 255, 0, 255, o);
+    ASSERT_TRUE(o[1] > 0 && o[1] < 160);
+    brj_color_rgb_to_cmyk(&s, 255, 255, 0, o);
+    ASSERT_TRUE(o[2] > 0 && o[2] < 160);
+  }
 }
 
 TEST(cmyk_ink_scale) {
@@ -104,8 +137,8 @@ TEST(cmyk_ink_scale) {
   uint8_t o[4];
   brj_color_rgb_to_cmyk(&s, 255, 0, 0, o);
   ASSERT_EQ_INT(o[0], 0);
-  ASSERT_EQ_INT(o[1], 128);
-  ASSERT_EQ_INT(o[2], 128);
+  ASSERT_EQ_INT(o[1], 73); // 255 x 0.572 x 0.5
+  ASSERT_EQ_INT(o[2], 75); // 255 x 0.587 x 0.5
   ASSERT_EQ_INT(o[3], 0);
 }
 
@@ -113,7 +146,7 @@ TEST(cmyk_mono_luma) {
   brj_hbp_settings_t s = settings("stationery", false);
   uint8_t o[4];
   brj_color_rgb_to_cmyk(&s, 0, 0, 0, o);
-  ASSERT_EQ_INT(o[3], 255);
+  ASSERT_EQ_INT(o[3], 240);
   brj_color_rgb_to_cmyk(&s, 255, 255, 255, o);
   ASSERT_EQ_INT(o[3], 0);
   ASSERT_EQ_INT(o[0], 0);
@@ -123,6 +156,7 @@ TEST(cmyk_mono_luma) {
 // i shows the input pixel under 600-dpi page column left_px + i.
 TEST(resample_300_plain) {
   brj_hbp_settings_t s = settings("stationery", false);
+  s.type = NULL; // geometry only: no ink limits
   unsigned w = 2480, h = 3508;
   brj_color_t *c = brj_color_new(&s, w, h, 300, 1);
   ASSERT_TRUE(c != NULL);
@@ -149,6 +183,7 @@ TEST(resample_300_plain) {
 
 TEST(resample_600_plain_average) {
   brj_hbp_settings_t s = settings("stationery", false);
+  s.type = NULL; // geometry only: no ink limits
   unsigned w = 4960, h = 7016;
   brj_color_t *c = brj_color_new(&s, w, h, 600, 1);
   ASSERT_TRUE(c != NULL);
@@ -175,6 +210,7 @@ TEST(resample_600_plain_average) {
 
 TEST(resample_600_hq_rows) {
   brj_hbp_settings_t s = settings("photographic-glossy", true);
+  s.type = NULL; // geometry only: no ink limits
   ASSERT_EQ_INT(s.y_dpi, 2400);
   unsigned w = 4960, h = 7016;
   brj_color_t *c = brj_color_new(&s, w, h, 600, 3);
@@ -197,6 +233,7 @@ TEST(resample_600_hq_rows) {
 // Gray input in HQ (mono) is composite C = M = Y, with an empty K.
 TEST(resample_hq_mono_composite) {
   brj_hbp_settings_t s = settings("photographic-glossy", false);
+  s.type = NULL; // geometry only: no ink limits
   unsigned w = 2480, h = 3508;
   brj_color_t *c = brj_color_new(&s, w, h, 300, 1);
   ASSERT_TRUE(c != NULL);
@@ -223,6 +260,7 @@ TEST(resample_hq_mono_composite) {
 
 TEST(resample_odd_width) {
   brj_hbp_settings_t s = settings("stationery", true);
+  s.type = NULL; // geometry only: no ink limits
   unsigned w = 4961, h = 200;
   brj_color_t *c = brj_color_new(&s, w, h, 600, 3);
   ASSERT_TRUE(c != NULL);
@@ -241,6 +279,7 @@ TEST(resample_odd_width) {
 
 TEST(resample_crop_oversize) {
   brj_hbp_settings_t s = settings("stationery", true);
+  s.type = NULL; // geometry only: no ink limits
   unsigned w = 6000, h = 9000;
   brj_color_t *c = brj_color_new(&s, w, h, 600, 3);
   ASSERT_TRUE(c != NULL);
@@ -260,6 +299,7 @@ TEST(resample_crop_oversize) {
 // half row with the missing line as 0 ink.
 TEST(resample_flush_half_row) {
   brj_hbp_settings_t s = settings("stationery", false);
+  s.type = NULL; // geometry only: no ink limits
   unsigned w = 4960, h = 77;
   brj_color_t *c = brj_color_new(&s, w, h, 600, 1);
   uint8_t *black = calloc(w, 1);
@@ -280,6 +320,7 @@ TEST(resample_flush_half_row) {
 // Envelopes: device pixels past ink_width_px stay blank (hbp.md §7.1).
 TEST(envelope_right_clip) {
   brj_hbp_settings_t s = settings_for("iso_dl_110x220mm", NULL, false);
+  s.type = NULL; // geometry only: no ink limits
   unsigned ink = s.layout->ink_width_px;
   ASSERT_TRUE(ink > 0 && ink < s.width_px);
   unsigned w = 2598, h = 5197;

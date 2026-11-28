@@ -194,6 +194,54 @@ def ink_bbox(data):
     return out
 
 
+def _level_sums(bpp):
+    """byte -> sum of its pixel levels."""
+    mask = (1 << bpp) - 1
+    return [sum((b >> s) & mask for s in range(0, 8, bpp)) for b in range(256)]
+
+
+def ink_in_boxes(data, boxes):
+    """Page 1: mean ink per plane in each box, as a fraction of the top level.
+
+    boxes are (x0, x1, y0, y1) in points relative to the top-left of the
+    page's inked area. Returns a list (one per box) of dicts plane -> fraction.
+    """
+    _, pages = hbpdump.parse(data, keep_rows=True)
+    page = pages[0]
+    x0, _, y0, _, _ = ink_bbox(data)[0]
+    planes = hbpdump.planes_for(page)
+    bpp = hbpdump.bits_per_pixel(page)
+    ppb = 8 // bpp
+    top = (1 << bpp) - 1 if page.get("I") == hbpdump.MODE_HQ else 4
+    dpi = 1200 if page.get("I") == hbpdump.MODE_HQ else 600
+    lut = _level_sums(bpp)
+    acc = [{pl: [0, 0] for pl in planes} for _ in boxes]
+    y = 0
+    for ps in page["passes"]:
+        y += ps["feed_before"]
+        for slot, payload in ps["rows"] + [(s, None) for s in range(ps["slots"])
+                                           if s not in dict(ps["rows"])]:
+            ry = (y + (slot // len(planes)) * hbpdump.ROW_PITCH_UNITS - y0) \
+                * 72 / hbpdump.FEED_UNITS_PER_INCH
+            pl = planes[slot % len(planes)]
+            row = hbpdump.unpack_row(payload) if payload is not None else b""
+            for i, (bx0, bx1, by0, by1) in enumerate(boxes):
+                if not by0 <= ry < by1:
+                    continue
+                b0 = (x0 + round(bx0 * dpi / 72)) // ppb
+                b1 = (x0 + round(bx1 * dpi / 72)) // ppb
+                acc[i][pl][0] += sum(lut[b] for b in row[b0:b1])
+                acc[i][pl][1] += (b1 - b0) * ppb
+    return [{pl: s / (n * top) if n else 0.0 for pl, (s, n) in a.items()} for a in acc]
+
+
+# cmyk-patches (tools/rig/print/pages.py): 120 pt squares C, M / Y, K with
+# 40 pt gaps. Boxes keep 15 pt clear of each edge.
+PATCH_BOXES = [(15, 105, 15, 105), (175, 265, 15, 105), (15, 105, 175, 265), (175, 265, 175, 265)]
+BLACK_PAGES = ("k100", "square-0in", "square-1in", "square-2in")
+INK_TOL = 0.10   # relative
+
+
 @unittest.skipUnless(os.path.exists(MANIFEST), "fixtures/private/hbp absent")
 @unittest.skipUnless(os.environ.get("BRJ"), "BRJ unset (run through meson test)")
 @unittest.skipUnless(GS, "gs (Ghostscript) not installed")
@@ -308,6 +356,42 @@ class TestEncoderVsBrother(unittest.TestCase):
                     self.assertLessEqual(abs(o[1] - t[1]), dx, msg)
                     self.assertLessEqual(abs(o[2] - t[2]), TOL_Y, msg)
                     self.assertLessEqual(abs(o[3] - t[3]), TOL_Y, msg)
+
+    def test_solid_ink(self):
+        # Ink limits per media type (hbp.md §7.6): a solid C, M or Y patch
+        # carries Brother's ink on its own plane, and pure black carries no
+        # more total ink than Brother's. Over-inking cockles plain paper into
+        # the head (Phase 2 Task 9, first live page).
+        checked = 0
+        for case, opts in self.cases:
+            name = case["case"]
+            if case["page"] != "cmyk-patches" and case["page"] not in BLACK_PAGES:
+                continue
+            with open(self.ours[name], "rb") as f:
+                ours = f.read()
+            with open(os.path.join(CAPS, name + ".hbp"), "rb") as f:
+                theirs = f.read()
+            with self.subTest(case=name, opts=opts):
+                if case["page"] == "cmyk-patches":
+                    x0, x1, y0, y1, _ = ink_bbox(theirs)[0]
+                    dpi = 1200 if hbpdump.parse(theirs)[1][0].get("I") == hbpdump.MODE_HQ else 600
+                    if (x1 - x0) * 72 / dpi < 275 or (y1 - y0) * 72 / hbpdump.FEED_UNITS_PER_INCH < 275:
+                        continue   # page narrower than the 280 pt patch grid: patches clipped
+                    o = ink_in_boxes(ours, PATCH_BOXES)
+                    t = ink_in_boxes(theirs, PATCH_BOXES)
+                    if "C" not in t[0]:
+                        continue   # mono: one K plane, nothing per colour
+                    for i, pl in enumerate("CMY"):
+                        msg = f"{pl} patch: ours {o[i]} Brother {t[i]}"
+                        self.assertLessEqual(abs(o[i][pl] - t[i][pl]), INK_TOL * t[i][pl], msg)
+                else:
+                    o, = ink_in_boxes(ours, [(0, 30, 0, 30)])
+                    t, = ink_in_boxes(theirs, [(0, 30, 0, 30)])
+                    msg = f"black: ours {o} Brother {t}"
+                    self.assertLessEqual(sum(o.values()), (1 + INK_TOL) * sum(t.values()), msg)
+                    self.assertGreaterEqual(sum(o.values()), (1 - INK_TOL) * sum(t.values()), msg)
+                checked += 1
+        self.assertGreaterEqual(checked, 40)
 
     def test_strict(self):
         for case, _ in self.cases:

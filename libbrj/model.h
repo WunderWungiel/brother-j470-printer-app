@@ -35,6 +35,10 @@ typedef struct brj_media_type_s {
   uint8_t thickness; // header 'N 04' (0 Regular, 2 Thick)
   bool hq;           // uses HQ mode
   bool borderless_ok, duplex_ok;
+  // Ink limits (hbp.md §7.6), fractions of full ink measured from Brother's
+  // solid patches: per plane C, M, Y, K, and a cap on their sum. HQ media
+  // print black as composite CMY, so their K entry is unused (0).
+  float ink_max[4], ink_total;
 } brj_media_type_t;
 
 typedef struct brj_model_s {

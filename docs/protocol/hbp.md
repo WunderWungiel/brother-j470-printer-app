@@ -484,3 +484,38 @@ emitted pass that covers it, i.e. the one with `0 ≤ y − p ≤ 202·80` and
 composite C+M+Y with an empty K plane (5004 inked rows each in C, M and Y,
 0 in K). It is not a mono mode. Phase 2 sends HQ mono jobs as HQ colour
 with equal C, M and Y.
+
+### 7.6 Ink limits per media
+
+Brother's filter never fills a solid area with the top drop level. Mean
+ink per plane, as a fraction of the top level (4 plain, 3 HQ), inside the
+solid patches of `cmyk-patches` (cases `base`, `md-*`, `thick`) and the
+pure-black pages (`k100`, `square-*`, `tall-hq`). Every plain
+case gives the same numbers, and so does every `reso` on one HQ media:
+the limit depends only on the media.
+
+| media (`N 05`) | C | M | Y | K | pure black (sum) | source of the sum |
+|---|---|---|---|---|---|---|
+| Plain 0 | 0.570 | 0.572 | 0.587 | 0.940 | K 0.940 | `k100`, `square-*-plain` |
+| Inkjet / BP60 Matte 1 | 0.191 | 0.195 | 0.243 | — | 0.458 | derived |
+| Glossy 6 | 0.219 | 0.250 | 0.250 | — | 0.524 (C .184 M .160 Y .179) | `square-*-glossy`, `tall-hq` |
+| BP71 Glossy 7 | 0.236 | 0.267 | 0.267 | — | 0.561 | derived |
+| Transparencies 4 | 0.150 | 0.189 | 0.182 | — | 0.380 | derived |
+
+- A solid primary leaves about 28 % of dots empty and puts most of the
+  rest at levels 3–4 (plain `base`, C patch: 0 27.9 %, 1 5.8 %, 2 1.0 %,
+  3 39.8 %, 4 25.4 %).
+- HQ black is composite. Its sum is below the sum of the three plane
+  limits, so HQ needs a total cap as well. "Derived" sums use glossy's
+  ratio (0.524 / 0.719 of the plane-limit sum); no pure-black capture
+  exists on those media.
+- Plain total is capped at 1.50, the largest sum in Brother's `grey-ramp`
+  (75 % grey: C .33 M .30 Y .36 K .50). With 100 % GCR our plain output
+  never reaches it.
+- `libbrj` scales each plane by its limit, then scales all planes down
+  together if their sum passes the cap (`brj_media_type_t.ink_max`,
+  `ink_total`). Tone curves under the limit are Phase 6.
+
+Phase 2 v1 had no limits and filled solids at 0.94–1.0 on every media. The
+first live page (plain A4 `cmyk-patches`) cockled under the cyan patch and
+the head dragged a smear from it across the gap into the magenta patch.

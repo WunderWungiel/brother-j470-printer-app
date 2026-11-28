@@ -67,13 +67,13 @@ static const brj_media_size_t j470dw_sizes[] = {
 
 // hbp.md §4.2 media codes; HQ = every non-plain media (§2).
 static const brj_media_type_t j470dw_media_types[] = {
-    {"stationery", 0, 0, false, true, true},
-    {"stationery-heavyweight", 0, 2, false, true, false},
-    {"stationery-inkjet", 1, 0, true, true, false},
-    {"photographic-matte", 1, 0, true, true, false},
-    {"photographic-glossy", 6, 0, true, true, false},
-    {"photographic-high-gloss", 7, 0, true, true, false},
-    {"transparency", 4, 0, true, false, false},
+    {"stationery", 0, 0, false, true, true, {0.570f, 0.572f, 0.587f, 0.940f}, 1.50f},
+    {"stationery-heavyweight", 0, 2, false, true, false, {0.570f, 0.572f, 0.587f, 0.940f}, 1.50f},
+    {"stationery-inkjet", 1, 0, true, true, false, {0.191f, 0.195f, 0.243f, 0.0f}, 0.458f},
+    {"photographic-matte", 1, 0, true, true, false, {0.191f, 0.195f, 0.243f, 0.0f}, 0.458f},
+    {"photographic-glossy", 6, 0, true, true, false, {0.219f, 0.250f, 0.250f, 0.0f}, 0.524f},
+    {"photographic-high-gloss", 7, 0, true, true, false, {0.236f, 0.267f, 0.267f, 0.0f}, 0.561f},
+    {"transparency", 4, 0, true, false, false, {0.150f, 0.189f, 0.182f, 0.0f}, 0.380f},
 };
 
 static const int j470dw_resolutions[] = {300, 600};

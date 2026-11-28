@@ -28,17 +28,36 @@ struct brj_color_s {
   uint8_t *out;      // np planes of width_px
 };
 
-static uint8_t ink(const brj_hbp_settings_t *s, int v) {
-  float f = (float)v * s->ink_scale + 0.5f;
+static uint8_t ink(const brj_hbp_settings_t *s, float v) {
+  float f = v * s->ink_scale + 0.5f;
   return f >= 255.0f ? 255 : f <= 0.0f ? 0 : (uint8_t)f;
+}
+
+// Media ink limits (hbp.md §7.6): each plane scaled to its maximum, then all
+// planes scaled down together if their sum passes the media's total cap.
+// Settings built without a media type are left unlimited.
+static void limit(const brj_hbp_settings_t *s, float v[4]) {
+  if (!s->type)
+    return;
+  float sum = 0.0f;
+  for (int i = 0; i < 4; i++) {
+    v[i] *= s->type->ink_max[i];
+    sum += v[i];
+  }
+  float cap = s->type->ink_total * 255.0f;
+  if (sum > cap)
+    for (int i = 0; i < 4; i++)
+      v[i] *= cap / sum;
 }
 
 void brj_color_rgb_to_cmyk(const brj_hbp_settings_t *s, uint8_t r, uint8_t g,
                            uint8_t b, uint8_t out[4]) {
   if (!s->color) {
     int k = 255 - ((int)r * 77 + (int)g * 150 + (int)b * 29) / 256;
+    float v[4] = {0.0f, 0.0f, 0.0f, (float)k};
+    limit(s, v);
     out[0] = out[1] = out[2] = 0;
-    out[3] = ink(s, k);
+    out[3] = ink(s, v[3]);
     return;
   }
   int c = 255 - r, m = 255 - g, y = 255 - b, k = 0;
@@ -47,7 +66,10 @@ void brj_color_rgb_to_cmyk(const brj_hbp_settings_t *s, uint8_t r, uint8_t g,
     k = k < y ? k : y;
     c -= k, m -= k, y -= k;
   }
-  out[0] = ink(s, c), out[1] = ink(s, m), out[2] = ink(s, y), out[3] = ink(s, k);
+  float v[4] = {(float)c, (float)m, (float)y, (float)k};
+  limit(s, v);
+  for (int i = 0; i < 4; i++)
+    out[i] = ink(s, v[i]);
 }
 
 void brj_color_free(brj_color_t *c) {
