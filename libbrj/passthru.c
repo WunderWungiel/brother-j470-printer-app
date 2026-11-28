@@ -22,6 +22,7 @@ struct brj_passthru_s {
   char *job_name, *user, *media, *media_type, *sides, *color_mode;
   ipp_quality_t quality;
   int copies;
+  bool borderless;
 
   // Spool file.
   char spool_path[PATH_MAX];
@@ -136,7 +137,8 @@ brj_passthru_t *brj_passthru_begin(const brj_passthru_cfg_t *cfg,
   p->job_name = dup_or_null(job->job_name);
   p->user = dup_or_null(job->user);
   p->media = dup_or_null(job->media);
-  p->media_type = dup_or_null(job->media_type);
+  p->media_type = dup_or_null(brj_passthru_media_type(job->media_type));
+  p->borderless = job->borderless;
   p->sides = dup_or_null(job->sides);
   p->color_mode = dup_or_null(job->color_mode);
   p->quality = job->quality;
@@ -241,6 +243,24 @@ bool brj_passthru_end_page(brj_passthru_t *p) {
   return true;
 }
 
+const char *brj_passthru_media_type(const char *type) {
+  static const char *const map[][2] = {
+      {"stationery", "stationery"},
+      {"stationery-heavyweight", "stationery"},
+      {"stationery-inkjet", "stationery-inkjet"},
+      {"photographic-matte", "stationery-inkjet"}, // Brother's BP60 = Inkjet
+      {"photographic-glossy", "photographic-glossy"},
+      {"photographic-high-gloss", "photographic-glossy"},
+      {"transparency", "stationery-inkjet"}, // least ink of the three
+  };
+  if (!type)
+    return NULL;
+  for (size_t i = 0; i < sizeof map / sizeof map[0]; i++)
+    if (strcmp(type, map[i][0]) == 0)
+      return map[i][1];
+  return "stationery";
+}
+
 static ipp_t *build_request(const brj_passthru_t *p) {
   char uri[1024];
   httpAssembleURI(HTTP_URI_CODING_ALL, uri, sizeof(uri), "ipp", NULL, p->host,
@@ -262,6 +282,13 @@ static ipp_t *build_request(const brj_passthru_t *p) {
     ippAddInteger(size, IPP_TAG_ZERO, IPP_TAG_INTEGER, "x-dimension", pm->width);
     ippAddInteger(size, IPP_TAG_ZERO, IPP_TAG_INTEGER, "y-dimension", pm->length);
     ippAddCollection(col, IPP_TAG_ZERO, "media-size", size);
+    if (p->borderless) {
+      static const char *const sides[] = {
+          "media-top-margin", "media-bottom-margin", "media-left-margin",
+          "media-right-margin"};
+      for (size_t i = 0; i < 4; i++)
+        ippAddInteger(col, IPP_TAG_ZERO, IPP_TAG_INTEGER, sides[i], 0);
+    }
     ippAddString(col, IPP_TAG_ZERO, IPP_TAG_KEYWORD, "media-type", NULL,
                  p->media_type);
     ippAddCollection(req, IPP_TAG_JOB, "media-col", col);

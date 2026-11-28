@@ -16,8 +16,11 @@ typedef struct brj_hbp_cfg_s {
   const char *host; int port;          // "BRW2C337A54A224.local", 9100
   const char *spool_dir;               // created if missing; files named "brj-job-*"
   int max_attempts, retry_delay_ms;    // 3, 10000 (tests: delay 0)
-  int io_timeout_ms;                   // 60000
-  bool (*canceled)(void *ctx); void *cancel_ctx;   // polled between 64 KiB writes; may be NULL
+  int connect_timeout_ms;              // per address; 0: 60000
+  int io_timeout_ms;                   // fail when the device reads nothing this long; 0: 60000
+  bool (*canceled)(void *ctx); void *cancel_ctx;   // polled between 64 KiB writes and
+                                                   // every 250 ms while a write is blocked;
+                                                   // may be NULL
 } brj_hbp_cfg_t;
 
 // Starts a job: copies cfg and s, creates the spool file. copies < 1 is 1.

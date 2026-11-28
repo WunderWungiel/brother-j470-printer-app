@@ -21,7 +21,8 @@ typedef struct brj_passthru_cfg_s {
 typedef struct brj_passthru_job_s {
   const char *job_name, *user;
   const char *media;           // PWG name
-  const char *media_type;      // PWG keyword
+  const char *media_type;      // PWG keyword (see brj_passthru_media_type)
+  bool borderless;             // sends zero margins
   const char *sides;           // "one-sided" | "two-sided-long-edge" | "two-sided-short-edge"
   const char *color_mode;      // "color" | "monochrome"
   ipp_quality_t quality;
@@ -47,6 +48,10 @@ bool brj_passthru_end_page(brj_passthru_t *p);
 bool brj_passthru_finish(brj_passthru_t *p, char *errbuf, size_t errlen);
 // Frees p and deletes the spool file without sending anything. NULL is ok.
 void brj_passthru_abort(brj_passthru_t *p);
+// The device's own IPP takes only stationery, stationery-inkjet and
+// photographic-glossy. Returns the nearest of those for a PWG media type
+// (NULL for NULL; stationery for an unknown type).
+const char *brj_passthru_media_type(const char *type);
 // True for statuses worth retrying (printer busy / temporarily unavailable).
 bool brj_passthru_should_retry(ipp_status_t status);
 

@@ -113,8 +113,8 @@ TEST(envelope_ink_width) {
 
 TEST(a6_no_short_edge) {
   const brj_model_t *m = brj_model_j470dw();
-  ASSERT_TRUE(!brj_model_find_size(m, "iso_a6_105x148mm")->short_edge_ok);
-  ASSERT_TRUE(brj_model_find_size(m, "iso_a4_210x297mm")->short_edge_ok);
+  ASSERT_TRUE(!brj_model_find_size(m, "iso_a6_105x148mm")->duplex_ok);
+  ASSERT_TRUE(brj_model_find_size(m, "iso_a4_210x297mm")->duplex_ok);
 }
 
 TEST(every_size_has_layout) {

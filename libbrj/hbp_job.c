@@ -25,7 +25,7 @@
 
 struct brj_hbp_job_s {
   char *host;
-  int port, max_attempts, retry_delay_ms, io_timeout_ms;
+  int port, max_attempts, retry_delay_ms, connect_timeout_ms, io_timeout_ms;
   bool (*canceled)(void *ctx);
   void *cancel_ctx;
   brj_hbp_settings_t s; // the writer points here
@@ -139,6 +139,8 @@ brj_hbp_job_t *brj_hbp_begin(const brj_hbp_cfg_t *cfg,
   j->port = cfg->port;
   j->max_attempts = cfg->max_attempts > 0 ? cfg->max_attempts : 1;
   j->retry_delay_ms = cfg->retry_delay_ms;
+  j->connect_timeout_ms =
+      cfg->connect_timeout_ms > 0 ? cfg->connect_timeout_ms : 60000;
   j->io_timeout_ms = cfg->io_timeout_ms > 0 ? cfg->io_timeout_ms : 60000;
   j->canceled = cfg->canceled;
   j->cancel_ctx = cfg->cancel_ctx;
@@ -312,12 +314,14 @@ static bool emit_rotated(brj_hbp_job_t *j) {
 bool brj_hbp_end_page(brj_hbp_job_t *j) {
   if (!j || j->failed || !j->in_page)
     return false;
+  errno = 0; // a failure without errno is an allocation or encoding one
   bool ok = brj_color_flush(j->color, emit_row, j) &&
             (!j->rotate || emit_rotated(j)) && brj_hbp_writer_page_end(j->w);
+  int e = errno;
   page_free(j);
   if (!ok) {
     set_err(j, "cannot write page %u to the spool file: %s", j->pages + 1,
-            strerror(errno));
+            e ? strerror(e) : "out of memory");
     return false;
   }
   j->pages++;
@@ -330,7 +334,10 @@ typedef struct {
   int fd, timeout_ms, err;
   size_t sent;
   bool socket; // false: a file, written with write(2) and never drained
+  const struct brj_hbp_job_s *job; // for cancel while a socket write blocks
 } sink_t;
+
+static bool sink_canceled(void *ctx);
 
 static bool fd_write_all(int fd, const void *buf, size_t len) {
   const uint8_t *p = buf;
@@ -348,7 +355,8 @@ static bool fd_write_all(int fd, const void *buf, size_t len) {
 
 static bool sink_write(void *ctx, const void *buf, size_t len) {
   sink_t *k = ctx;
-  if (!(k->socket ? brj_net_write_all(k->fd, buf, len, k->timeout_ms)
+  if (!(k->socket ? brj_net_write_all(k->fd, buf, len, k->timeout_ms,
+                                      sink_canceled, (void *)k->job)
                   : fd_write_all(k->fd, buf, len))) {
     k->err = errno;
     return false;
@@ -377,7 +385,23 @@ static bool is_canceled(const brj_hbp_job_t *j) {
   return j->canceled && j->canceled(j->cancel_ctx);
 }
 
-typedef enum { SEND_OK, SEND_CANCELED, SEND_LOST, SEND_SPOOL } send_result_t;
+static bool sink_canceled(void *ctx) { return ctx && is_canceled(ctx); }
+
+typedef enum {
+  SEND_OK, SEND_CANCELED, SEND_LOST, SEND_SPOOL,
+  SEND_UNCONFIRMED, // every byte written, then the device reset the link
+} send_result_t;
+
+// A failed write: cancelled while the device was stalled, or a lost link.
+static send_result_t write_failed(const sink_t *k) {
+  return k->err == ECANCELED ? SEND_CANCELED : SEND_LOST;
+}
+
+static long long mono_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 // After everything is written: half-close and wait (bounded) for the device
 // to close its side, so a reset is reported instead of taken as success.
@@ -386,11 +410,15 @@ static bool drain(sink_t *k) {
     k->err = errno;
     return false;
   }
-  int left = k->timeout_ms < DRAIN_MAX_MS ? k->timeout_ms : DRAIN_MAX_MS;
+  int max = k->timeout_ms < DRAIN_MAX_MS ? k->timeout_ms : DRAIN_MAX_MS;
+  long long deadline = mono_ms() + max; // a chatty device can't hold us here
   uint8_t buf[512];
   for (;;) {
+    long long left = deadline - mono_ms();
+    if (left <= 0)
+      return true;
     struct pollfd p = {k->fd, POLLIN, 0};
-    int r = poll(&p, 1, left);
+    int r = poll(&p, 1, (int)left);
     if (r < 0 && errno == EINTR)
       continue;
     if (r <= 0)
@@ -411,11 +439,13 @@ static send_result_t send_job(brj_hbp_job_t *j, sink_t *k,
                               const uint8_t *back, size_t back_len) {
   int sfd = fileno(j->spool);
   uint8_t *chunk = malloc(CHUNK);
-  if (!chunk)
+  if (!chunk) {
+    k->err = ENOMEM;
     return SEND_SPOOL;
+  }
   send_result_t r = SEND_OK;
   if (!brj_hbp_write_prologue(sink_write, k)) {
-    r = SEND_LOST;
+    r = write_failed(k);
     goto out;
   }
   for (int c = 0; c < j->copies; c++) {
@@ -424,6 +454,7 @@ static send_result_t send_job(brj_hbp_job_t *j, sink_t *k,
       if (n < 0 && errno == EINTR)
         continue;
       if (n < 0) {
+        k->err = errno;
         r = SEND_SPOOL;
         goto out;
       }
@@ -435,17 +466,19 @@ static send_result_t send_job(brj_hbp_job_t *j, sink_t *k,
         goto out;
       }
       if (!sink_write(k, chunk, (size_t)n)) {
-        r = SEND_LOST;
+        r = write_failed(k);
         goto out;
       }
     }
     if (back_len && !sink_write(k, back, back_len)) {
-      r = SEND_LOST;
+      r = write_failed(k);
       goto out;
     }
   }
-  if (!brj_hbp_write_epilogue(sink_write, k) || (k->socket && !drain(k)))
-    r = SEND_LOST;
+  if (!brj_hbp_write_epilogue(sink_write, k))
+    r = write_failed(k);
+  else if (k->socket && !drain(k))
+    r = SEND_UNCONFIRMED;
 out:
   free(chunk);
   return r;
@@ -493,7 +526,12 @@ static void report_send(send_result_t r, const sink_t *k, char *errbuf,
              k->sent, strerror(k->err));
   else if (r == SEND_SPOOL)
     snprintf(errbuf, errlen, "cannot read the spool file after %zu bytes: %s",
-             k->sent, strerror(errno));
+             k->sent, strerror(k->err));
+  else if (r == SEND_UNCONFIRMED)
+    snprintf(errbuf, errlen,
+             "all %zu bytes were sent, but the printer reset the connection "
+             "before confirming; check the printout (not retried): %s",
+             k->sent, strerror(k->err));
 }
 
 bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
@@ -510,7 +548,7 @@ bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
   char err[192] = "";
   int attempt;
   for (attempt = 1; attempt <= j->max_attempts; attempt++) {
-    int fd = brj_net_connect(j->host, j->port, j->io_timeout_ms);
+    int fd = brj_net_connect(j->host, j->port, j->connect_timeout_ms);
     if (fd < 0) {
       snprintf(err, sizeof err, "cannot connect to %s:%d: %s", j->host,
                j->port, strerror(errno));
@@ -524,7 +562,7 @@ bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
       continue;
     }
     // Connected: whatever happens now is final, a retry could reprint.
-    sink_t k = {fd, j->io_timeout_ms, 0, 0, true};
+    sink_t k = {fd, j->io_timeout_ms, 0, 0, true, j};
     send_result_t r = send_job(j, &k, back.d, back.n);
     close(fd);
     ok = r == SEND_OK || r == SEND_CANCELED;
@@ -551,7 +589,7 @@ bool brj_hbp_finish_to_fd(brj_hbp_job_t *j, int fd, char *errbuf,
   membuf_t back = {0};
   if (!prepare_send(j, &back, errbuf, errlen))
     return false;
-  sink_t k = {fd, j->io_timeout_ms, 0, 0, false};
+  sink_t k = {fd, j->io_timeout_ms, 0, 0, false, j};
   send_result_t r = send_job(j, &k, back.d, back.n);
   if (r == SEND_LOST)
     snprintf(errbuf, errlen, "write failed after %zu bytes: %s", k.sent,

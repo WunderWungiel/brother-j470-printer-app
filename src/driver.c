@@ -262,6 +262,35 @@ static bool vendor_is(const pappl_pr_options_t *o, ipp_t *printer_attrs,
   return v && strcmp(v, value) == 0;
 }
 
+// Zero margins on a size the device prints borderless (its media-col-database
+// has the same sizes as the model table).
+static bool passthru_borderless(const pappl_media_col_t *mc) {
+  const brj_media_size_t *sz = brj_model_find_size(brj_model_j470dw(),
+                                                   mc->size_name);
+  return margins_zero(mc) && sz && sz->borderless;
+}
+
+// Pass-through can't do what only our pipeline does; say so in the job log
+// rather than drop it silently.
+static void warn_passthru_ignored(pappl_job_t *job, pappl_pr_options_t *o,
+                                  ipp_t *pattrs) {
+  const char *type = o->media.type[0] ? o->media.type : NULL;
+  const char *dev = brj_passthru_media_type(type);
+  if (type && strcmp(type, dev) != 0)
+    papplLogJob(job, PAPPL_LOGLEVEL_WARN,
+                "The printer's own rendering has no %s; using %s.", type, dev);
+  char ignored[128] = "";
+  if (vendor_is(o, pattrs, "brother-ink-save", "on"))
+    strcat(ignored, ", ink-save");
+  if (o->print_quality == IPP_QUALITY_DRAFT)
+    strcat(ignored, ", draft quality (printing normal)");
+  if (vendor_is(o, pattrs, "brother-quality", "photographic"))
+    strcat(ignored, ", photographic quality");
+  if (ignored[0])
+    papplLogJob(job, PAPPL_LOGLEVEL_WARN,
+                "Ignored with brother-rendering=printer: %s.", ignored + 2);
+}
+
 static bool start_passthru(pappl_job_t *job, pappl_pr_options_t *o,
                            brj_job_t *bj, const char *host, int port,
                            const char *resource, int copies) {
@@ -275,6 +304,7 @@ static bool start_passthru(pappl_job_t *job, pappl_pr_options_t *o,
     .user = papplJobGetUsername(job),
     .media = o->media.size_name[0] ? o->media.size_name : NULL,
     .media_type = o->media.type[0] ? o->media.type : NULL,
+    .borderless = passthru_borderless(&o->media),
     .sides = sides_keyword(o->sides),
     .color_mode = o->header.cupsColorSpace == CUPS_CSPACE_SW ? "monochrome"
                                                              : "color",
@@ -345,6 +375,8 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
       native = false;
     }
   }
+  if (!native)
+    warn_passthru_ignored(job, o, pattrs);
   ippDelete(pattrs);
 
   if (native) {
@@ -353,7 +385,11 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     brj_hbp_cfg_t cfg = {
       .host = host, .port = brj_raw_port,
       .spool_dir = brj_hbp_spool_dir,
-      .max_attempts = 3, .retry_delay_ms = 10000, .io_timeout_ms = 60000,
+      .max_attempts = 3, .retry_delay_ms = 10000,
+      .connect_timeout_ms = 60000,
+      // The device stops reading while it waits for paper or a cleared
+      // jam; give the owner time to fix it. Cancel still works meanwhile.
+      .io_timeout_ms = 30 * 60 * 1000,
       .canceled = job_canceled, .cancel_ctx = job,
     };
     bj->hbp = brj_hbp_begin(&cfg, &s, copies);
@@ -383,9 +419,16 @@ static bool rstartpage(pappl_job_t *job, pappl_pr_options_t *o,
   // PAPPL counts pages from 0; libbrj from 1 (and tracks sides itself).
   if (bj->hbp)
     return brj_hbp_start_page(bj->hbp, &o->header, page + 1);
-  bj->halve = o->header.HWResolution[0] == 600 &&
-              o->header.HWResolution[1] == 600 &&
-              brj_halve_header(&o->header, &bj->half);
+  bool at600 = o->header.HWResolution[0] == 600 &&
+               o->header.HWResolution[1] == 600;
+  bj->halve = at600 && brj_halve_header(&o->header, &bj->half);
+  if (at600 && !bj->halve) {
+    // The printer's IPP takes 300 dpi only; don't send what it can't print.
+    papplLogJob(job, PAPPL_LOGLEVEL_ERROR,
+                "Can't reduce this 600 dpi raster (%u bpp) to 300 dpi for "
+                "the printer's own rendering.", o->header.cupsBitsPerPixel);
+    return false;
+  }
   bj->have_prev = false;
   if (!bj->halve)
     return brj_passthru_start_page(bj->pt, &o->header, page + 1);

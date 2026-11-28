@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define A4 "iso_a4_210x297mm"
@@ -24,6 +25,7 @@
 typedef struct {
   int lfd, port;
   size_t close_after; // 0: read to EOF; else reset the connection after this many bytes
+  atomic_bool stall;  // accept, then never read (a device waiting for paper)
   atomic_bool stop;
   atomic_int connections;
   unsigned char *d;
@@ -53,6 +55,8 @@ static void *listener_main(void *arg) {
     if (c < 0)
       continue;
     atomic_fetch_add(&l->connections, 1);
+    while (atomic_load(&l->stall) && !atomic_load(&l->stop))
+      poll(NULL, 0, 20);
     for (;;) {
       grow(l, l->n + 65536);
       ssize_t r = read(c, l->d + l->n, 65536);
@@ -463,6 +467,45 @@ TEST(hbp_cancel_during_send) {
   ASSERT_TRUE(l.n > 0 && l.n < full.n);
   ASSERT_EQ_INT(count_entries(spool), 0);
   free(full.d);
+  free(l.d);
+  rm_dir(spool);
+}
+
+static long long mono_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static bool canceled_after_deadline(void *ctx) {
+  return mono_ms() >= *(const long long *)ctx;
+}
+
+// The device stops reading (no paper); the owner cancels. The cancel must
+// be seen while the write is blocked, long before the stall limit.
+TEST(hbp_cancel_while_stalled) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  brj_hbp_settings_t s = settings(NULL);
+  listener_t l;
+  listener_start(&l, 0);
+  atomic_store(&l.stall, true); // set before the job connects
+  brj_hbp_cfg_t c = cfg_for(spool, l.port);
+  c.io_timeout_ms = 60000;
+  long long cancel_at = 0;
+  c.canceled = canceled_after_deadline;
+  c.cancel_ctx = &cancel_at;
+  brj_hbp_job_t *j = big_job(&c, &s);
+  ASSERT_TRUE(j);
+  long long t0 = mono_ms();
+  cancel_at = t0 + 500; // after the socket buffers have filled
+  char err[256] = "";
+  bool ok = brj_hbp_finish(j, err, sizeof err);
+  long long took = mono_ms() - t0;
+  listener_stop(&l);
+  ASSERT_TRUE(ok); // a cancel, not an error
+  ASSERT_TRUE(took < 5000);
+  ASSERT_EQ_INT(count_entries(spool), 0);
   free(l.d);
   rm_dir(spool);
 }

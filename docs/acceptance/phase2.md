@@ -14,7 +14,8 @@ Brother capture.
 draft,normal,high (3,4,5); 7 `media-type-supported`;
 `brother-quality-supported` standard,photographic;
 `brother-ink-save-supported` off,on; `brother-rendering-supported`
-native,printer (default native). `printer-resolution-default` reads
+native,printer (default native at the time; Step 5 later changed the
+shipped default to `printer`). `printer-resolution-default` reads
 300dpi: the owner's Phase 1 `state.conf` keeps its saved default.
 
 ## Step 2 — A4 plain `cmyk-patches`: PASS (third attempt)

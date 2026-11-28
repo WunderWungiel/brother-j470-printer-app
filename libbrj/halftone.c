@@ -53,7 +53,9 @@ bool brj_halftone_row(brj_halftone_t *h, const uint8_t *in, uint8_t *out) {
     unsigned x = ltr ? n : h->width - 1 - n;
     int32_t *e = &h->cur[x + 1];
     if (in[x] == 0) {
-      // Paper white stays white; its pending error is dropped.
+      // Paper white stays white; its pending error is dropped. A deliberate
+      // departure from plain Floyd-Steinberg: without it, error carried in
+      // from an inked edge scatters stray dots over white paper.
       continue;
     }
     int32_t err = *e;

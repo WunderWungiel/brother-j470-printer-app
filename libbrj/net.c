@@ -10,6 +10,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#define WAIT_SLICE_MS 250 // how often a blocked write checks for a cancel
+
 static long long now_ms(void) {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -89,23 +91,36 @@ int brj_net_connect(const char *host, int port, int timeout_ms) {
   return fd;
 }
 
-bool brj_net_write_all(int fd, const void *buf, size_t len, int timeout_ms) {
+bool brj_net_write_all(int fd, const void *buf, size_t len, int timeout_ms,
+                       bool (*canceled)(void *ctx), void *ctx) {
   const unsigned char *p = buf;
+  long long deadline = now_ms() + timeout_ms;
   while (len > 0) {
     ssize_t n = send(fd, p, len, MSG_NOSIGNAL);
     if (n > 0) {
       p += n;
       len -= (size_t)n;
+      deadline = now_ms() + timeout_ms; // the limit is on a stall, not the job
       continue;
     }
     if (n < 0 && errno == EINTR)
       continue;
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-      int r = wait_fd(fd, POLLOUT, now_ms() + timeout_ms);
-      if (r == 0)
+      // Wait in short slices so a cancel is seen while the device is stalled.
+      long long now = now_ms();
+      if (now >= deadline) {
         errno = ETIMEDOUT;
-      if (r <= 0)
         return false;
+      }
+      long long until = now + WAIT_SLICE_MS < deadline ? now + WAIT_SLICE_MS
+                                                       : deadline;
+      int r = wait_fd(fd, POLLOUT, until);
+      if (r < 0)
+        return false;
+      if (canceled && canceled(ctx)) {
+        errno = ECANCELED;
+        return false;
+      }
       continue;
     }
     if (n == 0)

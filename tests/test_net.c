@@ -86,7 +86,7 @@ TEST(net_roundtrip) {
 
   int fd = brj_net_connect("127.0.0.1", port, 5000);
   ASSERT_TRUE(fd >= 0);
-  ASSERT_TRUE(brj_net_write_all(fd, data, N, 5000));
+  ASSERT_TRUE(brj_net_write_all(fd, data, N, 5000, NULL, NULL));
   close(fd);
   pthread_join(th, NULL);
   close(k.lfd);

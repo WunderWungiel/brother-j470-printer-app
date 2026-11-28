@@ -87,8 +87,8 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
       warn(s, "two-sided printing needs plain paper; printing one-sided.");
     else if (s->size->envelope)
       warn(s, "two-sided printing is not possible on envelopes; printing one-sided.");
-    else if (short_edge && (!s->size->short_edge_ok || s->borderless))
-      warn(s, "two-sided short-edge printing is not possible on %s%s; printing one-sided.",
+    else if (!s->size->duplex_ok || s->borderless)
+      warn(s, "two-sided printing is not possible on %s%s; printing one-sided.",
            s->size->pwg_name, s->borderless ? " borderless" : "");
     else
       s->duplex = long_edge ? BRJ_DUPLEX_LONG : BRJ_DUPLEX_SHORT;

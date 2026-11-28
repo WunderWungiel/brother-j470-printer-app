@@ -27,8 +27,9 @@
   {true, s, {505, s1, 70, 11}, w, h, 75, 517, tp, 0, iw}
 #define NONE {0}
 
-// Short-edge duplex is not allowed for A6, 4x6, 5x8, Photo L, 5x7 (2L) or DL
-// (hbp.md §2); the other envelopes are not duplexed at all (hbp_settings.c).
+// Two-sided printing, either edge, only on A4, Letter, Executive and A5, and
+// never borderless (hbp.md §2: the Brother PPD forbids both DuplexTumble and
+// DuplexNoTumble for every other size).
 static const brj_media_size_t j470dw_sizes[] = {
     {"iso_a4_210x297mm", 21000, 29700, true, false, true,
      BORDERED(1, 74, 4808, 6868, 291440, 290290),

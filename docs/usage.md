@@ -181,7 +181,7 @@ printer can do. The job log gets a warning saying what changed:
 | borderless on transparency | with borders |
 | two-sided on anything but plain paper | one-sided |
 | two-sided on an envelope | one-sided |
-| two-sided short edge on anything but A4, Letter, Executive or A5, or when borderless | one-sided |
+| two-sided (either edge) on anything but A4, Letter, Executive or A5, or when borderless | one-sided |
 | `brother-quality=photographic` on plain paper | standard (warning only) |
 | a photo or inkjet media type on an envelope | plain paper |
 | an unknown media type | plain paper |
@@ -190,8 +190,12 @@ printer can do. The job log gets a warning saying what changed:
 
 - **Native colour is not calibrated** (Phase 6). Saturated colours and
   photos print washed out; that is why `printer` is the default.
-- **Borderless needs `native`.** With `brother-rendering=printer` the
-  printer's own IPP decides, as with the direct queue.
+- **What `printer` rendering can't do.** The printer's own IPP knows only
+  three media types, so the others are sent as the nearest one:
+  heavyweight → plain, matte and transparency → inkjet, high-gloss →
+  glossy. Borderless is passed on as zero margins on the sizes that allow
+  it. Ink-save, draft and `brother-quality=photographic` have no effect.
+  Each of these logs a warning in the job log.
 - **Envelope margins:** on the `printer` path the printer needs about 22 mm
   at the top and bottom of envelopes but the service advertises 3 mm, so
   keep content away from those edges. On the native path, Brother's own

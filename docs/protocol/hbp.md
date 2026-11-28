@@ -61,8 +61,10 @@ Capitalised `Key=value` edits an rc key directly.
 | Glossy, BP71 | Fast, Photo, Best | |
 | Transparencies | Normal | no borderless |
 
-Short-edge duplex is not allowed for Legal, A6, 4x6, 5x8, Photo L/2L,
-DoublePostcard, DL or any borderless size. SlowDrying is plain-only.
+Duplex, **either edge** (DuplexTumble and DuplexNoTumble alike), is not
+allowed for Legal, A6, 4x6, 5x8, Photo L/2L, DoublePostcard, any envelope
+or any borderless size. That leaves A4, Letter, Executive, A5 and B5.
+SlowDrying is plain-only.
 
 ### What actually changes the output
 

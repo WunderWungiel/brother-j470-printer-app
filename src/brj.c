@@ -22,7 +22,7 @@ static int usage(void) {
         "       brj status [--host H]\n"
         "\n"
         "hbp keys: media, media-type, sides, print-color-mode (color|monochrome),\n"
-        "  print-quality (draft|normal|high), brother-quality (normal|photographic),\n"
+        "  print-quality (draft|normal|high), brother-quality (standard|photographic),\n"
         "  brother-ink-save (on|off), borderless (true|false), copies\n",
         stderr);
   return 2;
@@ -70,7 +70,9 @@ static bool set_option(const char *kv, brj_hbp_request_t *rq, int *copies) {
     else
       ok = false;
   } else if (KEY("brother-quality"))
-    ok = parse_bool(v, "photographic", "normal", &rq->photographic);
+    // "standard" is the service's keyword; "normal" is kept for old scripts.
+    ok = parse_bool(v, "photographic", "standard", &rq->photographic) ||
+         parse_bool(v, "photographic", "normal", &rq->photographic);
   else if (KEY("brother-ink-save"))
     ok = parse_bool(v, "on", "off", &rq->ink_save);
   else if (KEY("borderless"))
@@ -246,7 +248,7 @@ static int cmd_send(int argc, char **argv) {
   size_t n, sent = 0;
   bool ok = true;
   while (ok && (n = fread(buf, 1, sizeof buf, f)) > 0) {
-    ok = brj_net_write_all(fd, buf, n, IO_TIMEOUT_MS);
+    ok = brj_net_write_all(fd, buf, n, IO_TIMEOUT_MS, NULL, NULL);
     if (ok)
       sent += n;
   }

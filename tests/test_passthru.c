@@ -148,6 +148,18 @@ static bool write_small_page(brj_passthru_t *p, const char *sides, unsigned page
 
 // ---- tests ---------------------------------------------------------------
 
+TEST(passthru_media_type_map) {
+  ASSERT_TRUE(brj_passthru_media_type(NULL) == NULL);
+  ASSERT_EQ_STR(brj_passthru_media_type("stationery"), "stationery");
+  ASSERT_EQ_STR(brj_passthru_media_type("stationery-heavyweight"), "stationery");
+  ASSERT_EQ_STR(brj_passthru_media_type("stationery-inkjet"), "stationery-inkjet");
+  ASSERT_EQ_STR(brj_passthru_media_type("photographic-matte"), "stationery-inkjet");
+  ASSERT_EQ_STR(brj_passthru_media_type("photographic-glossy"), "photographic-glossy");
+  ASSERT_EQ_STR(brj_passthru_media_type("photographic-high-gloss"), "photographic-glossy");
+  ASSERT_EQ_STR(brj_passthru_media_type("transparency"), "stationery-inkjet");
+  ASSERT_EQ_STR(brj_passthru_media_type("labels"), "stationery");
+}
+
 TEST(passthru_retry_policy) {
   ASSERT_TRUE(brj_passthru_should_retry(IPP_STATUS_ERROR_BUSY));
   ASSERT_TRUE(brj_passthru_should_retry(IPP_STATUS_ERROR_SERVICE_UNAVAILABLE));

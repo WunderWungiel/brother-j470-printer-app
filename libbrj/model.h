@@ -25,7 +25,7 @@ typedef struct brj_media_size_s {
   int width, length;    // hundredths of mm
   bool borderless;      // printable with 0 margins
   bool envelope;        // forces thickness Env
-  bool short_edge_ok;   // hbp.md §2: short-edge duplex allowed
+  bool duplex_ok;       // hbp.md §2: two-sided printing (either edge) allowed
   brj_hbp_layout_t hbp, hbp_borderless;
 } brj_media_size_t;
 

@@ -185,6 +185,41 @@ TEST(settings_short_edge_borderless_forbidden) {
   ASSERT_TRUE(s.warning[0] != '\0');
 }
 
+// The Brother PPD forbids long-edge duplex on the same sizes as short-edge.
+TEST(settings_long_edge_forbidden_size) {
+  static const char *const sizes[] = {
+      "iso_a6_105x148mm", "na_index-4x6_4x6in", "na_index-5x8_5x8in",
+      "oe_photo-l_3.5x5in", "na_5x7_5x7in"};
+  for (size_t i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
+    brj_hbp_request_t rq = req(sizes[i], "stationery");
+    rq.sides = "two-sided-long-edge";
+    brj_hbp_settings_t s;
+    ASSERT_TRUE(resolve(&rq, &s));
+    ASSERT_EQ_INT(s.duplex, BRJ_DUPLEX_NONE);
+    ASSERT_TRUE(s.warning[0] != '\0');
+  }
+}
+
+TEST(settings_long_edge_borderless_forbidden) {
+  brj_hbp_request_t rq = req(A4, "stationery");
+  rq.sides = "two-sided-long-edge";
+  rq.borderless = true;
+  brj_hbp_settings_t s;
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_TRUE(s.borderless);
+  ASSERT_EQ_INT(s.duplex, BRJ_DUPLEX_NONE);
+  ASSERT_TRUE(s.warning[0] != '\0');
+}
+
+TEST(settings_duplex_long_a5) {
+  brj_hbp_request_t rq = req("iso_a5_148x210mm", "stationery");
+  rq.sides = "two-sided-long-edge";
+  brj_hbp_settings_t s;
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.duplex, BRJ_DUPLEX_LONG);
+  ASSERT_EQ_STR(s.warning, "");
+}
+
 TEST(settings_duplex_long_a4) {
   brj_hbp_request_t rq = req(A4, "stationery");
   rq.sides = "two-sided-long-edge";

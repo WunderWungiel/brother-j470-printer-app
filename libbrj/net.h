@@ -10,9 +10,11 @@
 // errno set (EHOSTUNREACH when the name does not resolve).
 int brj_net_connect(const char *host, int port, int timeout_ms);
 
-// Writes all len bytes, waiting at most timeout_ms each time the socket is
-// not writable. false with errno set on error or timeout (ETIMEDOUT). Never
-// raises SIGPIPE.
-bool brj_net_write_all(int fd, const void *buf, size_t len, int timeout_ms);
+// Writes all len bytes. Fails with ETIMEDOUT when no byte could be written
+// for timeout_ms. While the socket is not writable, canceled(ctx) (may be
+// NULL) is polled about every 250 ms; when it returns true, fails with
+// ECANCELED. false with errno set on any error. Never raises SIGPIPE.
+bool brj_net_write_all(int fd, const void *buf, size_t len, int timeout_ms,
+                       bool (*canceled)(void *ctx), void *ctx);
 
 #endif
