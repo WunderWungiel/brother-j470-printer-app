@@ -80,7 +80,7 @@
         printer-device-id (textWithoutLanguage) = MFG:Brother;CMD:HBP,BRPJL,URF;MDL:MFC-J470DW;CLS:PRINTER;CID:Brother IJ Type2;URF:SRGB24,W8,CP1,IS1,MT1-8-11,OB9,PQ4-5,RS300,OFU0,V1.2,DM3;
         printer-icons (1setOf uri) = http://BRW000000000000.local./ipp/printer-icons-128.png,http://BRW000000000000.local./ipp/printer-icons-512.png
         printer-more-info (uri) = http://BRW000000000000.local./net/net/airprint.html
-        printer-uuid (uri) = urn:uuid:e3248000-80ce-11db-8000-2c337a54a224
+        printer-uuid (uri) = urn:uuid:e3248000-80ce-11db-8000-000000000000
         urf-supported (1setOf keyword) = SRGB24,W8,CP1,IS1,MT1-8-11,OB9,PQ4-5,RS300,OFU0,V1.2,DM3
         job-impressions-supported (rangeOfInteger) = 1-999
         printer-geo-location (unknown) = unknown
