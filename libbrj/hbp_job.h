@@ -13,7 +13,7 @@
 typedef struct brj_hbp_job_s brj_hbp_job_t;
 
 typedef struct brj_hbp_cfg_s {
-  const char *host; int port;          // "BRW2C337A54A224.local", 9100
+  const char *host; int port;          // "BRWxxxxxxxxxxxx.local", 9100
   const char *spool_dir;               // created if missing; files named "brj-job-*"
   int max_attempts, retry_delay_ms;    // 3, 10000 (tests: delay 0)
   int connect_timeout_ms;              // per address; 0: 60000

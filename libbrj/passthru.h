@@ -12,7 +12,7 @@
 typedef struct brj_passthru_s brj_passthru_t;
 
 typedef struct brj_passthru_cfg_s {
-  const char *host; int port; const char *resource;   // "BRW2C337A54A224.local", 631, "/ipp/print"
+  const char *host; int port; const char *resource;   // "BRWxxxxxxxxxxxx.local", 631, "/ipp/print"
   const char *spool_dir;                              // created if missing
   int max_attempts;                                   // 3
   int retry_delay_ms;                                 // 10000 (tests pass 0)

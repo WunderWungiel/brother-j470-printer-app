@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Brother scan-to-PC button probe (dev-only, stdlib only, no Brother code).
 
-    skey_probe.py --host BRW2C337A54A224.local --name <LCD name>
+    skey_probe.py --host BRWxxxxxxxxxxxx.local --name <LCD name>
 
 Registers this host for the four panel functions (Image, OCR, E-mail, File)
 with one SNMPv1 SetRequest, re-registers every --interval seconds (the
@@ -15,6 +15,7 @@ and expects no reply; duplicates are dropped. See docs/protocol/buttons.md.
 """
 import argparse
 import json
+import os
 import socket
 import sys
 import time
@@ -207,7 +208,9 @@ def register(dev_ip, name, my_ip, community, request_id):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--host", default="BRW2C337A54A224.local")
+    host = os.environ.get("BRJ_DEVICE_HOST")
+    ap.add_argument("--host", default=host, required=not host,
+                    help="printer hostname (default $BRJ_DEVICE_HOST)")
     ap.add_argument("--name", required=True, help="name shown on the LCD")
     ap.add_argument("--community", default=COMMUNITY)
     ap.add_argument("--interval", type=int, default=300,

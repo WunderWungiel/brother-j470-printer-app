@@ -16,6 +16,7 @@ pappl_pr_driver_t brj_drivers[1] = {
 char brj_passthru_spool_dir[1024];
 char brj_hbp_spool_dir[1024];
 int brj_raw_port = 9100;
+const char *brj_device_host = NULL;
 
 // ---- device scheme -------------------------------------------------------
 
@@ -41,8 +42,10 @@ static ssize_t dev_write(pappl_device_t *device, const void *buffer,
 static bool dev_list(pappl_device_cb_t cb, void *data,
                      pappl_deverror_cb_t err_cb, void *err_data) {
   (void)err_cb; (void)err_data;
+  if (!brj_device_host)
+    return false;  // nothing configured to list
   char uri[1024];
-  brj_device_uri(uri, sizeof(uri), "BRW2C337A54A224.local", 631);
+  brj_device_uri(uri, sizeof(uri), brj_device_host, 631);
   cb("Brother MFC-J470DW (IPP pass-through)", uri,
      "MFG:Brother;MDL:MFC-J470DW;", data);
   return false;  // false = keep listing other schemes

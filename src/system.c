@@ -12,7 +12,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#define DEFAULT_DEVICE_HOST "BRW2C337A54A224.local"
 #define DEFAULT_IPP_PORT 631
 #define DEFAULT_RAW_PORT 9100
 #define DEFAULT_LISTEN_PORT 8631
@@ -119,7 +118,8 @@ pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
   pappl_loglevel_t loglevel =
     parse_loglevel(cupsGetOption("log-level", num_options, options));
   int port = env_int("BRJ_LISTEN_PORT", DEFAULT_LISTEN_PORT);
-  const char *device_host = env_or("BRJ_DEVICE_HOST", DEFAULT_DEVICE_HOST);
+  // No default: every printer has its own name (BRW<MAC>.local).
+  brj_device_host = env_or("BRJ_DEVICE_HOST", NULL);
   int device_port = env_int("BRJ_DEVICE_IPP_PORT", DEFAULT_IPP_PORT);
   brj_raw_port = env_int("BRJ_DEVICE_RAW_PORT", DEFAULT_RAW_PORT);
 
@@ -150,8 +150,15 @@ pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
   bool created = false;
   if (!papplSystemLoadState(system, state_file) ||
       papplSystemGetNextPrinterID(system) == 1) {
+    if (!brj_device_host) {
+      papplLog(system, PAPPL_LOGLEVEL_FATAL,
+               "No printer configured: set BRJ_DEVICE_HOST to the printer's "
+               "hostname (e.g. BRWxxxxxxxxxxxx.local).");
+      papplSystemDelete(system);
+      return NULL;
+    }
     char uri[1024];
-    brj_device_uri(uri, sizeof(uri), device_host, device_port);
+    brj_device_uri(uri, sizeof(uri), brj_device_host, device_port);
     pappl_printer_t *printer =
       papplPrinterCreate(system, 0, "MFC-J470DW", BRJ_DRIVER_NAME,
                          brj_drivers[0].device_id, uri);

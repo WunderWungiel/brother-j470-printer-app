@@ -5,7 +5,7 @@
 # Writes /out/<case>.pcap, /out/<case>.log (daemon), /out/<case>.events (script calls)
 set -u
 case=$1; shift
-host=BRW2C337A54A224.local
+host=${BRJ_DEVICE_HOST:?BRJ_DEVICE_HOST not passed in}
 brsaneconfig4 -a name=J470 model=MFC-J470DW nodename=$host >/dev/null
 # Log every button-script invocation (args = device name etc.), then run Brother's script
 # so the device sees the normal follow-up scan session.

@@ -2,7 +2,7 @@
     Get-Printer-Attributes:
         attributes-charset (charset) = utf-8
         attributes-natural-language (naturalLanguage) = en
-        printer-uri (uri) = ipp://BRW2C337A54A224.local:631/ipp/print
+        printer-uri (uri) = ipp://BRW000000000000.local:631/ipp/print
         requested-attributes (1setOf keyword) = all,media-col-database
     Get printer attributes using get-printer-attributes                  [PASS]
         RECEIVED: 16734 bytes in response
@@ -32,10 +32,10 @@
         sides-supported (1setOf keyword) = one-sided,two-sided-long-edge,two-sided-short-edge
         print-color-mode-supported (1setOf keyword) = auto,color,monochrome
         generated-natural-language-supported (naturalLanguage) = en
-        printer-uri-supported (uri) = ipp://BRW2C337A54A224.local./ipp/print
+        printer-uri-supported (uri) = ipp://BRW000000000000.local./ipp/print
         uri-security-supported (keyword) = none
         uri-authentication-supported (keyword) = none
-        printer-name (nameWithoutLanguage) = BRW2C337A54A224
+        printer-name (nameWithoutLanguage) = BRW000000000000
         printer-location (textWithoutLanguage) = 
         printer-info (textWithoutLanguage) = Brother MFC-J470DW
         printer-make-and-model (textWithoutLanguage) = Brother MFC-J470DW
@@ -78,14 +78,14 @@
         pages-per-minute-color (integer) = 27
         pdf-versions-supported (keyword) = none
         printer-device-id (textWithoutLanguage) = MFG:Brother;CMD:HBP,BRPJL,URF;MDL:MFC-J470DW;CLS:PRINTER;CID:Brother IJ Type2;URF:SRGB24,W8,CP1,IS1,MT1-8-11,OB9,PQ4-5,RS300,OFU0,V1.2,DM3;
-        printer-icons (1setOf uri) = http://BRW2C337A54A224.local./ipp/printer-icons-128.png,http://BRW2C337A54A224.local./ipp/printer-icons-512.png
-        printer-more-info (uri) = http://BRW2C337A54A224.local./net/net/airprint.html
+        printer-icons (1setOf uri) = http://BRW000000000000.local./ipp/printer-icons-128.png,http://BRW000000000000.local./ipp/printer-icons-512.png
+        printer-more-info (uri) = http://BRW000000000000.local./net/net/airprint.html
         printer-uuid (uri) = urn:uuid:e3248000-80ce-11db-8000-2c337a54a224
         urf-supported (1setOf keyword) = SRGB24,W8,CP1,IS1,MT1-8-11,OB9,PQ4-5,RS300,OFU0,V1.2,DM3
         job-impressions-supported (rangeOfInteger) = 1-999
         printer-geo-location (unknown) = unknown
         printer-dns-sd-name (nameWithoutLanguage) = Brother MFC-J470DW
-        printer-supply-info-uri (uri) = http://BRW2C337A54A224.local./general/status.html
+        printer-supply-info-uri (uri) = http://BRW000000000000.local./general/status.html
         ipp-features-supported (keyword) = wfds-print-1.0
         pwg-raster-document-resolution-supported (resolution) = 300dpi
         pwg-raster-document-sheet-back-supported (keyword) = Rotated

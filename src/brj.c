@@ -3,6 +3,7 @@
 //   brj hbp <in.pwg> <out.hbp> [-o key=value ...]   encode PWG raster to HBP
 //   brj send <file.hbp> [--host H] [--port 9100]     send a file to the raw port
 //   brj status [--host H]                            print device state and ink
+// H defaults to $BRJ_DEVICE_HOST.
 #define _POSIX_C_SOURCE 200809L
 #include "brj.h"
 
@@ -13,13 +14,13 @@
 #include <string.h>
 #include <unistd.h>
 
-#define DEFAULT_HOST "BRW2C337A54A224.local"
 #define IO_TIMEOUT_MS 60000
 
 static int usage(void) {
   fputs("usage: brj hbp <in.pwg> <out.hbp> [-o key=value ...]\n"
         "       brj send <file.hbp> [--host H] [--port 9100]\n"
         "       brj status [--host H]\n"
+        "--host defaults to $BRJ_DEVICE_HOST\n"
         "\n"
         "hbp keys: media, media-type, sides, print-color-mode (color|monochrome),\n"
         "  print-quality (draft|normal|high), brother-quality (standard|photographic),\n"
@@ -228,11 +229,21 @@ static bool parse_net_args(int argc, char **argv, const char **host, int *port,
   return true;
 }
 
+// false (message printed) when neither --host nor BRJ_DEVICE_HOST gave one.
+static bool have_host(const char *host) {
+  if (host && *host)
+    return true;
+  fputs("brj: no printer: pass --host or set BRJ_DEVICE_HOST\n", stderr);
+  return false;
+}
+
 static int cmd_send(int argc, char **argv) {
-  const char *host = DEFAULT_HOST, *file = NULL;
+  const char *host = getenv("BRJ_DEVICE_HOST"), *file = NULL;
   int port = 9100;
   if (!parse_net_args(argc, argv, &host, &port, &file) || !file)
     return usage();
+  if (!have_host(host))
+    return 2;
   FILE *f = fopen(file, "rb");
   if (!f) {
     fprintf(stderr, "brj: %s: %s\n", file, strerror(errno));
@@ -274,9 +285,11 @@ static const char *state_name(ipp_pstate_t s) {
 }
 
 static int cmd_status(int argc, char **argv) {
-  const char *host = DEFAULT_HOST;
+  const char *host = getenv("BRJ_DEVICE_HOST");
   if (!parse_net_args(argc, argv, &host, NULL, NULL))
     return usage();
+  if (!have_host(host))
+    return 2;
   brj_status_t st;
   if (!brj_status_query(host, 631, "/ipp/print", 10000, &st)) {
     fprintf(stderr, "brj: cannot query ipp://%s:631/ipp/print\n", host);

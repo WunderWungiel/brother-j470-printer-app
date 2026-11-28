@@ -22,6 +22,9 @@ extern char brj_passthru_spool_dir[1024];
 extern char brj_hbp_spool_dir[1024];
 // The device's raw print port; its host is the brj-ipp URI's host.
 extern int brj_raw_port;
+// BRJ_DEVICE_HOST, or NULL when unset (set by system.c). Only used to
+// create the printer and to list the device; jobs use the device URI.
+extern const char *brj_device_host;
 
 void brj_device_register_scheme(void);
 // Formats "brj-ipp://host:port/ipp/print" into buf.

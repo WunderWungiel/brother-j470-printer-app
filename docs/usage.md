@@ -23,9 +23,11 @@ Ink levels are read from the printer every 30 s.
 - meson >= 1.3, a C17 compiler
 - PAPPL >= 1.4 and libcups 2.4 (Arch: `pacman -S pappl`)
 - mDNS name resolution for `.local` hosts (Avahi + `nss-mdns`), because the
-  service reaches the printer as `BRW2C337A54A224.local`, which keeps working
-  when its DHCP address changes. Check with
-  `getent hosts BRW2C337A54A224.local`.
+  service reaches the printer by its mDNS name, which keeps working when its
+  DHCP address changes. Brother names it `BRW` followed by the printer's
+  MAC address without colons (`BRWxxxxxxxxxxxx.local`); the printer's
+  network settings page or `avahi-browse -rt _ipp._tcp` shows it. Check
+  with `getent hosts BRWxxxxxxxxxxxx.local`.
 
 ## Build and install
 
@@ -53,8 +55,14 @@ For a system-wide install use `--prefix /usr` (or `/usr/local`) and run
 
 ## Run the service
 
+Tell the service which printer to use (replace the hostname with yours):
+
 ```sh
 systemctl --user daemon-reload
+systemctl --user edit brother-j470
+# add:
+#   [Service]
+#   Environment=BRJ_DEVICE_HOST=BRWxxxxxxxxxxxx.local
 systemctl --user enable --now brother-j470
 systemctl --user status brother-j470
 journalctl --user -u brother-j470 -f     # logs
@@ -83,7 +91,7 @@ Set these with `systemctl --user edit brother-j470` (`[Service]`
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BRJ_DEVICE_HOST` | `BRW2C337A54A224.local` | printer hostname |
+| `BRJ_DEVICE_HOST` | none (required) | printer hostname; `brj` also uses it as the default `--host` |
 | `BRJ_DEVICE_IPP_PORT` | `631` | printer IPP port |
 | `BRJ_DEVICE_RAW_PORT` | `9100` | printer raw port for native jobs (the host is always the device URI's) |
 | `BRJ_LISTEN_PORT` | `8631` | port the service listens on |
@@ -91,7 +99,8 @@ Set these with `systemctl --user edit brother-j470` (`[Service]`
 | `BRJ_SPOOL_DIR` | see above | spool directory |
 
 `BRJ_DEVICE_HOST`/`BRJ_DEVICE_IPP_PORT` only apply when the printer is
-first created. After that the device URI is kept in `state.conf`; delete
+first created; without `BRJ_DEVICE_HOST` the service refuses to start
+until it has a printer. After that the device URI is kept in `state.conf`; delete
 that file (with the service stopped) to re-create the printer.
 
 ## Add the CUPS queue
@@ -209,7 +218,7 @@ printer can do. The job log gets a warning saying what changed:
 ## The old direct queue
 
 If you already had a driverless queue that prints straight to the printer
-(for example `MFC-J470DW` with `ipp://BRW2C337A54A224.local/ipp/port1`), you
+(for example `MFC-J470DW` with `ipp://BRWxxxxxxxxxxxx.local/ipp/port1`), you
 can:
 
 - **keep it** — both queues work side by side; the native one is the one

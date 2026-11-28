@@ -1,6 +1,6 @@
 # MFC-J470DW scan-to-PC buttons (SNMP registration + UDP 54925 events)
 
-Observed 2026-11-27 on MFC-J470DW (`BRW2C337A54A224.local`) with Brother's
+Observed 2026-11-27 on MFC-J470DW (`BRWxxxxxxxxxxxx.local`) with Brother's
 `brscan-skey` 0.3.6 in `tools/rig/skey/`, then reproduced with no Brother
 code by `tools/skey_probe.py`. Captures: `fixtures/private/skey/` (gitignored).
 Prior art (darsto/brother-scand) matches what we saw. See `prior-art.md`.

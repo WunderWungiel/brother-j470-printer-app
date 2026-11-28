@@ -14,7 +14,7 @@ Prior art and how it compares: `prior-art.md`.
 
 ## 1. Transport
 
-- TCP to port 54921 on the device (`BRW2C337A54A224.local`). No TLS and no
+- TCP to port 54921 on the device (`BRWxxxxxxxxxxxx.local`). No TLS and no
   auth.
 - brscan4 opens **two connections** per scan: a capability query
   (connection 1, closed after the reply), then the scan session

@@ -257,9 +257,9 @@ check_hbp "$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)" 1
 (($(num_output) == 3)) || fail "the upgraded install's native job reached the IPP fake"
 wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the upgraded install's native job"
 
-# 7. The real device's mDNS name (warning only).
-if ! getent hosts BRW2C337A54A224.local >/dev/null; then
-  echo "WARN: mDNS hostname not resolvable — install/enable nss-mdns"
+# 7. The real device's mDNS name, when one is configured (warning only).
+if [[ -n "${BRJ_DEVICE_HOST:-}" ]] && ! getent hosts "$BRJ_DEVICE_HOST" >/dev/null; then
+  echo "WARN: $BRJ_DEVICE_HOST not resolvable — install/enable nss-mdns"
 fi
 
 echo "PASS"

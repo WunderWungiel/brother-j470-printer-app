@@ -52,7 +52,7 @@ A shell script that downloads Brother's packages at install time:
 It contains no driver code itself.
 
 ### 2.3 The device itself (queried live at 192.168.1.181, read-only)
-Hostname `BRW2C337A54A224.local`. It advertises:
+Hostname `BRWxxxxxxxxxxxx.local`. It advertises:
 
 - **IPP** at `ipp://…/ipp/print` (IPP 2.0), plus **raw 9100**, **LPD 515**
   and **HTTP 80**.

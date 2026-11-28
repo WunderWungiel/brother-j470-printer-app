@@ -41,7 +41,7 @@ Every Phase 0–1 global constraint still applies. In particular:
 - **Ask the owner before every job sent to the real printer.** This
   includes any HBP stream, even a one-line test. Read-only IPP queries need
   no permission.
-- **Device addressing:** `BRW2C337A54A224.local`. Never the IP.
+- **Device addressing:** `BRWxxxxxxxxxxxx.local`. Never the IP.
 - **Device URI:** stays `brj-ipp://<host>:631/ipp/print` (spec §7.2,
   "Device URI"). The raw port is derived: `<host>:9100`. Existing
   `state.conf` files must keep working unchanged. No migration.
@@ -620,7 +620,7 @@ bool brj_net_write_all(int fd, const void *buf, size_t len, int timeout_ms);
 // hbp_job.h — mirrors brj_passthru_* so driver.c can switch between them.
 typedef struct brj_hbp_job_s brj_hbp_job_t;
 typedef struct brj_hbp_cfg_s {
-  const char *host; int port;          // "BRW2C337A54A224.local", 9100
+  const char *host; int port;          // "BRWxxxxxxxxxxxx.local", 9100
   const char *spool_dir;               // created if missing; files named "brj-job-*"
   int max_attempts, retry_delay_ms;    // 3, 10000 (tests: delay 0)
   int io_timeout_ms;                   // 60000

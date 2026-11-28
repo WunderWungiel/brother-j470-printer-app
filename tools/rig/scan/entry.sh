@@ -4,7 +4,7 @@
 # Writes /out/<case>.pcap, /out/<case>.pnm, /out/<case>.log
 set -u
 case=$1; shift
-host=BRW2C337A54A224.local
+host=${BRJ_DEVICE_HOST:?BRJ_DEVICE_HOST not passed in}
 brsaneconfig4 -a name=J470 model=MFC-J470DW nodename=$host >/dev/null
 tcpdump -U -i any -s 0 -w "/out/$case.pcap" host "$host" 2>/out/"$case".tcpdump.log &
 tpid=$!

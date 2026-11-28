@@ -1,10 +1,15 @@
 // Manual check: query the real printer's status (read-only) and print it.
-// Built only with -Dmanual=true. Usage: status_live [host]
+// Built only with -Dmanual=true. Usage: status_live [host] (default $BRJ_DEVICE_HOST)
 #include <stdio.h>
+#include <stdlib.h>
 #include "status.h"
 
 int main(int argc, char *argv[]) {
-  const char *host = argc > 1 ? argv[1] : "BRW2C337A54A224.local";
+  const char *host = argc > 1 ? argv[1] : getenv("BRJ_DEVICE_HOST");
+  if (!host || !*host) {
+    fputs("usage: status_live <host> (or set BRJ_DEVICE_HOST)\n", stderr);
+    return 2;
+  }
   brj_status_t s;
   if (!brj_status_query(host, 631, "/ipp/print", 10000, &s)) {
     fprintf(stderr, "status_live: query to %s failed: %s\n", host,

@@ -1,6 +1,6 @@
 # Phase 2 live acceptance (native HBP)
 
-Device: MFC-J470DW at `BRW2C337A54A224.local`. Service installed with
+Device: MFC-J470DW at `BRWxxxxxxxxxxxx.local`. Service installed with
 `meson install -C build` (prefix `~/.local`), `systemctl --user restart
 brother-j470`. Every job was approved by the owner before it was sent.
 Before each job the stream was produced with `brj hbp`, checked with

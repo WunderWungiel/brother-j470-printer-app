@@ -38,12 +38,12 @@ discovers.
   output is committed. Synthetic fixtures we generate ourselves may be
   committed under `tests/data/`.
 - **Printing on the real printer:** **ask the owner before every job sent
-  to the real printer** (192.168.1.181 / `BRW2C337A54A224.local`).
+  to the real printer** (`BRWxxxxxxxxxxxx.local`).
   Read-only queries (IPP Get-Printer-Attributes, SNMP get) and scans need
   no permission. Button presses and loading the ADF are done by the owner
   on request.
 - **Device addressing:** refer to the device by hostname
-  `BRW2C337A54A224.local` by default, not by IP. The IP can change.
+  `BRWxxxxxxxxxxxx.local` by default, not by IP. The IP can change.
 - **Service:**
   - listens on `localhost:8631`;
   - state lives in `$XDG_STATE_HOME/brother-j470/` (fallback
@@ -81,7 +81,7 @@ discovers.
    failure or cancel. Multi-page colour jobs are large.
    Test: Task 7 (`test_passthru_spool_cleanup`).
 4. **Device IP changes after DHCP renew.** Everything addresses
-   `BRW2C337A54A224.local`.
+   `BRWxxxxxxxxxxxx.local`.
    Test: Task 8 smoke script resolves the hostname and fails with a clear
    message if mDNS name resolution is missing.
 5. **Unexpected device attributes.** For example a fifth marker after a
@@ -263,7 +263,7 @@ That is about 40 cases.
     `tcpdump`).
   - `tools/rig/scan/capture.sh <case> <scanimage args...>` runs the
     container with `--network host --cap-add NET_RAW`. It:
-    1. registers the device with `brsaneconfig4 -a name=J470 model=MFC-J470DW nodename=BRW2C337A54A224.local`;
+    1. registers the device with `brsaneconfig4 -a name=J470 model=MFC-J470DW nodename=BRWxxxxxxxxxxxx.local`;
     2. starts `tcpdump -w` filtered to host and port 54921;
     3. runs `scanimage`;
     4. writes `fixtures/private/scan/<case>.pcap` and `<case>.pnm`.
@@ -324,7 +324,7 @@ someone has to put paper on the glass.
 
 **Interfaces:**
 - Produces:
-  - `tools/skey_probe.py --host BRW2C337A54A224.local --name <LCD name>`.
+  - `tools/skey_probe.py --host BRWxxxxxxxxxxxx.local --name <LCD name>`.
     It registers this host using the protocol we decoded, with no Brother
     code. It listens and prints one JSON line per button event:
     `{"button": "image|ocr|email|file", "raw": "<hex>"}`.
@@ -387,7 +387,7 @@ const brj_media_size_t *brj_model_find_size(const brj_model_t *m, const char *pw
     failure.
 
 - [ ] **Step 1:** Save the live attributes. Run
-  `ipptool -tv ipp://BRW2C337A54A224.local/ipp/print get-printer-attributes.test > tests/data/j470dw-printer-attrs.txt`.
+  `ipptool -tv ipp://BRWxxxxxxxxxxxx.local/ipp/print get-printer-attributes.test > tests/data/j470dw-printer-attrs.txt`.
   This is the source for every value in the table. In Phase 1:
   - `media_types`: the device's 3 IPP types (`stationery`,
     `stationery-inkjet`, `photographic-glossy`);
@@ -476,7 +476,7 @@ bool brj_status_query(const char *host, int port, const char *resource,
 - [ ] **Step 4:** Run `meson test -C build status`. Expected: PASS.
 - [ ] **Step 5:** Live read-only check. Add a tiny `tests/manual/status_live.c`
   (built only with `-Dmanual=true`). It prints the 4 marker levels from
-  `BRW2C337A54A224.local:631/ipp/print`.
+  `BRWxxxxxxxxxxxx.local:631/ipp/print`.
   Expected: they match `ipptool` output.
 - [ ] **Step 6:** Commit: `git commit -m "libbrj: device status query and parser"`.
 
@@ -499,7 +499,7 @@ void brj_rotate_page_180(unsigned char *page, unsigned width, unsigned height, u
 typedef struct brj_passthru_s brj_passthru_t;
 
 typedef struct brj_passthru_cfg_s {
-  const char *host; int port; const char *resource;   // "BRW2C337A54A224.local", 631, "/ipp/print"
+  const char *host; int port; const char *resource;   // "BRWxxxxxxxxxxxx.local", 631, "/ipp/print"
   const char *spool_dir;                              // created if missing
   int max_attempts;                                   // 3
   int retry_delay_ms;                                 // 10000 (tests pass 0)
@@ -583,7 +583,7 @@ bool brj_passthru_should_retry(ipp_status_t status);                         // 
   - Executable `brother-j470`, run as `brother-j470 server` (the standard
     papplMainloop subcommands work).
   - Environment overrides, for tests:
-    - `BRJ_DEVICE_HOST` (default `BRW2C337A54A224.local`)
+    - `BRJ_DEVICE_HOST` (default `BRWxxxxxxxxxxxx.local`)
     - `BRJ_DEVICE_IPP_PORT` (default 631)
     - `BRJ_LISTEN_PORT` (default 8631)
     - `BRJ_STATE_DIR`
@@ -654,7 +654,7 @@ bool brj_passthru_should_retry(ipp_status_t status);                         // 
      `document-format=image/pwg-raster`. Assert that a file appears in
      spool dir A within 20 s.
   5. Assert that the service's spool dir is empty.
-  6. Separately, run `getent hosts BRW2C337A54A224.local`. If it fails,
+  6. Separately, run `getent hosts BRWxxxxxxxxxxxx.local`. If it fails,
      print `WARN: mDNS hostname not resolvable — install/enable nss-mdns`,
      without failing the test.
   7. Kill both processes in a `trap`.
