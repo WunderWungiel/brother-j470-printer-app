@@ -36,6 +36,24 @@ class TestRowCodec(unittest.TestCase):
         with self.assertRaises(hbpdump.HbpError):
             hbpdump.unpack_row(bytes([0x60, 0x11]))
 
+    # Row forms Brother never sends (hbp.md §4.3); --strict rejects them.
+    def test_row_form_brother(self):
+        self.assertIsNone(hbpdump.row_form_error(bytes([0x21, 0x11, 0x1F, 0x1F, 0x03])))
+
+    def test_row_form_zero_control(self):
+        self.assertIn("0x00", hbpdump.row_form_error(bytes([0x00, 0x21, 0x11])))
+
+    def test_row_form_31_with_literals(self):
+        self.assertIn("31", hbpdump.row_form_error(bytes([0x3F, 0x11])))
+
+    def test_row_form_zero_literal(self):
+        self.assertIn("zero literal", hbpdump.row_form_error(bytes([0x40, 0x11, 0x00])))
+
+    def test_strict_rejects_short_row(self):
+        # Two rows on one page that decode to different widths.
+        page = {"passes": [{"rows": [(0, bytes([0x1F, 0x01])), (1, bytes([0x1F]))]}]}
+        self.assertIn("width", hbpdump.strict_row_errors([page])[0])
+
 
 @unittest.skipUnless(HAVE_CAPS, "fixtures/private/hbp absent (run tools/rig/print/capture-matrix.sh)")
 class TestCaptures(unittest.TestCase):
@@ -51,6 +69,12 @@ class TestCaptures(unittest.TestCase):
                                     os.path.join(CAPS, c["case"] + ".hbp"), "--strict", "--summary"],
                                    capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_strict_rows_all_captures(self):
+        for c in self.manifest:
+            with self.subTest(case=c["case"]):
+                _, pages = hbpdump.parse(load(c["case"]), keep_rows=True)
+                self.assertEqual(hbpdump.strict_row_errors(pages), [])
 
     def test_resolution_field(self):
         # The stream has no resolution field; resolution is implied by the

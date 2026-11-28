@@ -7,7 +7,9 @@ Default output: one line per command (offset, name, params, payload length),
 with runs of raster rows collapsed. --rows prints every row. --json emits a
 JSON object {commands:[...], pages:[...]} instead. --summary prints only the
 per-page summary. --strict exits 1 if any byte is not claimed by a known
-command.
+command, or a row has a form Brother never sends (a 0x00 control byte,
+literals after a 31-zero field, a zero literal byte, or a width that
+differs from the page's other rows).
 
 The grammar is documented in docs/protocol/hbp.md. Stdlib only.
 """
@@ -50,6 +52,49 @@ def unpack_row(payload):
         out += payload[i:i + lit]
         i += lit
     return bytes(out)
+
+
+def row_form_error(payload):
+    """None if the payload has the form every Brother row has (hbp.md §4.3).
+
+    Brother never sends a 0x00 control byte, literals in a control byte whose
+    zero field is 31, or a zero literal byte.
+    """
+    i, n = 0, len(payload)
+    while i < n:
+        c = payload[i]
+        lit = c >> 5
+        if c == 0:
+            return f"0x00 control byte at {i}"
+        if (c & 0x1F) == 31 and lit:
+            return f"literals after a 31-zero field (0x{c:02x}) at {i}"
+        if 0 in payload[i + 1:i + 1 + lit]:
+            return f"zero literal byte after control at {i}"
+        i += 1 + lit
+    return None
+
+
+def strict_row_errors(pages):
+    """Row problems --strict rejects: non-Brother row forms, and G rows that
+    decode to a different width from the page's first one (the device does
+    not pad short rows; it reads their tail from the following bytes)."""
+    errs = []
+    for pi, page in enumerate(pages, 1):
+        width = None
+        for qi, ps in enumerate(page["passes"], 1):
+            for slot, payload in ps["rows"]:
+                where = f"page {pi} pass {qi} slot {slot}"
+                e = row_form_error(payload)
+                if e:
+                    errs.append(f"{where}: {e}")
+                w = len(unpack_row(payload))
+                if width is None:
+                    width = w
+                elif w != width:
+                    errs.append(f"{where}: row width {w}, page rows are {width}")
+                if len(errs) >= 20:
+                    return errs
+    return errs
 
 
 def _u16(d, p):
@@ -333,8 +378,12 @@ def main(argv):
         return 2
     d = open(args[0], "rb").read()
     try:
-        cmds, pages = parse(d)
+        cmds, pages = parse(d, keep_rows="--strict" in flags)
         err = None
+        if "--strict" in flags:
+            bad = strict_row_errors(pages)
+            if bad:
+                err = "; ".join(bad[:5]) + (f" (and {len(bad) - 5} more)" if len(bad) > 5 else "")
     except HbpError as e:
         err = str(e)
         cmds, pages = [], []

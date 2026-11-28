@@ -1,7 +1,13 @@
 // HBP row compression: a zero run (up to 31) then a literal run (up to 7),
-// per control byte. Any valid encoding decodes the same; this one folds a
-// lone zero into the literal run (cheaper than a new control byte) and
-// stops at the last non-zero byte.
+// per control byte. The encoding is Brother's exactly (hbp.md §4.3); it
+// re-encodes every captured row byte for byte (test_hbp_compress):
+//   - zero runs take 0x1F per 31 zeros; the rest (0..30) goes in the
+//     control byte of the literals after it, so a zero field of 31 never
+//     carries literals;
+//   - literals are non-zero bytes only;
+//   - the row is written out to its full width, trailing zeros included.
+//     The device does not pad a short row: it reads the missing tail from
+//     the bytes that follow (Phase 2 Task 9, first live pages).
 #include "hbp_compress.h"
 
 #include <string.h>
@@ -12,28 +18,37 @@
 size_t brj_hbp_compress_bound(size_t n) { return n + n / 7 + 2; }
 
 size_t brj_hbp_compress_row(const uint8_t *row, size_t n, uint8_t *out) {
-  size_t end = n;
-  while (end > 0 && row[end - 1] == 0)
-    end--;
-
   size_t i = 0, o = 0;
-  while (i < end) {
+  while (i < n && row[i] == 0)
+    i++;
+  if (i == n)
+    return 0; // all zero: the caller emits 'Z'
+
+  i = 0;
+  while (i < n) {
     unsigned z = 0;
-    while (i < end && row[i] == 0 && z < ZERO_MAX) {
+    while (i < n && row[i] == 0) {
       i++;
-      z++;
+      if (++z == ZERO_MAX && (i == n || row[i] == 0)) {
+        out[o++] = ZERO_MAX; // a full run with more zeros (or the end) after it
+        z = 0;
+      }
     }
-    // Literals up to the next run of >= 2 zeros. row[end - 1] is non-zero,
-    // so a zero at i always has a byte after it.
+    if (i == n) {
+      if (z)
+        out[o++] = (uint8_t)z;
+      break;
+    }
+    if (z == ZERO_MAX) { // exactly 31 before literals: 0x1F, then a 0 field
+      out[o++] = ZERO_MAX;
+      z = 0;
+    }
     size_t start = i;
-    unsigned l = 0;
-    while (i < end && l < LIT_MAX && !(row[i] == 0 && row[i + 1] == 0)) {
+    while (i < n && row[i] != 0 && i - start < LIT_MAX)
       i++;
-      l++;
-    }
-    out[o++] = (uint8_t)((l << 5) | z);
-    memcpy(out + o, row + start, l);
-    o += l;
+    out[o++] = (uint8_t)(((i - start) << 5) | z);
+    memcpy(out + o, row + start, i - start);
+    o += i - start;
   }
   return o;
 }

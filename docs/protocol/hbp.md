@@ -214,6 +214,30 @@ byte count in both modes: `row_bytes = W600 / 2`, where `W600` is the
 imageable width in 600-dpi pixels from §7.1 (already a multiple of 8).
 For example A4 is 2404 bytes: 4808 px in plain mode, 9616 px in HQ.
 
+**The encoding must be Brother's, not just any valid one.** Every one of
+the 1 211 159 `G` rows in the captures follows these rules, and the
+encoder in `libbrj` reproduces each of them byte for byte:
+
+- **Full width.** The trailing zeros are written out (`0x1F` per 31, then
+  the remainder 1–30 as a last zero-only control byte). The device does
+  **not** pad a short row. It reads the missing tail from the bytes after
+  the payload. Phase 2's first live pages had rows that stopped at their
+  last inked byte. Each such row printed garbage to the right of its real
+  content (cyan dashes across a white gap and over the next patch), and
+  one row's tail printed the following yellow row in magenta.
+- **Zero runs.** One `0x1F` per 31 zeros. The remainder (0–30) goes in
+  the control byte of the literals that follow, so a zero field of 31
+  never carries literals: `0x3F 0x5F 0x7F 0x9F 0xBF 0xDF 0xFF` never
+  occur.
+- **Literals** are non-zero bytes only, up to 7 per control byte. A zero
+  between two literals becomes a zero run.
+- **`0x00`** is never a control byte.
+- A blank row is usually `Z`, but sometimes a `G` of zero runs. Both
+  occur on the same page.
+
+`hbpdump.py --strict` and the test decoder reject a row that breaks any
+of these rules, or whose width differs from the other rows on its page.
+
 **Pixels, plain mode (`I 0x41`, `0x40`).** 4 bits per pixel, 2 pixels per
 byte, high nibble first, at 600 dpi. Only the values 0–4 occur:
 

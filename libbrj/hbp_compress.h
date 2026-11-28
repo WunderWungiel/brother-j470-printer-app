@@ -1,8 +1,8 @@
 // HBP row compression (hbp.md §4.3, "Row compression").
 //
 // A payload is a sequence of control bytes c, each meaning "emit (c & 0x1F)
-// zero bytes, then copy the next (c >> 5) bytes". Trailing zeros of a row
-// are implicit: the device pads every row to the imageable width.
+// zero bytes, then copy the next (c >> 5) bytes". Every payload decodes to
+// the full row width, as Brother's do: the device does not pad short rows.
 #ifndef BRJ_HBP_COMPRESS_H
 #define BRJ_HBP_COMPRESS_H
 

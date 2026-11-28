@@ -5,8 +5,10 @@
 // Rejected: bad job framing (anything but NUL×4608 ESC| ESC@ page+ ESC@ and
 // end of data), unknown command bytes, a row before a pass start, a pass
 // not preceded by a feed, a G length longer than the remaining bytes, a G
-// payload whose literal overruns it, and a body I that differs from the
-// header I.
+// payload whose literal overruns it, a G row in a form Brother never sends
+// (0x00 control, literals after a 31-zero field, a zero literal byte), G
+// rows of different decoded widths on one page, and a body I that differs
+// from the header I.
 #ifndef BRJ_HBP_DECODE_H
 #define BRJ_HBP_DECODE_H
 
@@ -39,6 +41,7 @@ typedef struct {
   unsigned feed_total; // sum of every F on the page
   unsigned *feeds;     // every F value on the page, in order
   size_t num_feeds;
+  size_t row_bytes; // decoded width of every G row on the page (0: none yet)
 } hbpd_page_t;
 
 typedef struct {
@@ -320,15 +323,33 @@ static inline bool hbpd_body_(hbpd_cur_t *c, hbpd_page_t *pg) {
           c->p = at;
           return hbpd_fail_(c, "G length %u overruns the stream", v);
         }
-        // Validate the literal structure; width is checked by callers.
-        size_t i = 0;
+        // Validate the row: Brother's form (hbp.md §4.3) and one decoded
+        // width per page -- the device does not pad short rows.
+        size_t i = 0, w = 0;
         while (i < v) {
-          size_t lit = c->d[c->p + i] >> 5;
+          uint8_t cb = c->d[c->p + i];
+          size_t lit = cb >> 5;
+          if (cb == 0 || ((cb & 0x1F) == 31 && lit)) {
+            c->p = at;
+            return hbpd_fail_(c, "G control byte 0x%02x Brother never sends", cb);
+          }
+          for (size_t k = 1; k <= lit && i + k < v; k++)
+            if (c->d[c->p + i + k] == 0) {
+              c->p = at;
+              return hbpd_fail_(c, "G zero literal byte");
+            }
+          w += (cb & 0x1F) + lit;
           i += 1 + lit;
         }
         if (i != v) {
           c->p = at;
           return hbpd_fail_(c, "G literal overruns its payload");
+        }
+        if (!pg->row_bytes)
+          pg->row_bytes = w;
+        else if (w != pg->row_bytes) {
+          c->p = at;
+          return hbpd_fail_(c, "G row width %zu, page rows are %zu", w, pg->row_bytes);
         }
         ps->rows[ps->slots] = (uint8_t *)malloc(v ? v : 1);
         if (!ps->rows[ps->slots])

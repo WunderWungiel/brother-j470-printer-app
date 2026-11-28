@@ -47,21 +47,61 @@ TEST(compress_long_literal) {
   ASSERT_EQ_INT(out[8], 0x60);
 }
 
-TEST(compress_trailing_zeros_implicit) {
+TEST(compress_trailing_zeros_explicit) {
+  // Brother writes every row out to the full width (hbp.md §4.3): the
+  // device reads a short row's tail from the bytes after it.
   uint8_t row[100] = {0};
   row[0] = 7;
   uint8_t out[16];
-  ASSERT_EQ_INT(enc(row, sizeof row, out), 2);
+  ASSERT_EQ_INT(enc(row, sizeof row, out), 6);
   ASSERT_EQ_INT(out[0], 0x20);
   ASSERT_EQ_INT(out[1], 7);
+  ASSERT_EQ_INT(out[2], 0x1F); // 99 zeros: 31 + 31 + 31 + 6
+  ASSERT_EQ_INT(out[3], 0x1F);
+  ASSERT_EQ_INT(out[4], 0x1F);
+  ASSERT_EQ_INT(out[5], 0x06);
 }
 
-TEST(compress_single_zero_stays_literal) {
-  // One zero between literals is cheaper as a literal than a new control.
+TEST(compress_no_zero_literals) {
+  // A zero between literals is a zero run, never a literal byte.
   const uint8_t row[] = {1, 0, 2};
   uint8_t out[16];
   ASSERT_EQ_INT(enc(row, sizeof row, out), 4);
-  ASSERT_EQ_INT(out[0], 0x60);
+  ASSERT_EQ_INT(out[0], 0x20);
+  ASSERT_EQ_INT(out[1], 1);
+  ASSERT_EQ_INT(out[2], 0x21);
+  ASSERT_EQ_INT(out[3], 2);
+}
+
+TEST(compress_31_zeros_then_literal) {
+  // A zero field of 31 never carries literals: 0x1F, then 0x20.
+  uint8_t row[32] = {0};
+  row[31] = 5;
+  uint8_t out[16];
+  ASSERT_EQ_INT(enc(row, sizeof row, out), 3);
+  ASSERT_EQ_INT(out[0], 0x1F);
+  ASSERT_EQ_INT(out[1], 0x20);
+  ASSERT_EQ_INT(out[2], 5);
+}
+
+// The invariants every Brother row holds (hbp.md §4.3): no 0x00 control, no
+// literals with a zero field of 31, no zero literal byte, full width.
+static const char *brother_form(const uint8_t *p, size_t len, size_t width) {
+  size_t i = 0, o = 0;
+  while (i < len) {
+    uint8_t c = p[i++];
+    unsigned z = c & 0x1F, l = c >> 5;
+    if (c == 0)
+      return "0x00 control";
+    if (z == 31 && l)
+      return "literals after a 31-zero field";
+    for (unsigned k = 0; k < l; k++)
+      if (i + k >= len || p[i + k] == 0)
+        return "zero or missing literal";
+    i += l;
+    o += z + l;
+  }
+  return o == width ? NULL : "not full width";
 }
 
 static uint32_t rng_state;
@@ -75,6 +115,10 @@ static bool roundtrip(const uint8_t *row, size_t n) {
   size_t len = brj_hbp_compress_row(row, n, out);
   if (len > brj_hbp_compress_bound(n))
     return false;
+  if (len && brother_form(out, len, n)) {
+    fprintf(stderr, "  n=%zu: %s\n", n, brother_form(out, len, n));
+    return false;
+  }
   memset(back, 0, n);
   size_t got = hbpd_unpack_row(out, len, back, n);
   if (got == SIZE_MAX || got > n)
@@ -99,7 +143,7 @@ TEST(compress_bound_worst_cases) {
   // All literals.
   memset(row, 0xFF, sizeof row);
   ASSERT_TRUE(roundtrip(row, sizeof row));
-  // Alternating x,0 (single zeros folded into literals).
+  // Alternating x,0 (a control per non-zero byte).
   for (size_t i = 0; i < sizeof row; i++)
     row[i] = (i & 1) ? 0 : 0x44;
   ASSERT_TRUE(roundtrip(row, sizeof row));
@@ -198,7 +242,7 @@ static void good_job(buf_t *b, bool duplex) {
   put1(b, 'Z');
   put1(b, 'G');
   put16(b, 1);
-  put1(b, 0x1F);
+  put1(b, 0x04); // 4 zeros: same width as the first row
   put1(b, 'F');
   put16(b, 1000);
   put1(b, 'F');
@@ -266,6 +310,55 @@ TEST(parse_two_pages_and_blank_page) {
   ASSERT_EQ_INT(j.pages[1].num_passes, 0);
   ASSERT_EQ_INT(j.pages[1].feed_total, 30000);
   hbpd_free(&j);
+}
+
+// A job whose single pass holds one G row with the given payload, after
+// the 4-byte row of good_job's form.
+static void row_job(buf_t *b, const uint8_t *p, size_t n) {
+  b->n = 0;
+  putz(b, 4608);
+  put(b, ESC_BAR, sizeof ESC_BAR);
+  put(b, ESC_AT, sizeof ESC_AT);
+  page_head(b, false);
+  put1(b, 'F');
+  put16(b, 16720);
+  put(b, "iv", 2);
+  put1(b, 'T');
+  put16(b, 306);
+  put1(b, 'G');
+  put16(b, 2);
+  put(b, "\x23\x05", 2);
+  put1(b, 'G');
+  put16(b, (unsigned)n);
+  put(b, p, n);
+  put1(b, 0x0C);
+  end_job(b);
+}
+
+static const char *row_job_error(const uint8_t *p, size_t n) {
+  static buf_t b;
+  static hbpd_job_t j;
+  row_job(&b, p, n);
+  if (hbpd_parse(b.d, b.n, &j)) {
+    hbpd_free(&j);
+    return NULL;
+  }
+  return j.error;
+}
+
+TEST(parse_rejects_non_brother_rows) {
+  const uint8_t ok[] = {0x21, 0x07, 0x02};        // 1 zero, 07, 2 zeros: width 4
+  const uint8_t shorter[] = {0x21, 0x07};         // width 2
+  const uint8_t ctl00[] = {0x00, 0x23, 0x05};     // 0x00 control
+  const uint8_t z31lit[] = {0x3F, 0x05};          // literals after 31 zeros
+  const uint8_t zlit[] = {0x40, 0x07, 0x00, 0x02}; // zero literal byte
+  const char *e = row_job_error(ok, sizeof ok);
+  if (e)
+    TEST_FAIL_("ok row rejected: %s", e);
+  ASSERT_TRUE(strstr(row_job_error(shorter, sizeof shorter), "width") != NULL);
+  ASSERT_TRUE(strstr(row_job_error(ctl00, sizeof ctl00), "0x00") != NULL);
+  ASSERT_TRUE(strstr(row_job_error(z31lit, sizeof z31lit), "0x3f") != NULL);
+  ASSERT_TRUE(strstr(row_job_error(zlit, sizeof zlit), "zero literal") != NULL);
 }
 
 static bool parse_fails(buf_t *b) {
@@ -411,15 +504,15 @@ static uint8_t *slurp(const char *path, size_t *n) {
   return d;
 }
 
-// Every capture parses, and every G row survives decode → our encoder →
-// decode unchanged, within the encoder's bound.
+// Every capture parses, and our encoder turns every decoded G row back into
+// Brother's exact payload bytes.
 TEST(fixtures_parse_and_reencode) {
   DIR *dir = opendir(BRJ_FIXTURES_DIR "/hbp");
   if (!dir) {
     printf("skip fixtures_parse_and_reencode: no %s/hbp\n", BRJ_FIXTURES_DIR);
     return;
   }
-  static uint8_t row[8192], back[8192], enc_buf[8192 + 8192 / 7 + 2];
+  static uint8_t row[8192], enc_buf[8192 + 8192 / 7 + 2];
   int files = 0;
   long rows = 0;
   struct dirent *e;
@@ -450,12 +543,18 @@ TEST(fixtures_parse_and_reencode) {
             TEST_FAIL_("%s: bad row", e->d_name);
           }
           size_t len = brj_hbp_compress_row(row, w, enc_buf);
-          memset(back, 0, sizeof back);
-          if (len > brj_hbp_compress_bound(w) ||
-              hbpd_unpack_row(enc_buf, len, back, sizeof back) == SIZE_MAX ||
-              memcmp(back, row, w) != 0) {
+          size_t nz = 0;
+          while (nz < w && row[nz] == 0)
+            nz++;
+          if (nz == w && len == 0) { // Brother sends some blank rows as G zeros; we send Z
+            rows++;
+            continue;
+          }
+          if (len > brj_hbp_compress_bound(w) || len != ps->row_len[s] ||
+              memcmp(enc_buf, ps->rows[s], len) != 0) {
             closedir(dir);
-            TEST_FAIL_("%s: row did not re-encode", e->d_name);
+            TEST_FAIL_("%s: page %zu pass %zu slot %u: not Brother's bytes (ours %zu, "
+                       "Brother %zu)", e->d_name, p + 1, q + 1, s, len, ps->row_len[s]);
           }
           rows++;
         }
