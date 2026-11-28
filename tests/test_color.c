@@ -1,0 +1,282 @@
+// Colour conversion and resampling (Phase 2 plan Task 5).
+#include "brj.h"
+#include "color.h"
+#include "test.h"
+
+#include <stdlib.h>
+
+#define A4 "iso_a4_210x297mm"
+
+static brj_hbp_settings_t settings(const char *type, bool color) {
+  brj_hbp_request_t rq = {0};
+  rq.media = A4;
+  rq.media_type = type;
+  rq.color = color;
+  rq.quality = IPP_QUALITY_NORMAL;
+  brj_hbp_settings_t s;
+  char err[256];
+  if (!brj_hbp_resolve(brj_model_j470dw(), &rq, &s, err, sizeof err)) {
+    fprintf(stderr, "resolve failed: %s\n", err);
+    abort();
+  }
+  return s;
+}
+
+// Collects emitted rows: plane 0 (or the K plane) of each row.
+typedef struct {
+  unsigned width, np, plane, rows, cap;
+  uint8_t *d;
+} rows_t;
+
+static bool collect(void *ctx, const uint8_t *const *planes) {
+  rows_t *r = ctx;
+  if (r->rows == r->cap) {
+    r->cap = r->cap ? 2 * r->cap : 64;
+    r->d = realloc(r->d, (size_t)r->cap * r->width);
+    if (!r->d)
+      abort();
+  }
+  memcpy(r->d + (size_t)r->rows * r->width, planes[r->plane], r->width);
+  r->rows++;
+  return true;
+}
+
+static uint8_t *row_at(rows_t *r, unsigned i) {
+  return r->d + (size_t)i * r->width;
+}
+
+static rows_t rows_for(const brj_hbp_settings_t *s) {
+  rows_t r = {0};
+  r.width = s->width_px;
+  r.np = s->color ? 4 : 1;
+  r.plane = r.np - 1; // K (plain) or the only plane (mono)
+  return r;
+}
+
+TEST(cmyk_white) {
+  brj_hbp_settings_t s = settings("stationery", true);
+  uint8_t o[4];
+  brj_color_rgb_to_cmyk(&s, 255, 255, 255, o);
+  for (int i = 0; i < 4; i++)
+    ASSERT_EQ_INT(o[i], 0);
+}
+
+TEST(cmyk_black_plain) {
+  brj_hbp_settings_t s = settings("stationery", true);
+  ASSERT_TRUE(s.use_k);
+  uint8_t o[4];
+  brj_color_rgb_to_cmyk(&s, 0, 0, 0, o);
+  ASSERT_EQ_INT(o[0], 0);
+  ASSERT_EQ_INT(o[1], 0);
+  ASSERT_EQ_INT(o[2], 0);
+  ASSERT_EQ_INT(o[3], 255);
+}
+
+TEST(cmyk_grey_is_k_only) {
+  brj_hbp_settings_t s = settings("stationery", true);
+  uint8_t o[4];
+  brj_color_rgb_to_cmyk(&s, 128, 128, 128, o);
+  ASSERT_EQ_INT(o[0], 0);
+  ASSERT_EQ_INT(o[1], 0);
+  ASSERT_EQ_INT(o[2], 0);
+  ASSERT_EQ_INT(o[3], 127);
+}
+
+TEST(cmyk_black_hq) {
+  brj_hbp_settings_t s = settings("photographic-glossy", true);
+  ASSERT_TRUE(!s.use_k);
+  uint8_t o[4];
+  brj_color_rgb_to_cmyk(&s, 0, 0, 0, o);
+  ASSERT_EQ_INT(o[0], 255);
+  ASSERT_EQ_INT(o[1], 255);
+  ASSERT_EQ_INT(o[2], 255);
+  ASSERT_EQ_INT(o[3], 0);
+}
+
+TEST(cmyk_ink_scale) {
+  brj_hbp_settings_t s = settings("stationery", true);
+  s.ink_scale = 0.5f;
+  uint8_t o[4];
+  brj_color_rgb_to_cmyk(&s, 255, 0, 0, o);
+  ASSERT_EQ_INT(o[0], 0);
+  ASSERT_EQ_INT(o[1], 128);
+  ASSERT_EQ_INT(o[2], 128);
+  ASSERT_EQ_INT(o[3], 0);
+}
+
+TEST(cmyk_mono_luma) {
+  brj_hbp_settings_t s = settings("stationery", false);
+  uint8_t o[4];
+  brj_color_rgb_to_cmyk(&s, 0, 0, 0, o);
+  ASSERT_EQ_INT(o[3], 255);
+  brj_color_rgb_to_cmyk(&s, 255, 255, 255, o);
+  ASSERT_EQ_INT(o[3], 0);
+  ASSERT_EQ_INT(o[0], 0);
+}
+
+// 300-dpi gray input on plain A4: one device row per line, and device pixel
+// i shows the input pixel under 600-dpi page column left_px + i.
+TEST(resample_300_plain) {
+  brj_hbp_settings_t s = settings("stationery", false);
+  unsigned w = 2480, h = 3508;
+  brj_color_t *c = brj_color_new(&s, w, h, 300, 1);
+  ASSERT_TRUE(c != NULL);
+  uint8_t *line = malloc(w);
+  for (unsigned x = 0; x < w; x++)
+    line[x] = (uint8_t)(255 - (x & 0x7F));
+  rows_t r = rows_for(&s);
+  for (unsigned y = 0; y < 200; y++)
+    ASSERT_TRUE(brj_color_line(c, line, collect, &r));
+  ASSERT_TRUE(brj_color_flush(c, collect, &r));
+  // Lines 0..36 lie above the imageable area (top_px 75 at 600 dpi).
+  ASSERT_EQ_INT(r.rows, 200 - s.layout->top_px / 2);
+  for (unsigned i = 0; i < s.width_px; i++) {
+    unsigned src = (s.layout->left_px + i) / 2;
+    ASSERT_EQ_INT(row_at(&r, 5)[i], src & 0x7F);
+  }
+  // Each input pixel twice across.
+  ASSERT_EQ_INT(row_at(&r, 0)[1], row_at(&r, 0)[2]);
+  ASSERT_EQ_INT(row_at(&r, 0)[3], row_at(&r, 0)[4]);
+  brj_color_free(c);
+  free(line);
+  free(r.d);
+}
+
+TEST(resample_600_plain_average) {
+  brj_hbp_settings_t s = settings("stationery", false);
+  unsigned w = 4960, h = 7016;
+  brj_color_t *c = brj_color_new(&s, w, h, 600, 1);
+  ASSERT_TRUE(c != NULL);
+  uint8_t *white = malloc(w), *black = malloc(w);
+  memset(white, 255, w);
+  memset(black, 0, w);
+  rows_t r = rows_for(&s);
+  // top_px 75: device row 0 averages input lines 75 and 76.
+  for (unsigned y = 0; y < 75; y++)
+    ASSERT_TRUE(brj_color_line(c, white, collect, &r));
+  ASSERT_EQ_INT(r.rows, 0);
+  ASSERT_TRUE(brj_color_line(c, white, collect, &r)); // ink 0
+  ASSERT_EQ_INT(r.rows, 0);
+  ASSERT_TRUE(brj_color_line(c, black, collect, &r)); // ink 255
+  ASSERT_EQ_INT(r.rows, 1);
+  ASSERT_TRUE(row_at(&r, 0)[0] >= 127 && row_at(&r, 0)[0] <= 129);
+  ASSERT_TRUE(row_at(&r, 0)[s.width_px - 1] >= 127 &&
+              row_at(&r, 0)[s.width_px - 1] <= 129);
+  brj_color_free(c);
+  free(white);
+  free(black);
+  free(r.d);
+}
+
+TEST(resample_600_hq_rows) {
+  brj_hbp_settings_t s = settings("photographic-glossy", true);
+  ASSERT_EQ_INT(s.y_dpi, 2400);
+  unsigned w = 4960, h = 7016;
+  brj_color_t *c = brj_color_new(&s, w, h, 600, 3);
+  ASSERT_TRUE(c != NULL);
+  uint8_t *line = calloc(w, 3); // black
+  rows_t r = rows_for(&s);
+  r.plane = 0; // C
+  for (unsigned y = 0; y < s.layout->top_px; y++)
+    ASSERT_TRUE(brj_color_line(c, line, collect, &r));
+  ASSERT_EQ_INT(r.rows, 0);
+  ASSERT_TRUE(brj_color_line(c, line, collect, &r));
+  ASSERT_EQ_INT(r.rows, 4);
+  ASSERT_EQ_INT(row_at(&r, 3)[0], 255);
+  ASSERT_EQ_INT(row_at(&r, 3)[s.width_px - 1], 255);
+  brj_color_free(c);
+  free(line);
+  free(r.d);
+}
+
+// Gray input in HQ (mono) is composite C = M = Y, with an empty K.
+TEST(resample_hq_mono_composite) {
+  brj_hbp_settings_t s = settings("photographic-glossy", false);
+  unsigned w = 2480, h = 3508;
+  brj_color_t *c = brj_color_new(&s, w, h, 300, 1);
+  ASSERT_TRUE(c != NULL);
+  uint8_t *line = malloc(w);
+  memset(line, 100, w);
+  rows_t rc = rows_for(&s), rk = rows_for(&s);
+  rc.plane = 1;
+  rk.plane = 3;
+  for (unsigned y = 0; y < 40; y++) {
+    ASSERT_TRUE(brj_color_line(c, line, collect, &rc));
+  }
+  brj_color_free(c);
+  c = brj_color_new(&s, w, h, 300, 1);
+  for (unsigned y = 0; y < 40; y++)
+    ASSERT_TRUE(brj_color_line(c, line, collect, &rk));
+  ASSERT_TRUE(rc.rows > 0);
+  ASSERT_EQ_INT(row_at(&rc, 0)[10], 155);
+  ASSERT_EQ_INT(row_at(&rk, 0)[10], 0);
+  brj_color_free(c);
+  free(line);
+  free(rc.d);
+  free(rk.d);
+}
+
+TEST(resample_odd_width) {
+  brj_hbp_settings_t s = settings("stationery", true);
+  unsigned w = 4961, h = 200;
+  brj_color_t *c = brj_color_new(&s, w, h, 600, 3);
+  ASSERT_TRUE(c != NULL);
+  uint8_t *line = calloc(w, 3);
+  rows_t r = rows_for(&s);
+  for (unsigned y = 0; y < h; y++)
+    ASSERT_TRUE(brj_color_line(c, line, collect, &r));
+  ASSERT_TRUE(brj_color_flush(c, collect, &r));
+  ASSERT_EQ_INT(r.width, s.width_px);
+  ASSERT_TRUE(r.rows > 0);
+  ASSERT_EQ_INT(row_at(&r, 0)[s.width_px - 1], 255);
+  brj_color_free(c);
+  free(line);
+  free(r.d);
+}
+
+TEST(resample_crop_oversize) {
+  brj_hbp_settings_t s = settings("stationery", true);
+  unsigned w = 6000, h = 9000;
+  brj_color_t *c = brj_color_new(&s, w, h, 600, 3);
+  ASSERT_TRUE(c != NULL);
+  uint8_t *line = calloc(w, 3);
+  rows_t r = rows_for(&s);
+  for (unsigned y = 0; y < h; y++)
+    ASSERT_TRUE(brj_color_line(c, line, collect, &r));
+  ASSERT_TRUE(brj_color_flush(c, collect, &r));
+  ASSERT_TRUE(r.rows <= s.layout->height_px * s.y_dpi / 600);
+  ASSERT_TRUE(r.rows > 0);
+  brj_color_free(c);
+  free(line);
+  free(r.d);
+}
+
+// A 600-dpi plain page whose last line pairs with nothing: flush emits the
+// half row with the missing line as 0 ink.
+TEST(resample_flush_half_row) {
+  brj_hbp_settings_t s = settings("stationery", false);
+  unsigned w = 4960, h = 78;
+  brj_color_t *c = brj_color_new(&s, w, h, 600, 1);
+  uint8_t *black = calloc(w, 1);
+  rows_t r = rows_for(&s);
+  for (unsigned y = 0; y < h; y++)
+    ASSERT_TRUE(brj_color_line(c, black, collect, &r));
+  ASSERT_EQ_INT(r.rows, 1); // lines 75,76
+  ASSERT_TRUE(brj_color_flush(c, collect, &r));
+  ASSERT_EQ_INT(r.rows, 2); // line 77 + nothing
+  ASSERT_TRUE(row_at(&r, 1)[0] >= 127 && row_at(&r, 1)[0] <= 128);
+  ASSERT_TRUE(brj_color_flush(c, collect, &r));
+  ASSERT_EQ_INT(r.rows, 2);
+  brj_color_free(c);
+  free(black);
+  free(r.d);
+}
+
+TEST(color_bad_args) {
+  brj_hbp_settings_t s = settings("stationery", true);
+  ASSERT_TRUE(brj_color_new(&s, 100, 100, 450, 3) == NULL);
+  ASSERT_TRUE(brj_color_new(&s, 100, 100, 600, 2) == NULL);
+  ASSERT_TRUE(brj_color_new(&s, 0, 100, 600, 3) == NULL);
+}
+
+RUN_TESTS()

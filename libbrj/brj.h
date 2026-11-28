@@ -7,5 +7,7 @@
 #include "raster_util.h"
 #include "passthru.h"
 #include "hbp_settings.h"
+#include "color.h"
+#include "halftone.h"
 
 #endif
