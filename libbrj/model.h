@@ -17,6 +17,7 @@ typedef struct brj_hbp_layout_s {
   unsigned top_px;         // first printable line from page top, 600 dpi
   unsigned feed_total;     // plain-mode page feed total, 1/24000 in
   unsigned feed_total_hq;  // HQ-mode page feed total; 0 = HQ not measured
+  unsigned ink_width_px;   // pixels Brother inks from the left; 0 = all of width_px
 } brj_hbp_layout_t;
 
 typedef struct brj_media_size_s {

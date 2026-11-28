@@ -497,6 +497,28 @@ TEST(writer_hq_borderless_late_start) {
   free(m.d);
 }
 
+// bl-*-glossy: ink from row 0 down to 21125 is printed by the ramp-in
+// passes alone, though grid passes 17255 and 19285 also cover it; a line
+// goes to a ramp-in pass whenever one covers it (hbp.md §7.2).
+TEST(writer_hq_borderless_ramp_in_priority) {
+  brj_hbp_settings_t s = settings(A4, "photographic-glossy", true, true);
+  unsigned rows = (21125 - 16165) / 10 + 1;
+  uint8_t *mask = malloc(rows);
+  memset(mask, 7, rows);
+  page_spec_t p = {&s, rows, mask, NULL};
+  membuf_t m = {0};
+  hbpd_job_t j;
+  ASSERT_TRUE(run_job(&s, &p, 0, false, &m, &j));
+  const hbpd_page_t *pg = &j.pages[0];
+  ASSERT_EQ_INT(pg->num_passes, 8);
+  for (size_t q = 0; q < 8; q++)
+    ASSERT_EQ_INT(pass_pos(pg, q), 13015 + 430 * q);
+  ASSERT_EQ_INT(check_rows(&s, pg, &p, 16165, 10), (long)rows * 3);
+  hbpd_free(&j);
+  free(mask);
+  free(m.d);
+}
+
 // Transparencies: grid 2030 k, lines at 16170 + 10 k (md-transp-normal).
 TEST(writer_hq_transparency) {
   brj_hbp_settings_t s = settings(A4, "transparency", true, false);

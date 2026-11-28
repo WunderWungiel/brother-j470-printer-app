@@ -92,6 +92,25 @@ TEST(dl_envelope) {
   ASSERT_EQ_INT(s->hbp.S[1], 517);
 }
 
+// hbp.md §7.1: plain row 0 averages lines 74-75, HQ row 4 is line 75.
+TEST(bordered_top_74) {
+  const brj_media_size_t *s =
+      brj_model_find_size(brj_model_j470dw(), "iso_a4_210x297mm");
+  ASSERT_EQ_INT(s->hbp.top_px, 74);
+  ASSERT_EQ_INT(s->hbp.left_px, 75);
+  ASSERT_EQ_INT(s->hbp_borderless.top_px, 8);
+}
+
+// Brother leaves about 14 pt blank at an envelope's right edge (§7.1).
+TEST(envelope_ink_width) {
+  const brj_model_t *m = brj_model_j470dw();
+  ASSERT_EQ_INT(brj_model_find_size(m, "iso_c5_162x229mm")->hbp.ink_width_px, 3634);
+  ASSERT_EQ_INT(brj_model_find_size(m, "na_number-10_4.125x9.5in")->hbp.ink_width_px, 2284);
+  ASSERT_EQ_INT(brj_model_find_size(m, "na_monarch_3.875x7.5in")->hbp.ink_width_px, 2134);
+  ASSERT_EQ_INT(brj_model_find_size(m, "iso_dl_110x220mm")->hbp.ink_width_px, 2406);
+  ASSERT_EQ_INT(brj_model_find_size(m, "iso_a4_210x297mm")->hbp.ink_width_px, 0);
+}
+
 TEST(a6_no_short_edge) {
   const brj_model_t *m = brj_model_j470dw();
   ASSERT_TRUE(!brj_model_find_size(m, "iso_a6_105x148mm")->short_edge_ok);

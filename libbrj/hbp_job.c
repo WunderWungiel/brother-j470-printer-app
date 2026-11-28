@@ -329,11 +329,27 @@ bool brj_hbp_end_page(brj_hbp_job_t *j) {
 typedef struct {
   int fd, timeout_ms, err;
   size_t sent;
+  bool socket; // false: a file, written with write(2) and never drained
 } sink_t;
 
-static bool net_write(void *ctx, const void *buf, size_t len) {
+static bool fd_write_all(int fd, const void *buf, size_t len) {
+  const uint8_t *p = buf;
+  while (len) {
+    ssize_t n = write(fd, p, len);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0)
+      return false;
+    p += n;
+    len -= (size_t)n;
+  }
+  return true;
+}
+
+static bool sink_write(void *ctx, const void *buf, size_t len) {
   sink_t *k = ctx;
-  if (!brj_net_write_all(k->fd, buf, len, k->timeout_ms)) {
+  if (!(k->socket ? brj_net_write_all(k->fd, buf, len, k->timeout_ms)
+                  : fd_write_all(k->fd, buf, len))) {
     k->err = errno;
     return false;
   }
@@ -398,7 +414,7 @@ static send_result_t send_job(brj_hbp_job_t *j, sink_t *k,
   if (!chunk)
     return SEND_SPOOL;
   send_result_t r = SEND_OK;
-  if (!brj_hbp_write_prologue(net_write, k)) {
+  if (!brj_hbp_write_prologue(sink_write, k)) {
     r = SEND_LOST;
     goto out;
   }
@@ -418,29 +434,27 @@ static send_result_t send_job(brj_hbp_job_t *j, sink_t *k,
         r = SEND_CANCELED;
         goto out;
       }
-      if (!net_write(k, chunk, (size_t)n)) {
+      if (!sink_write(k, chunk, (size_t)n)) {
         r = SEND_LOST;
         goto out;
       }
     }
-    if (back_len && !net_write(k, back, back_len)) {
+    if (back_len && !sink_write(k, back, back_len)) {
       r = SEND_LOST;
       goto out;
     }
   }
-  if (!brj_hbp_write_epilogue(net_write, k) || !drain(k))
+  if (!brj_hbp_write_epilogue(sink_write, k) || (k->socket && !drain(k)))
     r = SEND_LOST;
 out:
   free(chunk);
   return r;
 }
 
-bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
-  char dummy[1];
-  if (!errbuf || errlen == 0) {
-    errbuf = dummy;
-    errlen = sizeof dummy;
-  }
+// Checks the job is complete and builds the blank back page an odd-page
+// duplex copy needs. false: errbuf is set and j is freed.
+static bool prepare_send(brj_hbp_job_t *j, membuf_t *back, char *errbuf,
+                         size_t errlen) {
   errbuf[0] = '\0';
   if (!j) {
     snprintf(errbuf, errlen, "no job");
@@ -454,9 +468,8 @@ bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
     set_err(j, "cannot write the spool file: %s", strerror(errno));
 
   // A copy of an odd-page duplex job ends on a blank back.
-  membuf_t back = {0};
   if (!j->failed && j->s.duplex != BRJ_DUPLEX_NONE && j->pages % 2) {
-    brj_hbp_writer_t *bw = brj_hbp_writer_new(&j->s, mem_write, &back);
+    brj_hbp_writer_t *bw = brj_hbp_writer_new(&j->s, mem_write, back);
     if (!bw || !brj_hbp_writer_page_begin(bw, 2, false) ||
         !brj_hbp_writer_page_end(bw))
       set_err(j, "out of memory for the blank back page");
@@ -464,10 +477,34 @@ bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
   }
   if (j->failed) {
     snprintf(errbuf, errlen, "%s", j->err);
-    free(back.d);
+    free(back->d);
+    back->d = NULL;
     destroy(j);
     return false;
   }
+  return true;
+}
+
+static void report_send(send_result_t r, const sink_t *k, char *errbuf,
+                        size_t errlen) {
+  if (r == SEND_LOST)
+    snprintf(errbuf, errlen,
+             "connection lost after %zu bytes; not retried (would reprint): %s",
+             k->sent, strerror(k->err));
+  else if (r == SEND_SPOOL)
+    snprintf(errbuf, errlen, "cannot read the spool file after %zu bytes: %s",
+             k->sent, strerror(errno));
+}
+
+bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
+  char dummy[1];
+  if (!errbuf || errlen == 0) {
+    errbuf = dummy;
+    errlen = sizeof dummy;
+  }
+  membuf_t back = {0};
+  if (!prepare_send(j, &back, errbuf, errlen))
+    return false;
 
   bool ok = false;
   char err[192] = "";
@@ -487,18 +524,11 @@ bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
       continue;
     }
     // Connected: whatever happens now is final, a retry could reprint.
-    sink_t k = {fd, j->io_timeout_ms, 0, 0};
+    sink_t k = {fd, j->io_timeout_ms, 0, 0, true};
     send_result_t r = send_job(j, &k, back.d, back.n);
     close(fd);
-    if (r == SEND_OK || r == SEND_CANCELED)
-      ok = true;
-    else if (r == SEND_LOST)
-      snprintf(errbuf, errlen,
-               "connection lost after %zu bytes; not retried (would reprint): %s",
-               k.sent, strerror(k.err));
-    else
-      snprintf(errbuf, errlen, "cannot read the spool file after %zu bytes: %s",
-               k.sent, strerror(errno));
+    ok = r == SEND_OK || r == SEND_CANCELED;
+    report_send(r, &k, errbuf, errlen);
     break;
   }
   if (!ok && attempt > j->max_attempts)
@@ -510,3 +540,25 @@ bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
 }
 
 void brj_hbp_abort(brj_hbp_job_t *j) { destroy(j); }
+
+bool brj_hbp_finish_to_fd(brj_hbp_job_t *j, int fd, char *errbuf,
+                          size_t errlen) {
+  char dummy[1];
+  if (!errbuf || errlen == 0) {
+    errbuf = dummy;
+    errlen = sizeof dummy;
+  }
+  membuf_t back = {0};
+  if (!prepare_send(j, &back, errbuf, errlen))
+    return false;
+  sink_t k = {fd, j->io_timeout_ms, 0, 0, false};
+  send_result_t r = send_job(j, &k, back.d, back.n);
+  if (r == SEND_LOST)
+    snprintf(errbuf, errlen, "write failed after %zu bytes: %s", k.sent,
+             strerror(k.err));
+  else
+    report_send(r, &k, errbuf, errlen);
+  free(back.d);
+  destroy(j);
+  return r == SEND_OK || r == SEND_CANCELED;
+}

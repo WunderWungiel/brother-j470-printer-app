@@ -17,13 +17,14 @@
 #include <string.h>
 
 // HBP layouts, hbp.md §7.1: {valid, s, S, W600, H600, L, T, T_end plain,
-// T_end HQ}. Envelopes have no HQ capture (T_end HQ 0).
+// T_end HQ, inked width}. Envelopes have no HQ capture (T_end HQ 0), and
+// leave about 14 pt blank at the right (inked width < W600).
 #define BORDERED(s, s1, w, h, tp, tq)                                      \
-  {true, s, {63, s1, 70, 11}, w, h, 75, 75, tp, tq}
+  {true, s, {63, s1, 70, 11}, w, h, 75, 74, tp, tq, 0}
 #define BORDERLESS(s, w, h, tp, tq)                                        \
-  {true, s, {-12, -95, 12, -95}, w, h, 8, 8, tp, tq}
-#define ENVELOPE(s, s1, w, h, tp)                                          \
-  {true, s, {505, s1, 70, 11}, w, h, 75, 517, tp, 0}
+  {true, s, {-12, -95, 12, -95}, w, h, 8, 8, tp, tq, 0}
+#define ENVELOPE(s, s1, w, h, tp, iw)                                      \
+  {true, s, {505, s1, 70, 11}, w, h, 75, 517, tp, 0, iw}
 #define NONE {0}
 
 // Short-edge duplex is not allowed for A6, 4x6, 5x8, Photo L, 5x7 (2L) or DL
@@ -55,13 +56,13 @@ static const brj_media_size_t j470dw_sizes[] = {
      BORDERED(25, 73, 2840, 4060, 179120, 178640),
      BORDERLESS(25, 2976, 4200, 180720, 184135)},
     {"na_number-10_4.125x9.5in", 10477, 24130, false, true, false,
-     ENVELOPE(12, 517, 2328, 4668, 186720), NONE},
+     ENVELOPE(12, 517, 2328, 4668, 186720, 2284), NONE},
     {"iso_dl_110x220mm", 11000, 22000, false, true, false,
-     ENVELOPE(10, 517, 2456, 4168, 166720), NONE},
+     ENVELOPE(10, 517, 2456, 4168, 166720, 2406), NONE},
     {"na_monarch_3.875x7.5in", 9842, 19050, false, true, false,
-     ENVELOPE(13, 517, 2176, 3468, 138720), NONE},
+     ENVELOPE(13, 517, 2176, 3468, 138720, 2134), NONE},
     {"iso_c5_162x229mm", 16200, 22900, false, true, false,
-     ENVELOPE(6, 514, 3680, 4376, 175040), NONE},
+     ENVELOPE(6, 514, 3680, 4376, 175040, 3634), NONE},
 };
 
 // hbp.md §4.2 media codes; HQ = every non-plain media (§2).

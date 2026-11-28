@@ -37,6 +37,10 @@ bool brj_hbp_end_page(brj_hbp_job_t *j);
 // retried; once bytes went out, a lost connection fails the job and a
 // cancel ends it (returns true). Always frees j and unlinks the spool.
 bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen);
+// Same output as brj_hbp_finish, written to an open fd (a file or pipe)
+// instead of the raw port; no connect, no retries, fd is not closed.
+// Always frees j and unlinks the spool.
+bool brj_hbp_finish_to_fd(brj_hbp_job_t *j, int fd, char *errbuf, size_t errlen);
 // Frees j and unlinks the spool without sending anything. NULL is ok.
 void brj_hbp_abort(brj_hbp_job_t *j);
 

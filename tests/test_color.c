@@ -7,9 +7,10 @@
 
 #define A4 "iso_a4_210x297mm"
 
-static brj_hbp_settings_t settings(const char *type, bool color) {
+static brj_hbp_settings_t settings_for(const char *media, const char *type,
+                                       bool color) {
   brj_hbp_request_t rq = {0};
-  rq.media = A4;
+  rq.media = media;
   rq.media_type = type;
   rq.color = color;
   rq.quality = IPP_QUALITY_NORMAL;
@@ -20,6 +21,10 @@ static brj_hbp_settings_t settings(const char *type, bool color) {
     abort();
   }
   return s;
+}
+
+static brj_hbp_settings_t settings(const char *type, bool color) {
+  return settings_for(A4, type, color);
 }
 
 // Collects emitted rows: plane 0 (or the K plane) of each row.
@@ -128,7 +133,7 @@ TEST(resample_300_plain) {
   for (unsigned y = 0; y < 200; y++)
     ASSERT_TRUE(brj_color_line(c, line, collect, &r));
   ASSERT_TRUE(brj_color_flush(c, collect, &r));
-  // Lines 0..36 lie above the imageable area (top_px 75 at 600 dpi).
+  // Lines 0..36 lie above the imageable area (top_px 74 at 600 dpi).
   ASSERT_EQ_INT(r.rows, 200 - s.layout->top_px / 2);
   for (unsigned i = 0; i < s.width_px; i++) {
     unsigned src = (s.layout->left_px + i) / 2;
@@ -151,8 +156,8 @@ TEST(resample_600_plain_average) {
   memset(white, 255, w);
   memset(black, 0, w);
   rows_t r = rows_for(&s);
-  // top_px 75: device row 0 averages input lines 75 and 76.
-  for (unsigned y = 0; y < 75; y++)
+  // top_px 74: device row 0 averages input lines 74 and 75.
+  for (unsigned y = 0; y < 74; y++)
     ASSERT_TRUE(brj_color_line(c, white, collect, &r));
   ASSERT_EQ_INT(r.rows, 0);
   ASSERT_TRUE(brj_color_line(c, white, collect, &r)); // ink 0
@@ -255,18 +260,40 @@ TEST(resample_crop_oversize) {
 // half row with the missing line as 0 ink.
 TEST(resample_flush_half_row) {
   brj_hbp_settings_t s = settings("stationery", false);
-  unsigned w = 4960, h = 78;
+  unsigned w = 4960, h = 77;
   brj_color_t *c = brj_color_new(&s, w, h, 600, 1);
   uint8_t *black = calloc(w, 1);
   rows_t r = rows_for(&s);
   for (unsigned y = 0; y < h; y++)
     ASSERT_TRUE(brj_color_line(c, black, collect, &r));
-  ASSERT_EQ_INT(r.rows, 1); // lines 75,76
+  ASSERT_EQ_INT(r.rows, 1); // lines 74,75
   ASSERT_TRUE(brj_color_flush(c, collect, &r));
-  ASSERT_EQ_INT(r.rows, 2); // line 77 + nothing
+  ASSERT_EQ_INT(r.rows, 2); // line 76 + nothing
   ASSERT_TRUE(row_at(&r, 1)[0] >= 127 && row_at(&r, 1)[0] <= 128);
   ASSERT_TRUE(brj_color_flush(c, collect, &r));
   ASSERT_EQ_INT(r.rows, 2);
+  brj_color_free(c);
+  free(black);
+  free(r.d);
+}
+
+// Envelopes: device pixels past ink_width_px stay blank (hbp.md §7.1).
+TEST(envelope_right_clip) {
+  brj_hbp_settings_t s = settings_for("iso_dl_110x220mm", NULL, false);
+  unsigned ink = s.layout->ink_width_px;
+  ASSERT_TRUE(ink > 0 && ink < s.width_px);
+  unsigned w = 2598, h = 5197;
+  brj_color_t *c = brj_color_new(&s, w, h, 600, 1);
+  ASSERT_TRUE(c != NULL);
+  uint8_t *black = calloc(w, 1);
+  rows_t r = rows_for(&s);
+  for (unsigned y = 0; y < 1200; y++)
+    ASSERT_TRUE(brj_color_line(c, black, collect, &r));
+  ASSERT_TRUE(r.rows > 0);
+  ASSERT_EQ_INT(row_at(&r, 0)[0], 255);
+  ASSERT_EQ_INT(row_at(&r, 0)[ink - 1], 255);
+  for (unsigned i = ink; i < s.width_px; i++)
+    ASSERT_EQ_INT(row_at(&r, 0)[i], 0);
   brj_color_free(c);
   free(black);
   free(r.d);

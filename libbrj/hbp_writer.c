@@ -19,7 +19,8 @@
 #define OBUF_SIZE 65536u
 #define MAX_FEED 0x7FFFu
 
-enum { ZONE_ANY, ZONE_BAND, ZONE_HALF };
+// ZONE_RAMP_IN: HQ borderless ramp-in pass; takes any line it covers.
+enum { ZONE_ANY, ZONE_BAND, ZONE_HALF, ZONE_RAMP_IN };
 
 typedef struct {
   unsigned pos, max_r; // max_r: highest nozzle row this pass may use
@@ -275,7 +276,7 @@ static bool build_cands(brj_hbp_writer_t *w) {
       ok = add_cand(w, p, top, ZONE_ANY);
   } else { // HQ borderless: ramp-in, grid, ramp-out
     for (unsigned i = 0; ok && i < 8; i++)
-      ok = add_cand(w, 13015 + 430 * i, top, ZONE_ANY);
+      ok = add_cand(w, 13015 + 430 * i, top, ZONE_RAMP_IN);
     unsigned g = 13195 + 2 * 2030, last = 0;
     for (; ok && g + 9555 <= T; g += 2030)
       ok = add_cand(w, last = g, top, ZONE_ANY);
@@ -302,10 +303,21 @@ static bool build_cands(brj_hbp_writer_t *w) {
   return true;
 }
 
-// Latest candidate covering y, or -1.
+static bool covers(const cand_t *c, unsigned y) {
+  unsigned d = y - c->pos;
+  return y >= c->pos && d % NOZZLE_PITCH == 0 && d / NOZZLE_PITCH <= c->max_r;
+}
+
+// A ramp-in pass covering y, else the latest candidate covering y, or -1.
+// The ramp-in rule reproduces bl-*-glossy: Brother prints the top ~0.2 in
+// with the ramp-in alone, never with the grid passes that also reach it.
 static long assign(brj_hbp_writer_t *w, unsigned y, unsigned zb) {
   while (w->num_started < w->num_cands && w->cands[w->num_started].pos <= y)
     w->num_started++;
+  for (size_t i = w->next_flush;
+       i < w->num_started && w->cands[i].zone == ZONE_RAMP_IN; i++)
+    if (covers(&w->cands[i], y))
+      return (long)i;
   unsigned span = NOZZLE_PITCH * (w->rpp - 1);
   for (size_t i = w->num_started; i-- > w->next_flush;) {
     const cand_t *c = &w->cands[i];

@@ -60,6 +60,16 @@ foreach t : ['net', 'hbp_job']
     dependencies: [libbrj_dep, threads_dep]), timeout: 120)
 endforeach
 
+brj = executable('brj', 'src/brj.c', dependencies: libbrj_dep, install: true)
+
+# Our encoder against Brother's captures; skips without fixtures/private/hbp or gs.
+python3 = find_program('python3')
+test('hbp-encoder', python3,
+  args: ['-I', meson.project_source_root() / 'tests' / 'tools' / 'test_hbp_encoder.py'],
+  env: {'BRJ': brj.full_path()},
+  depends: brj,
+  timeout: 600)
+
 mkpwg = executable('mkpwg', 'tests/integration/mkpwg.c',
   dependencies: cups_dep)
 test('service-smoke', find_program('tests/integration/service-smoke.sh'),

@@ -270,10 +270,14 @@ This applies to the HBP path only. The device's own IPP path declares
    - the meaning of `S[2..3]`, `P`, `M`, `T`, `y`, `Y`, `US` and body `T 306`;
    - which bytes a real device rejects. Test with the owner's permission
      only;
-   - **HQ bordered ramp-out** (§7.2): inside the last ~17 255 units before
-     `T_end` the passes step by 1015 and the inked rows land on a 5-unit
+   - **HQ pass doubling** (§7.2): inside the last ~17 255 units before
+     `T_end`, and over other content-dependent stretches (up to ~55 000
+     units before it on `tall-hq`, `szgp-*`, `blp-*-glossy`), Brother adds
+     a pass halfway between two neighbouring passes (1015 on the grid, 455
+     in the borderless ramp-out), and the inked rows land on a 5-unit
      (1/4800 in) lattice, not the 10-unit one. Which image line each of
-     those rows carries is not decoded. The feeds are known;
+     those rows carries, and what starts a stretch, is not decoded. Our
+     encoder prints these stretches with the regular passes only;
    - **HQ borderless ramp-in trigger** (§7.2): the ramp-in is used when ink
      starts at raster row 0 and not when it starts ≥ 0.82 in lower. The
      threshold in between is unmeasured;
@@ -315,28 +319,29 @@ line). Tasks 2 and 4 take their values from this section only.
 rows carry 2 × `W600` pixels at 1200 dpi). `H600`: imageable height in
 600-dpi px. `L`, `T`: left and top offset of raster pixel (0, 0) from the
 page's left and top edge, in 600-dpi px. `T_end`: page-out target (§7.3).
+Envelopes ink less than `W600` (see "Inked width" below).
 
 | PWG size | PaperType | `s` | `S[0..3]` | `W600` | `H600` | `L` | `T` | `T_end` plain | `T_end` HQ |
 |---|---|---|---|---|---|---|---|---|---|
-| na_letter_8.5x11in | Letter | 0 | 63 76 70 11 | 4952 | 6452 | 75 | 75 | 274 800 | 274 050 |
+| na_letter_8.5x11in | Letter | 0 | 63 76 70 11 | 4952 | 6452 | 75 | 74 | 274 800 | 274 050 |
 | na_letter_8.5x11in | BrLetter_B | 0 | −12 −95 12 −95 | 5088 | 6584 | 8 | 8 | 273 120 | 279 545 |
-| iso_a4_210x297mm | A4 | 1 | 63 74 70 11 | 4808 | 6868 | 75 | 75 | 291 440 | 290 290 |
+| iso_a4_210x297mm | A4 | 1 | 63 74 70 11 | 4808 | 6868 | 75 | 74 | 291 440 | 290 290 |
 | iso_a4_210x297mm | BrA4_B | 1 | −12 −95 12 −95 | 4944 | 7000 | 8 | 8 | 289 920 | 295 785 |
-| na_executive_7.25x10.5in | Executive | 3 | 63 76 70 11 | 4200 | 6152 | 75 | 75 | 262 800 | 261 870 |
+| na_executive_7.25x10.5in | Executive | 3 | 63 76 70 11 | 4200 | 6152 | 75 | 74 | 262 800 | 261 870 |
 | iso_c5_162x229mm | EnvC5 | 6 | 505 514 70 11 | 3680 | 4376 | 75 | 517 | 175 040 | — |
-| iso_a5_148x210mm | A5 | 7 | 63 73 70 11 | 3352 | 4808 | 75 | 75 | 209 040 | 208 075 |
+| iso_a5_148x210mm | A5 | 7 | 63 73 70 11 | 3352 | 4808 | 75 | 74 | 209 040 | 208 075 |
 | iso_dl_110x220mm | EnvDL | 10 | 505 517 70 11 | 2456 | 4168 | 75 | 517 | 166 720 | — |
-| iso_a6_105x148mm | A6 | 11 | 63 76 70 11 | 2328 | 3352 | 75 | 75 | 150 800 | 150 220 |
+| iso_a6_105x148mm | A6 | 11 | 63 76 70 11 | 2328 | 3352 | 75 | 74 | 150 800 | 150 220 |
 | iso_a6_105x148mm | BrA6_B | 11 | −12 −95 12 −95 | 2464 | 3484 | 8 | 8 | 155 520 | 155 260 |
 | na_number-10_4.125x9.5in | Env10 | 12 | 505 517 70 11 | 2328 | 4668 | 75 | 517 | 186 720 | — |
 | na_monarch_3.875x7.5in | EnvMonarch | 13 | 505 517 70 11 | 2176 | 3468 | 75 | 517 | 138 720 | — |
-| na_index-5x8_5x8in | BrIndexC5x8_S | 19 | 63 76 70 11 | 2856 | 4652 | 75 | 75 | 202 800 | 201 985 |
+| na_index-5x8_5x8in | BrIndexC5x8_S | 19 | 63 76 70 11 | 2856 | 4652 | 75 | 74 | 202 800 | 201 985 |
 | na_index-5x8_5x8in | BrIndexC5x8_B | 19 | −12 −95 12 −95 | 2984 | 4784 | 8 | 8 | 205 920 | 207 480 |
-| na_index-4x6_4x6in | BrPostC4x6_S | 20 | 63 76 70 11 | 2256 | 3452 | 75 | 75 | 154 800 | 154 280 |
+| na_index-4x6_4x6in | BrPostC4x6_S | 20 | 63 76 70 11 | 2256 | 3452 | 75 | 74 | 154 800 | 154 280 |
 | na_index-4x6_4x6in | BrPostC4x6_B | 20 | −12 −95 12 −95 | 2384 | 3584 | 8 | 8 | 155 520 | 159 320 |
-| oe_photo-l_3.5x5in | BrPhotoL_S | 24 | 63 76 70 11 | 1952 | 2852 | 75 | 75 | 130 800 | 129 920 |
+| oe_photo-l_3.5x5in | BrPhotoL_S | 24 | 63 76 70 11 | 1952 | 2852 | 75 | 74 | 130 800 | 129 920 |
 | oe_photo-l_3.5x5in | BrPhotoL_B | 24 | −12 −95 12 −95 | 2088 | 2984 | 8 | 8 | 130 320 | 135 415 |
-| na_5x7_5x7in | BrPhoto2L_S | 25 | 63 73 70 11 | 2840 | 4060 | 75 | 75 | 179 120 | 178 640 |
+| na_5x7_5x7in | BrPhoto2L_S | 25 | 63 73 70 11 | 2840 | 4060 | 75 | 74 | 179 120 | 178 640 |
 | na_5x7_5x7in | BrPhoto2L_B | 25 | −12 −95 12 −95 | 2976 | 4200 | 8 | 8 | 180 720 | 184 135 |
 
 How the columns were measured:
@@ -346,10 +351,22 @@ How the columns were measured:
   8 px.
 - `L`: bordered and envelope 75 px (9 pt), borderless 8 px (1 pt). From the
   corner squares (75.0–76.5 and 8.0–9.0 measured) and the 5 mm marks.
-- `T`: bordered 75 px (9 pt): a square drawn exactly at the top margin
-  starts on raster row 0. Borderless 8 px (1 pt): corner squares measured
+- `T`: bordered 74 px. A square drawn exactly at the 9 pt top margin
+  (600-dpi line 75) starts on plain row 0, which can't tell 74 from 75,
+  but on HQ row 4 (`square-*-glossy`: ink at 16 205 = `Y0` + 40), so
+  row 0 is line 74. Checked against Ghostscript rasters of every
+  bordered capture (`tests/tools/test_hbp_encoder.py`): with 74 the
+  content tops match Brother's to the line, with 75 they sit one line
+  high. (Earlier revisions said 75.) Borderless 8 px (1 pt): corner squares measured
   5–8 px. Envelopes 517 px (62 pt): the middle mark of `sz-env10` puts
   row 0 at 61.8 pt.
+- Inked width (envelopes): Brother leaves about 14 pt (116-118 px) at the
+  paper's right edge blank, inside `W600`: the 15 pt corner squares are
+  cut and the 8.5 pt mark is missing. Inked px from `L`: C5 3634, #10
+  2284, Monarch 2134 (`sz-c5`, `sz-env10`, `sz-monarch`); DL 2406 is
+  derived from the same 14 pt (its captures don't reach the right edge).
+  Other sizes ink up to `W600` (at most the 4 px of rounding padding stay
+  blank).
 - `H600`: from the corner squares (bordered and borderless, exact in every
   capture). For envelopes it is derived from `T_end = 40 · H600`, which
   fits all four envelope sizes; the corners are clipped there.
@@ -422,6 +439,11 @@ emitted pass that covers it, i.e. the one with `0 ≤ y − p ≤ 202·80` and
   (13 445 … 16 025), then a jump onto the grid. When ink starts lower
   (`blp-*`, ink from 35 805), there is no ramp-in and the first pass
   follows the bordered rule on this grid (21 315). The threshold is Open.
+  A line goes to a ramp-in pass whenever one covers it, and to the latest
+  covering grid pass otherwise: `bl-*-glossy` print their top ink (down to
+  21 125) with the eight ramp-in passes only, and no capture has a pass at
+  17 255 or 19 285, though both are on the grid and cover those lines.
+  Grid passes from 17 255 still print what the ramp-in can't reach.
 - **HQ borderless ramp-out**: after the last grid pass, `F 1470` once
   (absent on 5x8), then `F 910` until the last pass, then an end feed of
   0, 455 or 910 to `T_end`. Observed after the last 2030 step:

@@ -89,9 +89,12 @@ brj_color_t *brj_color_new(const brj_hbp_settings_t *s, unsigned in_width,
     return NULL;
   }
   unsigned long xstep = 1200 / s->x_dpi;
+  // Past the inked width (envelopes) the row stays blank, as Brother's does.
+  size_t ink_w = s->layout->ink_width_px
+                     ? (size_t)s->layout->ink_width_px * s->x_dpi / 600 : w;
   for (size_t i = 0; i < w; i++) {
     unsigned long src = (2ul * s->layout->left_px + i * xstep) * in_dpi / 1200;
-    c->xmap[i] = src < in_width ? (int32_t)src : -1;
+    c->xmap[i] = src < in_width && i < ink_w ? (int32_t)src : -1;
   }
   return c;
 }
