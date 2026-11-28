@@ -1,0 +1,534 @@
+// HBP job API: spool, copies, duplex, raw-socket send (Phase 2 plan Task 6).
+#define _GNU_SOURCE
+#include "brj.h"
+#include "hbp_decode.h"
+#include "hbp_job.h"
+#include "test.h"
+
+#include <arpa/inet.h>
+#include <dirent.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define A4 "iso_a4_210x297mm"
+#define IN_W 2480u // A4 width at 300 dpi
+
+// --- listener --------------------------------------------------------------
+
+typedef struct {
+  int lfd, port;
+  size_t close_after; // 0: read to EOF; else reset the connection after this many bytes
+  atomic_bool stop;
+  atomic_int connections;
+  unsigned char *d;
+  size_t n, cap;
+  pthread_t th;
+} listener_t;
+
+static void grow(listener_t *l, size_t need) {
+  if (need <= l->cap)
+    return;
+  size_t nc = l->cap ? l->cap : 1 << 20;
+  while (nc < need)
+    nc *= 2;
+  l->d = realloc(l->d, nc);
+  if (!l->d)
+    abort();
+  l->cap = nc;
+}
+
+static void *listener_main(void *arg) {
+  listener_t *l = arg;
+  while (!atomic_load(&l->stop)) {
+    struct pollfd p = {l->lfd, POLLIN, 0};
+    if (poll(&p, 1, 20) <= 0)
+      continue;
+    int c = accept(l->lfd, NULL, NULL);
+    if (c < 0)
+      continue;
+    atomic_fetch_add(&l->connections, 1);
+    for (;;) {
+      grow(l, l->n + 65536);
+      ssize_t r = read(c, l->d + l->n, 65536);
+      if (r <= 0)
+        break;
+      l->n += (size_t)r;
+      if (l->close_after && l->n >= l->close_after) {
+        struct linger lg = {1, 0}; // RST, as a dropped connection would
+        setsockopt(c, SOL_SOCKET, SO_LINGER, &lg, sizeof lg);
+        break;
+      }
+    }
+    close(c);
+  }
+  return NULL;
+}
+
+static void listener_start(listener_t *l, size_t close_after) {
+  memset(l, 0, sizeof *l);
+  l->close_after = close_after;
+  l->lfd = socket(AF_INET, SOCK_STREAM, 0);
+  struct sockaddr_in a = {0};
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t len = sizeof a;
+  if (l->lfd < 0 || bind(l->lfd, (struct sockaddr *)&a, sizeof a) != 0 ||
+      listen(l->lfd, 4) != 0 ||
+      getsockname(l->lfd, (struct sockaddr *)&a, &len) != 0)
+    abort();
+  l->port = ntohs(a.sin_port);
+  pthread_create(&l->th, NULL, listener_main, l);
+}
+
+static void listener_stop(listener_t *l) {
+  atomic_store(&l->stop, true);
+  pthread_join(l->th, NULL);
+  close(l->lfd);
+}
+
+static int closed_port(void) {
+  listener_t l;
+  listener_start(&l, 0);
+  int port = l.port;
+  listener_stop(&l);
+  free(l.d);
+  return port;
+}
+
+// --- spool dir -------------------------------------------------------------
+
+static void make_tmpdir(char *buf, size_t len) {
+  const char *t = getenv("TMPDIR");
+  snprintf(buf, len, "%s/brj-hbpjob-XXXXXX", t && *t ? t : "/tmp");
+  if (!mkdtemp(buf))
+    abort();
+}
+
+static int count_entries(const char *dir) {
+  DIR *d = opendir(dir);
+  if (!d)
+    return -1;
+  int n = 0;
+  struct dirent *e;
+  while ((e = readdir(d)))
+    if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
+      n++;
+  closedir(d);
+  return n;
+}
+
+static void rm_dir(const char *dir) {
+  DIR *d = opendir(dir);
+  if (d) {
+    struct dirent *e;
+    while ((e = readdir(d))) {
+      char p[1024];
+      snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+      unlink(p);
+    }
+    closedir(d);
+  }
+  rmdir(dir);
+}
+
+// --- job helpers -----------------------------------------------------------
+
+static brj_hbp_settings_t settings(const char *sides) {
+  brj_hbp_request_t rq = {0};
+  rq.media = A4;
+  rq.media_type = "stationery";
+  rq.sides = sides;
+  rq.color = true;
+  rq.quality = IPP_QUALITY_NORMAL;
+  brj_hbp_settings_t s;
+  char err[256];
+  if (!brj_hbp_resolve(brj_model_j470dw(), &rq, &s, err, sizeof err)) {
+    fprintf(stderr, "resolve failed: %s\n", err);
+    abort();
+  }
+  return s;
+}
+
+static brj_hbp_cfg_t cfg_for(const char *spool, int port) {
+  brj_hbp_cfg_t c = {0};
+  c.host = "127.0.0.1";
+  c.port = port;
+  c.spool_dir = spool;
+  c.max_attempts = 3;
+  c.retry_delay_ms = 0;
+  c.io_timeout_ms = 5000;
+  return c;
+}
+
+static cups_page_header2_t header(unsigned lines) {
+  cups_page_header2_t h;
+  memset(&h, 0, sizeof h);
+  h.HWResolution[0] = h.HWResolution[1] = 300;
+  h.cupsWidth = IN_W;
+  h.cupsHeight = lines;
+  h.cupsBitsPerColor = 8;
+  h.cupsBitsPerPixel = 24;
+  h.cupsBytesPerLine = IN_W * 3;
+  h.cupsColorSpace = CUPS_CSPACE_SRGB;
+  h.cupsColorOrder = CUPS_ORDER_CHUNKED;
+  return h;
+}
+
+typedef enum { INK_BLACK, INK_NOISE } ink_t;
+
+// One sRGB page of `lines` lines, white except lines [from, to) where
+// pixels [x0, x1) are inked. A4's first printable line is 75/600 in, so
+// the tests' "8-line" pages ink lines 40-47 of 48.
+static bool add_page(brj_hbp_job_t *j, unsigned page, unsigned lines,
+                     unsigned from, unsigned to, unsigned x0, unsigned x1,
+                     ink_t ink) {
+  cups_page_header2_t h = header(lines);
+  unsigned char *line = malloc(h.cupsBytesPerLine);
+  bool ok = brj_hbp_start_page(j, &h, page);
+  unsigned seed = page * 7919u;
+  for (unsigned y = 0; y < lines && ok; y++) {
+    memset(line, 0xFF, h.cupsBytesPerLine);
+    if (y >= from && y < to)
+      for (unsigned x = x0; x < x1; x++)
+        for (int c = 0; c < 3; c++) {
+          seed = seed * 1103515245u + 12345u;
+          line[x * 3 + c] = ink == INK_BLACK ? 0 : (unsigned char)(seed >> 16);
+        }
+    ok = brj_hbp_write_line(j, y, line);
+  }
+  free(line);
+  return ok && brj_hbp_end_page(j);
+}
+
+// Position of the first pass that carries ink, -1 if none.
+static long first_ink(const hbpd_page_t *pg) {
+  unsigned pos = 0;
+  for (size_t q = 0; q < pg->num_passes; q++) {
+    pos += pg->passes[q].feed_before;
+    for (unsigned s = 0; s < pg->passes[q].slots; s++)
+      if (pg->passes[q].rows[s])
+        return pos;
+  }
+  return -1;
+}
+
+static bool parse(const listener_t *l, hbpd_job_t *out) {
+  if (!hbpd_parse(l->d, l->n, out)) {
+    fprintf(stderr, "  parse: %s\n", out->error);
+    return false;
+  }
+  return true;
+}
+
+static bool canceled_after_first(void *ctx) {
+  int *polls = ctx;
+  return ++*polls > 1;
+}
+
+// --- tests -----------------------------------------------------------------
+
+TEST(hbp_job_one_page) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  listener_t l;
+  listener_start(&l, 0);
+  brj_hbp_settings_t s = settings(NULL);
+  brj_hbp_cfg_t c = cfg_for(spool, l.port);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  ASSERT_TRUE(j);
+  ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
+  char err[256];
+  bool ok = brj_hbp_finish(j, err, sizeof err);
+  listener_stop(&l);
+  if (!ok)
+    fprintf(stderr, "  finish: %s\n", err);
+  ASSERT_TRUE(ok);
+  hbpd_job_t p;
+  ASSERT_TRUE(parse(&l, &p));
+  ASSERT_EQ_INT(p.num_pages, 1);
+  ASSERT_TRUE(first_ink(&p.pages[0]) >= 0);
+  ASSERT_EQ_INT(p.pages[0].feed_total, s.feed_total);
+  hbpd_free(&p);
+  ASSERT_EQ_INT(count_entries(spool), 0);
+  free(l.d);
+  rm_dir(spool);
+}
+
+TEST(hbp_job_copies) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  listener_t l;
+  listener_start(&l, 0);
+  brj_hbp_settings_t s = settings(NULL);
+  brj_hbp_cfg_t c = cfg_for(spool, l.port);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 3);
+  ASSERT_TRUE(j);
+  ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
+  ASSERT_TRUE(add_page(j, 2, 400, 300, 308, 0, IN_W, INK_BLACK));
+  char err[256];
+  ASSERT_TRUE(brj_hbp_finish(j, err, sizeof err));
+  listener_stop(&l);
+  hbpd_job_t p;
+  ASSERT_TRUE(parse(&l, &p));
+  ASSERT_EQ_INT(p.num_pages, 6);
+  long a = first_ink(&p.pages[0]), b = first_ink(&p.pages[1]);
+  ASSERT_TRUE(a >= 0 && b > a);
+  for (size_t i = 0; i < 6; i++) {
+    ASSERT_EQ_INT(first_ink(&p.pages[i]), i % 2 ? b : a);
+    ASSERT_TRUE(!p.pages[i].h.has_duplex);
+  }
+  hbpd_free(&p);
+  free(l.d);
+  rm_dir(spool);
+}
+
+static void duplex_job(const char *sides, hbpd_job_t *p, bool *ok) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  listener_t l;
+  listener_start(&l, 0);
+  brj_hbp_settings_t s = settings(sides);
+  brj_hbp_cfg_t c = cfg_for(spool, l.port);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  *ok = j && add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK) &&
+        add_page(j, 2, 48, 40, 48, 0, IN_W, INK_BLACK) &&
+        add_page(j, 3, 48, 40, 48, 0, IN_W, INK_BLACK) &&
+        brj_hbp_finish(j, NULL, 0);
+  listener_stop(&l);
+  *ok = *ok && parse(&l, p);
+  *ok = *ok && count_entries(spool) == 0;
+  free(l.d);
+  rm_dir(spool);
+}
+
+TEST(hbp_job_duplex_long) {
+  hbpd_job_t p;
+  bool ok;
+  duplex_job("two-sided-long-edge", &p, &ok);
+  ASSERT_TRUE(ok);
+  ASSERT_EQ_INT(p.num_pages, 4);
+  const brj_hbp_layout_t *lay = settings(NULL).layout;
+  for (size_t i = 0; i < 4; i++) {
+    const hbpd_header_t *h = &p.pages[i].h;
+    ASSERT_TRUE(h->has_duplex);
+    ASSERT_EQ_INT(h->dup_side, i % 2 ? 2 : 1);
+    bool swapped = i == 0 || i == 2;
+    ASSERT_EQ_INT(h->S[0], swapped ? lay->S[1] : lay->S[0]);
+    ASSERT_EQ_INT(h->S[1], swapped ? lay->S[0] : lay->S[1]);
+  }
+  // Fronts carry their top-of-page ink at the bottom; the blank back is blank.
+  ASSERT_TRUE(first_ink(&p.pages[0]) > first_ink(&p.pages[1]));
+  ASSERT_EQ_INT(first_ink(&p.pages[3]), -1);
+  hbpd_free(&p);
+}
+
+TEST(hbp_job_duplex_short) {
+  hbpd_job_t p;
+  bool ok;
+  duplex_job("two-sided-short-edge", &p, &ok);
+  ASSERT_TRUE(ok);
+  ASSERT_EQ_INT(p.num_pages, 4);
+  const brj_hbp_layout_t *lay = settings(NULL).layout;
+  for (size_t i = 0; i < 4; i++) {
+    const hbpd_header_t *h = &p.pages[i].h;
+    ASSERT_TRUE(h->has_duplex);
+    ASSERT_EQ_INT(h->dup_side, i % 2 ? 2 : 1);
+    ASSERT_EQ_INT(h->S[0], lay->S[0]);
+    ASSERT_EQ_INT(h->S[1], lay->S[1]);
+  }
+  ASSERT_EQ_INT(first_ink(&p.pages[0]), first_ink(&p.pages[1]));
+  hbpd_free(&p);
+}
+
+// A rotated front: ink in the top-left corner comes out at the bottom, on
+// the right of its row.
+TEST(hbp_job_rotate_content) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  listener_t l;
+  listener_start(&l, 0);
+  brj_hbp_settings_t s = settings("two-sided-long-edge");
+  brj_hbp_cfg_t c = cfg_for(spool, l.port);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  ASSERT_TRUE(j);
+  ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 200, 300, INK_BLACK));
+  ASSERT_TRUE(brj_hbp_finish(j, NULL, 0));
+  listener_stop(&l);
+  hbpd_job_t p;
+  ASSERT_TRUE(parse(&l, &p));
+  ASSERT_EQ_INT(p.num_pages, 2);
+  const hbpd_page_t *pg = &p.pages[0];
+  ASSERT_TRUE(first_ink(pg) > (long)(s.feed_total / 2));
+  size_t rb = s.width_px * s.bits / 8, inked = 0;
+  uint8_t *row = malloc(rb);
+  for (size_t q = 0; q < pg->num_passes; q++)
+    for (unsigned k = 0; k < pg->passes[q].slots; k++) {
+      if (!pg->passes[q].rows[k])
+        continue;
+      memset(row, 0, rb);
+      size_t n = hbpd_unpack_row(pg->passes[q].rows[k],
+                                 pg->passes[q].row_len[k], row, rb);
+      ASSERT_TRUE(n != SIZE_MAX);
+      for (size_t b = 0; b < rb; b++)
+        if (row[b]) {
+          ASSERT_TRUE(b > rb / 2);
+          inked++;
+        }
+    }
+  free(row);
+  ASSERT_TRUE(inked > 0);
+  hbpd_free(&p);
+  free(l.d);
+  rm_dir(spool);
+}
+
+TEST(hbp_unreachable) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  brj_hbp_settings_t s = settings(NULL);
+  brj_hbp_cfg_t c = cfg_for(spool, closed_port());
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  ASSERT_TRUE(j);
+  ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
+  char err[256] = "";
+  ASSERT_TRUE(!brj_hbp_finish(j, err, sizeof err));
+  ASSERT_TRUE(strstr(err, "3 attempts") != NULL);
+  ASSERT_EQ_INT(count_entries(spool), 0);
+  rm_dir(spool);
+}
+
+// A noisy page big enough that the job is several MiB.
+static brj_hbp_job_t *big_job(const brj_hbp_cfg_t *c,
+                              const brj_hbp_settings_t *s) {
+  brj_hbp_job_t *j = brj_hbp_begin(c, s, 2);
+  if (j && !add_page(j, 1, 600, 0, 600, 0, IN_W, INK_NOISE)) {
+    brj_hbp_abort(j);
+    return NULL;
+  }
+  return j;
+}
+
+TEST(hbp_no_retry_after_partial_send) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  listener_t l;
+  listener_start(&l, 10000);
+  brj_hbp_settings_t s = settings(NULL);
+  brj_hbp_cfg_t c = cfg_for(spool, l.port);
+  brj_hbp_job_t *j = big_job(&c, &s);
+  ASSERT_TRUE(j);
+  char err[256] = "";
+  bool ok = brj_hbp_finish(j, err, sizeof err);
+  listener_stop(&l);
+  ASSERT_TRUE(!ok);
+  ASSERT_TRUE(strstr(err, "not retried") != NULL);
+  ASSERT_EQ_INT(atomic_load(&l.connections), 1);
+  ASSERT_EQ_INT(count_entries(spool), 0);
+  free(l.d);
+  rm_dir(spool);
+}
+
+TEST(hbp_cancel_during_send) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  brj_hbp_settings_t s = settings(NULL);
+
+  // The full job, for its size.
+  listener_t full;
+  listener_start(&full, 0);
+  brj_hbp_cfg_t c = cfg_for(spool, full.port);
+  brj_hbp_job_t *j = big_job(&c, &s);
+  ASSERT_TRUE(j);
+  ASSERT_TRUE(brj_hbp_finish(j, NULL, 0));
+  listener_stop(&full);
+
+  listener_t l;
+  listener_start(&l, 0);
+  int polls = 0;
+  c = cfg_for(spool, l.port);
+  c.canceled = canceled_after_first;
+  c.cancel_ctx = &polls;
+  j = big_job(&c, &s);
+  ASSERT_TRUE(j);
+  char err[256] = "";
+  ASSERT_TRUE(brj_hbp_finish(j, err, sizeof err));
+  listener_stop(&l);
+  ASSERT_TRUE(polls >= 2);
+  ASSERT_TRUE(l.n > 0 && l.n < full.n);
+  ASSERT_EQ_INT(count_entries(spool), 0);
+  free(full.d);
+  free(l.d);
+  rm_dir(spool);
+}
+
+TEST(hbp_spool_cleanup) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  char nested[600];
+  snprintf(nested, sizeof nested, "%s/sub", spool);
+  brj_hbp_settings_t s = settings(NULL);
+
+  // abort, with the spool dir created on demand.
+  brj_hbp_cfg_t c = cfg_for(nested, closed_port());
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  ASSERT_TRUE(j);
+  ASSERT_EQ_INT(count_entries(nested), 1);
+  ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
+  brj_hbp_abort(j);
+  ASSERT_EQ_INT(count_entries(nested), 0);
+
+  // failed finish.
+  j = brj_hbp_begin(&c, &s, 1);
+  ASSERT_TRUE(j);
+  ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
+  ASSERT_TRUE(!brj_hbp_finish(j, NULL, 0));
+  ASSERT_EQ_INT(count_entries(nested), 0);
+
+  // a job with no pages fails without sending.
+  j = brj_hbp_begin(&c, &s, 1);
+  ASSERT_TRUE(j);
+  char err[256] = "";
+  ASSERT_TRUE(!brj_hbp_finish(j, err, sizeof err));
+  ASSERT_TRUE(strstr(err, "no pages") != NULL);
+  ASSERT_EQ_INT(count_entries(nested), 0);
+
+  // good finish.
+  listener_t l;
+  listener_start(&l, 0);
+  c = cfg_for(nested, l.port);
+  j = brj_hbp_begin(&c, &s, 1);
+  ASSERT_TRUE(j);
+  ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
+  ASSERT_TRUE(brj_hbp_finish(j, NULL, 0));
+  listener_stop(&l);
+  ASSERT_EQ_INT(count_entries(nested), 0);
+  free(l.d);
+  rm_dir(nested);
+  rm_dir(spool);
+}
+
+// Page geometry the pipeline can't take is refused, not crashed on.
+TEST(hbp_job_bad_header) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  brj_hbp_settings_t s = settings(NULL);
+  brj_hbp_cfg_t c = cfg_for(spool, closed_port());
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  ASSERT_TRUE(j);
+  cups_page_header2_t h = header(8);
+  h.HWResolution[0] = 600; // unequal x/y resolution
+  ASSERT_TRUE(!brj_hbp_start_page(j, &h, 1));
+  char err[256] = "";
+  ASSERT_TRUE(!brj_hbp_finish(j, err, sizeof err));
+  ASSERT_TRUE(strstr(err, "resolution") != NULL);
+  ASSERT_EQ_INT(count_entries(spool), 0);
+  rm_dir(spool);
+}
+
+RUN_TESTS()

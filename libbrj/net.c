@@ -1,0 +1,116 @@
+#define _POSIX_C_SOURCE 200809L
+#include "net.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
+#include <stdio.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+static long long now_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+// Waits for events on fd until deadline_ms. 1 ready, 0 timeout, -1 error.
+static int wait_fd(int fd, short events, long long deadline_ms) {
+  for (;;) {
+    long long left = deadline_ms - now_ms();
+    if (left < 0)
+      left = 0;
+    struct pollfd p = {fd, events, 0};
+    int r = poll(&p, 1, (int)left);
+    if (r < 0 && errno == EINTR)
+      continue;
+    return r < 0 ? -1 : r;
+  }
+}
+
+static int connect_one(const struct addrinfo *ai, int timeout_ms) {
+  int fd = socket(ai->ai_family, ai->ai_socktype | SOCK_CLOEXEC, ai->ai_protocol);
+  if (fd < 0)
+    return -1;
+  int fl = fcntl(fd, F_GETFL);
+  if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0)
+    goto fail;
+  if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0)
+    return fd;
+  if (errno != EINPROGRESS)
+    goto fail;
+  int r = wait_fd(fd, POLLOUT, now_ms() + timeout_ms);
+  if (r == 0) {
+    errno = ETIMEDOUT;
+    goto fail;
+  }
+  int soerr = 0;
+  socklen_t len = sizeof soerr;
+  if (r < 0 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &len) != 0)
+    goto fail;
+  if (soerr) {
+    errno = soerr;
+    goto fail;
+  }
+  return fd;
+fail:;
+  int e = errno;
+  close(fd);
+  errno = e;
+  return -1;
+}
+
+int brj_net_connect(const char *host, int port, int timeout_ms) {
+  if (!host || port <= 0 || port > 65535) {
+    errno = EINVAL;
+    return -1;
+  }
+  char svc[8];
+  snprintf(svc, sizeof svc, "%d", port);
+  struct addrinfo hints = {0}, *res = NULL;
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  hints.ai_flags = AI_NUMERICSERV | AI_ADDRCONFIG;
+  if (getaddrinfo(host, svc, &hints, &res) != 0 || !res) {
+    errno = EHOSTUNREACH;
+    return -1;
+  }
+  int fd = -1, err = EHOSTUNREACH;
+  for (const struct addrinfo *ai = res; ai && fd < 0; ai = ai->ai_next) {
+    fd = connect_one(ai, timeout_ms);
+    if (fd < 0)
+      err = errno;
+  }
+  freeaddrinfo(res);
+  if (fd < 0)
+    errno = err;
+  return fd;
+}
+
+bool brj_net_write_all(int fd, const void *buf, size_t len, int timeout_ms) {
+  const unsigned char *p = buf;
+  while (len > 0) {
+    ssize_t n = send(fd, p, len, MSG_NOSIGNAL);
+    if (n > 0) {
+      p += n;
+      len -= (size_t)n;
+      continue;
+    }
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      int r = wait_fd(fd, POLLOUT, now_ms() + timeout_ms);
+      if (r == 0)
+        errno = ETIMEDOUT;
+      if (r <= 0)
+        return false;
+      continue;
+    }
+    if (n == 0)
+      errno = EPIPE;
+    return false;
+  }
+  return true;
+}

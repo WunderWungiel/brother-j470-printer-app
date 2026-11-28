@@ -9,5 +9,7 @@
 #include "hbp_settings.h"
 #include "color.h"
 #include "halftone.h"
+#include "net.h"
+#include "hbp_job.h"
 
 #endif

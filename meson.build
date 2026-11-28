@@ -16,6 +16,8 @@ libbrj = static_library('brj',
   'libbrj/hbp_writer.c',
   'libbrj/color.c',
   'libbrj/halftone.c',
+  'libbrj/net.c',
+  'libbrj/hbp_job.c',
   include_directories: libbrj_inc,
   dependencies: cups_dep)
 libbrj_dep = declare_dependency(
@@ -50,6 +52,13 @@ test('hbp_compress', executable('test_hbp_compress', 'tests/test_hbp_compress.c'
 test('hbp_writer', executable('test_hbp_writer', 'tests/test_hbp_writer.c',
   include_directories: test_inc,
   dependencies: libbrj_dep), timeout: 120)
+
+threads_dep = dependency('threads')
+foreach t : ['net', 'hbp_job']
+  test(t, executable('test_' + t, 'tests/test_' + t + '.c',
+    include_directories: test_inc,
+    dependencies: [libbrj_dep, threads_dep]), timeout: 120)
+endforeach
 
 mkpwg = executable('mkpwg', 'tests/integration/mkpwg.c',
   dependencies: cups_dep)
