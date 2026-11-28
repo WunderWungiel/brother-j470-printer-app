@@ -1,9 +1,11 @@
-// PAPPL driver for the MFC-J470DW (Phase 1: PWG pass-through).
+// PAPPL driver for the MFC-J470DW: native HBP printing to the raw port,
+// or PWG pass-through to the device's IPP endpoint.
 #include "driver.h"
 
 #include <brj.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -12,6 +14,8 @@ pappl_pr_driver_t brj_drivers[1] = {
 };
 
 char brj_passthru_spool_dir[1024];
+char brj_hbp_spool_dir[1024];
+int brj_raw_port = 9100;
 
 // ---- device scheme -------------------------------------------------------
 
@@ -91,12 +95,13 @@ static bool rendpage(pappl_job_t *job, pappl_pr_options_t *options,
 static bool rendjob(pappl_job_t *job, pappl_pr_options_t *options,
                     pappl_device_t *device);
 static bool status_cb(pappl_printer_t *printer);
+static void request_query(pappl_printer_t *printer, bool force);
 
 bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
                    const char *device_uri, const char *device_id,
                    pappl_pr_driver_data_t *d, ipp_t **driver_attrs,
                    void *data) {
-  (void)device_uri; (void)device_id; (void)driver_attrs; (void)data;
+  (void)device_uri; (void)device_id; (void)data;
   if (strcmp(driver_name, BRJ_DRIVER_NAME) != 0) {
     papplLog(system, PAPPL_LOGLEVEL_ERROR, "Unknown driver '%s'.", driver_name);
     return false;
@@ -125,18 +130,21 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
                        PAPPL_SIDES_TWO_SIDED_SHORT_EDGE;
   d->sides_default = PAPPL_SIDES_ONE_SIDED;
   d->duplex = PAPPL_DUPLEX_NORMAL;  // libbrj rotates back sides itself
-  d->quality_default = IPP_QUALITY_NORMAL;
+  d->quality_default = IPP_QUALITY_NORMAL;  // PAPPL offers draft, normal, high
 
-  d->num_resolution = 1;
-  d->x_resolution[0] = d->y_resolution[0] = 300;
-  d->x_default = d->y_default = 300;
+  d->num_resolution = 0;
+  for (size_t i = 0; i < m->num_resolutions && i < PAPPL_MAX_RESOLUTION; i++) {
+    d->x_resolution[i] = d->y_resolution[i] = m->resolutions[i];
+    d->num_resolution++;
+  }
+  d->x_default = d->y_default = 600;
 
   d->left_right = m->margin_left;
   d->bottom_top = m->margin_top;
-  // PAPPL can only offer borderless for every size or none, and the device
-  // supports it for 8 of the 13. Phase 1 offers none; per-size margins
-  // (brj_media_size_t.borderless, envelope margins) come with Phase 2.
-  d->borderless = false;
+  // PAPPL can only offer borderless for every size or none. The device
+  // supports it for some sizes and media; brj_hbp_resolve prints the others
+  // bordered and says so in the job log.
+  d->borderless = true;
   d->num_media = 0;
   for (size_t i = 0; i < m->num_sizes && d->num_media < PAPPL_MAX_MEDIA; i++)
     d->media[d->num_media++] = m->sizes[i].pwg_name;
@@ -160,6 +168,26 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
   snprintf(mc->source, sizeof(mc->source), "main");
   snprintf(mc->type, sizeof(mc->type), "stationery");
   d->media_default = *mc;
+
+  // Vendor options, listed with their choices under "Printing Defaults".
+  static const struct { const char *name, *dflt, *values[2]; } vendor[] = {
+    { "brother-quality", "standard", { "standard", "photographic" } },
+    { "brother-ink-save", "off", { "off", "on" } },
+    { "brother-rendering", "native", { "native", "printer" } },
+  };
+  if (!*driver_attrs)
+    *driver_attrs = ippNew();
+  d->num_vendor = 0;
+  for (size_t i = 0; i < sizeof(vendor) / sizeof(vendor[0]); i++) {
+    char name[128];
+    d->vendor[d->num_vendor++] = vendor[i].name;
+    snprintf(name, sizeof(name), "%s-supported", vendor[i].name);
+    ippAddStrings(*driver_attrs, IPP_TAG_PRINTER, IPP_TAG_KEYWORD, name, 2,
+                  NULL, vendor[i].values);
+    snprintf(name, sizeof(name), "%s-default", vendor[i].name);
+    ippAddString(*driver_attrs, IPP_TAG_PRINTER, IPP_TAG_KEYWORD, name, NULL,
+                 vendor[i].dflt);
+  }
   return true;
 }
 
@@ -173,18 +201,67 @@ static const char *sides_keyword(pappl_sides_t sides) {
   }
 }
 
-static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
-                      pappl_device_t *device) {
-  (void)device;
-  pappl_printer_t *printer = papplJobGetPrinter(job);
-  char host[256], resource[256];
-  int port;
-  if (!split_device_uri(papplPrinterGetDeviceURI(printer), host, sizeof(host),
-                        &port, resource, sizeof(resource))) {
-    papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Bad device URI '%s'.",
-                papplPrinterGetDeviceURI(printer));
-    return false;
+// One job's backend, kept with papplJobSetData.
+typedef struct {
+  brj_hbp_job_t *hbp;   // native, or
+  brj_passthru_t *pt;   // pass-through
+  // Pass-through of a 600 dpi raster: the device takes 300 dpi only, so
+  // each pair of lines is averaged down (brj_halve_*).
+  bool halve;
+  cups_page_header2_t half;
+  unsigned char *prev, *out;  // full-res even line; half-res output line
+  unsigned full_width, bpp;   // full-res pixels, bytes per pixel
+  bool have_prev;
+  unsigned prev_y;
+} brj_job_t;
+
+static void job_free(brj_job_t *bj) {
+  if (!bj)
+    return;
+  free(bj->prev);
+  free(bj->out);
+  free(bj);
+}
+
+static bool job_canceled(void *ctx) {
+  return papplJobIsCanceled((pappl_job_t *)ctx);
+}
+
+// Formats PAPPL can hand libbrj's HBP pipeline (as brj_hbp_start_page).
+static bool native_raster_ok(const cups_page_header2_t *h) {
+  cups_cspace_t cs = h->cupsColorSpace;
+  bool rgb = cs == CUPS_CSPACE_SRGB || cs == CUPS_CSPACE_RGB ||
+             cs == CUPS_CSPACE_ADOBERGB;
+  bool gray = cs == CUPS_CSPACE_SW || cs == CUPS_CSPACE_W;
+  unsigned dpi = h->HWResolution[0];
+  return h->cupsBitsPerColor == 8 &&
+         ((rgb && h->cupsBitsPerPixel == 24) ||
+          (gray && h->cupsBitsPerPixel == 8)) &&
+         dpi == h->HWResolution[1] && (dpi == 300 || dpi == 600);
+}
+
+static bool margins_zero(const pappl_media_col_t *mc) {
+  return mc->left_margin == 0 && mc->right_margin == 0 &&
+         mc->top_margin == 0 && mc->bottom_margin == 0;
+}
+
+// A vendor option: the job's own value, else the printer's "<name>-default"
+// (PAPPL fills o->vendor from job attributes only).
+static bool vendor_is(const pappl_pr_options_t *o, ipp_t *printer_attrs,
+                      const char *name, const char *value) {
+  const char *v = cupsGetOption(name, o->num_vendor, o->vendor);
+  if (!v) {
+    char defname[128];
+    snprintf(defname, sizeof(defname), "%s-default", name);
+    v = ippGetString(ippFindAttribute(printer_attrs, defname, IPP_TAG_KEYWORD),
+                     0, NULL);
   }
+  return v && strcmp(v, value) == 0;
+}
+
+static bool start_passthru(pappl_job_t *job, pappl_pr_options_t *o,
+                           brj_job_t *bj, const char *host, int port,
+                           const char *resource, int copies) {
   brj_passthru_cfg_t cfg = {
     .host = host, .port = port, .resource = resource,
     .spool_dir = brj_passthru_spool_dir,
@@ -201,64 +278,196 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     // The device supports only normal and high; PAPPL also offers draft.
     .quality = o->print_quality == IPP_QUALITY_HIGH ? IPP_QUALITY_HIGH
                                                      : IPP_QUALITY_NORMAL,
-    // PAPPL renders each copy as pages for formats it rasterizes itself
-    // (JPEG, PNG), but streams PWG raster input once: there the device
-    // must make the copies.
-    .copies = strcmp(papplJobGetFormat(job), "image/pwg-raster") == 0
-                ? o->copies : 1,
+    .copies = copies,
   };
-  brj_passthru_t *p = brj_passthru_begin(&cfg, &pj);
-  if (!p) {
+  bj->pt = brj_passthru_begin(&cfg, &pj);
+  if (!bj->pt) {
     papplLogJob(job, PAPPL_LOGLEVEL_ERROR,
                 "Unable to create pass-through spool in '%s'.", cfg.spool_dir);
     return false;
   }
-  papplJobSetData(job, p);
   papplLogJob(job, PAPPL_LOGLEVEL_INFO, "Passing through to ipp://%s:%d%s.",
               host, port, resource);
+  return true;
+}
+
+static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
+                      pappl_device_t *device) {
+  (void)device;
+  pappl_printer_t *printer = papplJobGetPrinter(job);
+  request_query(printer, true);
+  char host[256], resource[256];
+  int port;
+  if (!split_device_uri(papplPrinterGetDeviceURI(printer), host, sizeof(host),
+                        &port, resource, sizeof(resource))) {
+    papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Bad device URI '%s'.",
+                papplPrinterGetDeviceURI(printer));
+    return false;
+  }
+  // PAPPL renders each copy as pages for formats it rasterizes itself
+  // (JPEG, PNG), but streams PWG raster input once: there we (native) or
+  // the device (pass-through) must make the copies.
+  int copies = strcmp(papplJobGetFormat(job), "image/pwg-raster") == 0
+                 ? o->copies : 1;
+  brj_job_t *bj = calloc(1, sizeof(*bj));
+  if (!bj)
+    return false;
+
+  ipp_t *pattrs = papplPrinterGetDriverAttributes(printer);
+  bool native = !vendor_is(o, pattrs, "brother-rendering", "printer");
+  brj_hbp_settings_t s;
+  if (native && !native_raster_ok(&o->header)) {
+    papplLogJob(job, PAPPL_LOGLEVEL_WARN,
+                "Raster (%u bpp, colour space %d, %ux%u dpi) can't be "
+                "printed natively; passing through.",
+                o->header.cupsBitsPerPixel, (int)o->header.cupsColorSpace,
+                o->header.HWResolution[0], o->header.HWResolution[1]);
+    native = false;
+  }
+  if (native) {
+    brj_hbp_request_t rq = {
+      .media = o->media.size_name[0] ? o->media.size_name : NULL,
+      .media_type = o->media.type[0] ? o->media.type : NULL,
+      .sides = sides_keyword(o->sides),
+      .color = o->header.cupsColorSpace != CUPS_CSPACE_SW &&
+               o->header.cupsColorSpace != CUPS_CSPACE_W,
+      .quality = o->print_quality,
+      .photographic = vendor_is(o, pattrs, "brother-quality", "photographic"),
+      .ink_save = vendor_is(o, pattrs, "brother-ink-save", "on"),
+      .borderless = margins_zero(&o->media),
+    };
+    char err[256] = "";
+    if (!brj_hbp_resolve(brj_model_j470dw(), &rq, &s, err, sizeof(err))) {
+      papplLogJob(job, PAPPL_LOGLEVEL_WARN, "%s; passing through.", err);
+      native = false;
+    }
+  }
+  ippDelete(pattrs);
+
+  if (native) {
+    if (s.warning[0])
+      papplLogJob(job, PAPPL_LOGLEVEL_WARN, "%s", s.warning);
+    brj_hbp_cfg_t cfg = {
+      .host = host, .port = brj_raw_port,
+      .spool_dir = brj_hbp_spool_dir,
+      .max_attempts = 3, .retry_delay_ms = 10000, .io_timeout_ms = 60000,
+      .canceled = job_canceled, .cancel_ctx = job,
+    };
+    bj->hbp = brj_hbp_begin(&cfg, &s, copies);
+    if (!bj->hbp) {
+      papplLogJob(job, PAPPL_LOGLEVEL_ERROR,
+                  "Unable to create HBP spool in '%s'.", cfg.spool_dir);
+      job_free(bj);
+      return false;
+    }
+    papplLogJob(job, PAPPL_LOGLEVEL_INFO, "Native HBP to %s:%d (%s, %ux%u).",
+                host, brj_raw_port, s.mode == BRJ_HBP_HQ ? "hq" : "plain",
+                s.x_dpi, s.y_dpi);
+  } else if (!start_passthru(job, o, bj, host, port, resource, copies)) {
+    job_free(bj);
+    return false;
+  }
+  papplJobSetData(job, bj);
   return true;
 }
 
 static bool rstartpage(pappl_job_t *job, pappl_pr_options_t *o,
                        pappl_device_t *device, unsigned page) {
   (void)device;
-  brj_passthru_t *p = papplJobGetData(job);
+  brj_job_t *bj = papplJobGetData(job);
+  if (!bj)
+    return false;
   // PAPPL counts pages from 0; libbrj from 1 (and tracks sides itself).
-  return p && brj_passthru_start_page(p, &o->header, page + 1);
+  if (bj->hbp)
+    return brj_hbp_start_page(bj->hbp, &o->header, page + 1);
+  bj->halve = o->header.HWResolution[0] == 600 &&
+              o->header.HWResolution[1] == 600 &&
+              brj_halve_header(&o->header, &bj->half);
+  bj->have_prev = false;
+  if (!bj->halve)
+    return brj_passthru_start_page(bj->pt, &o->header, page + 1);
+  bj->full_width = o->header.cupsWidth;
+  bj->bpp = o->header.cupsBitsPerPixel / 8;
+  free(bj->prev);
+  free(bj->out);
+  bj->prev = malloc(o->header.cupsBytesPerLine);
+  bj->out = malloc(bj->half.cupsBytesPerLine);
+  if (!bj->prev || !bj->out) {
+    papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Out of memory.");
+    return false;
+  }
+  return brj_passthru_start_page(bj->pt, &bj->half, page + 1);
+}
+
+// Writes half-res line y / 2 from the stored even line and `line` (or the
+// stored line alone when `line` is NULL).
+static bool halve_flush(brj_job_t *bj, const unsigned char *line) {
+  brj_halve_line(bj->prev, line ? line : bj->prev, bj->full_width, bj->bpp,
+                 bj->out);
+  bj->have_prev = false;
+  return brj_passthru_write_line(bj->pt, bj->prev_y / 2, bj->out);
 }
 
 static bool rwriteline(pappl_job_t *job, pappl_pr_options_t *o,
                        pappl_device_t *device, unsigned y,
                        const unsigned char *line) {
-  (void)o; (void)device;
-  brj_passthru_t *p = papplJobGetData(job);
-  return p && brj_passthru_write_line(p, y, line);
+  (void)device;
+  brj_job_t *bj = papplJobGetData(job);
+  if (!bj)
+    return false;
+  if (bj->hbp)
+    return brj_hbp_write_line(bj->hbp, y, line);
+  if (!bj->halve)
+    return brj_passthru_write_line(bj->pt, y, line);
+  if (bj->have_prev && y / 2 != bj->prev_y / 2 && !halve_flush(bj, NULL))
+    return false;
+  if (y % 2 == 0 || !bj->have_prev) {
+    memcpy(bj->prev, line, o->header.cupsBytesPerLine);
+    bj->prev_y = y;
+    bj->have_prev = true;
+    return y % 2 == 0 || halve_flush(bj, NULL);
+  }
+  return halve_flush(bj, line);
 }
 
 static bool rendpage(pappl_job_t *job, pappl_pr_options_t *o,
                      pappl_device_t *device, unsigned page) {
   (void)o; (void)device; (void)page;
-  brj_passthru_t *p = papplJobGetData(job);
-  return p && brj_passthru_end_page(p);
+  brj_job_t *bj = papplJobGetData(job);
+  if (!bj)
+    return false;
+  if (bj->hbp)
+    return brj_hbp_end_page(bj->hbp);
+  if (bj->halve && bj->have_prev && !halve_flush(bj, NULL))
+    return false;
+  return brj_passthru_end_page(bj->pt);
 }
 
 static bool rendjob(pappl_job_t *job, pappl_pr_options_t *o,
                     pappl_device_t *device) {
   (void)o; (void)device;
-  brj_passthru_t *p = papplJobGetData(job);
+  brj_job_t *bj = papplJobGetData(job);
   papplJobSetData(job, NULL);
-  if (!p)
+  if (!bj)
     return false;
-  if (papplJobIsCanceled(job)) {
-    brj_passthru_abort(p);
-    return true;
-  }
+  bool ok = true;
   char err[512] = "";
-  if (!brj_passthru_finish(p, err, sizeof(err))) {
-    papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "%s", err);
-    return false;
+  if (bj->hbp) {
+    // finish() polls the cancel flag itself and ends a cancelled job.
+    if (papplJobIsCanceled(job))
+      brj_hbp_abort(bj->hbp);
+    else
+      ok = brj_hbp_finish(bj->hbp, err, sizeof(err));
+  } else if (papplJobIsCanceled(job)) {
+    brj_passthru_abort(bj->pt);
+  } else {
+    ok = brj_passthru_finish(bj->pt, err, sizeof(err));
   }
-  return true;
+  if (!ok)
+    papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "%s", err);
+  job_free(bj);
+  request_query(papplJobGetPrinter(job), true);
+  return ok;
 }
 
 // ---- status ---------------------------------------------------------------

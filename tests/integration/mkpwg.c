@@ -1,5 +1,5 @@
-// Writes an N-page (default 1) A4 sRGB 8-bit PWG raster at 300 dpi to
-// argv[1]: a colour gradient, enough for the service smoke test to print
+// Writes an N-page (default 1) A4 sRGB 8-bit PWG raster at 300 dpi (or
+// argv[3] dpi) to argv[1]: a colour gradient, enough for the service smoke test to print
 // through.
 #include <cups/raster.h>
 #include <fcntl.h>
@@ -8,11 +8,12 @@
 #include <unistd.h>
 
 int main(int argc, char **argv) {
-  if (argc < 2 || argc > 3) {
-    fprintf(stderr, "usage: mkpwg out.pwg [pages]\n");
+  if (argc < 2 || argc > 4) {
+    fprintf(stderr, "usage: mkpwg out.pwg [pages [dpi]]\n");
     return 2;
   }
-  int pages = argc == 3 ? atoi(argv[2]) : 1;
+  int pages = argc >= 3 ? atoi(argv[2]) : 1;
+  int dpi = argc == 4 ? atoi(argv[3]) : 300;
   int fd = open(argv[1], O_WRONLY | O_CREAT | O_TRUNC, 0644);
   if (fd < 0) {
     perror(argv[1]);
@@ -25,7 +26,7 @@ int main(int argc, char **argv) {
   unsigned char *line = NULL;
   for (int page = 0; page < pages; page++) {
     if (!cupsRasterInitPWGHeader(&h, pwgMediaForPWG("iso_a4_210x297mm"),
-                                 "srgb_8", 300, 300, "one-sided", NULL) ||
+                                 "srgb_8", dpi, dpi, "one-sided", NULL) ||
         !cupsRasterWriteHeader2(ras, &h)) {
       fprintf(stderr, "mkpwg: header: %s\n", cupsLastErrorString());
       return 1;

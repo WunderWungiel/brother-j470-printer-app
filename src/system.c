@@ -14,6 +14,7 @@
 
 #define DEFAULT_DEVICE_HOST "BRW2C337A54A224.local"
 #define DEFAULT_IPP_PORT 631
+#define DEFAULT_RAW_PORT 9100
 #define DEFAULT_LISTEN_PORT 8631
 
 static char state_file[1024];
@@ -68,7 +69,7 @@ static void pick_dir(char *buf, size_t len, const char *override,
              fallback, suffix);
 }
 
-// Deletes pass-through spool files left by a killed service.
+// Deletes spool files left by a killed service.
 static void sweep_spool(const char *dir) {
   DIR *d = opendir(dir);
   if (!d)
@@ -101,13 +102,14 @@ pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
            ".local/state", "");
   pick_dir(spool_dir, sizeof(spool_dir), "BRJ_SPOOL_DIR", "XDG_CACHE_HOME",
            ".cache", "/spool");
-  // PAPPL keeps its own job files apart from libbrj's pass-through spool.
+  // PAPPL keeps its own job files apart from libbrj's spools.
   snprintf(jobs_dir, sizeof(jobs_dir), "%s/jobs", spool_dir);
   snprintf(brj_passthru_spool_dir, sizeof(brj_passthru_spool_dir),
            "%s/passthru", spool_dir);
+  snprintf(brj_hbp_spool_dir, sizeof(brj_hbp_spool_dir), "%s/hbp", spool_dir);
   snprintf(state_file, sizeof(state_file), "%s/state.conf", state_dir);
   if (!make_dirs(state_dir) || !make_dirs(jobs_dir) ||
-      !make_dirs(brj_passthru_spool_dir)) {
+      !make_dirs(brj_passthru_spool_dir) || !make_dirs(brj_hbp_spool_dir)) {
     fprintf(stderr, "brother-j470: cannot create %s or %s: %s\n", state_dir,
             spool_dir, strerror(errno));
     return NULL;
@@ -119,6 +121,7 @@ pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
   int port = env_int("BRJ_LISTEN_PORT", DEFAULT_LISTEN_PORT);
   const char *device_host = env_or("BRJ_DEVICE_HOST", DEFAULT_DEVICE_HOST);
   int device_port = env_int("BRJ_DEVICE_IPP_PORT", DEFAULT_IPP_PORT);
+  brj_raw_port = env_int("BRJ_DEVICE_RAW_PORT", DEFAULT_RAW_PORT);
 
   pappl_system_t *system = papplSystemCreate(
     PAPPL_SOPTIONS_MULTI_QUEUE | PAPPL_SOPTIONS_WEB_INTERFACE,
@@ -135,6 +138,7 @@ pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
   // Only after the port is ours, so a second instance cannot delete the
   // files of a running one.
   sweep_spool(brj_passthru_spool_dir);
+  sweep_spool(brj_hbp_spool_dir);
 
   brj_device_register_scheme();
   papplSystemSetPrinterDrivers(system, 1, brj_drivers, brj_autoadd_cb, NULL,

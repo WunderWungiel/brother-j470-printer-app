@@ -75,7 +75,7 @@ mkpwg = executable('mkpwg', 'tests/integration/mkpwg.c',
 test('service-smoke', find_program('tests/integration/service-smoke.sh'),
   args: [brother_j470, mkpwg],
   depends: [brother_j470, mkpwg],
-  timeout: 90)
+  timeout: 180)
 
 if get_option('manual')
   executable('status_live', 'tests/manual/status_live.c',

@@ -1,5 +1,6 @@
 // PAPPL driver for the MFC-J470DW: driver data from the libbrj model
-// table, raster callbacks onto brj_passthru_*, and device status refresh.
+// table, raster callbacks onto brj_hbp_* (native) or brj_passthru_*, and
+// device status refresh.
 #ifndef BRJ_SVC_DRIVER_H
 #define BRJ_SVC_DRIVER_H
 
@@ -8,14 +9,19 @@
 #define BRJ_DRIVER_NAME "brother_mfcj470dw"
 
 // Device URI scheme of the printer. "brj-ipp://host:port/resource" names
-// the device's own IPP endpoint; opening it is a no-op because the
-// pass-through submits over IPP itself.
+// the device's own IPP endpoint; opening it is a no-op because both
+// backends connect themselves (pass-through over IPP, native HBP to
+// host:brj_raw_port).
 #define BRJ_DEVICE_SCHEME "brj-ipp"
 
 extern pappl_pr_driver_t brj_drivers[1];
 
-// Where pass-through jobs spool (set by system.c before any job runs).
+// Where pass-through and native HBP jobs spool (set by system.c before any
+// job runs).
 extern char brj_passthru_spool_dir[1024];
+extern char brj_hbp_spool_dir[1024];
+// The device's raw print port; its host is the brj-ipp URI's host.
+extern int brj_raw_port;
 
 void brj_device_register_scheme(void);
 // Formats "brj-ipp://host:port/ipp/print" into buf.
