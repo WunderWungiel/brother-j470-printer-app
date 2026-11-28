@@ -148,7 +148,7 @@ grep -q 'brother-quality-supported (1setOf keyword) = standard,photographic$' <<
   grep -q 'brother-ink-save-supported (1setOf keyword) = off,on$' <<<"$VATTRS" &&
   grep -q 'brother-ink-save-default (keyword) = off$' <<<"$VATTRS" &&
   grep -q 'brother-rendering-supported (1setOf keyword) = native,printer$' <<<"$VATTRS" &&
-  grep -q 'brother-rendering-default (keyword) = native$' <<<"$VATTRS" ||
+  grep -q 'brother-rendering-default (keyword) = printer$' <<<"$VATTRS" ||
   fail "vendor attributes wrong: $VATTRS"
 [[ -s $TMP/state/state.conf ]] || fail "state.conf was not written on first start"
 [[ ! -e $TMP/spool/passthru/brj-job-stale ]] || fail "stale pass-through spool file was not removed"
@@ -171,7 +171,27 @@ check_hbp() {
   ((n == $2)) || fail "$1 has $n pages, expected $2"
 }
 
-# 4. A native job goes to the raw port as HBP, not to the device's IPP.
+# set_rendering native|printer: Set-Printer-Attributes brother-rendering-default.
+set_rendering() {
+  cat >"$TMP/set-printer.test" <<TEST
+{
+  OPERATION Set-Printer-Attributes
+  GROUP operation-attributes-tag
+  ATTR charset attributes-charset utf-8
+  ATTR language attributes-natural-language en
+  ATTR uri printer-uri \$uri
+  GROUP printer-attributes-tag
+  ATTR keyword brother-rendering-default $1
+  STATUS successful-ok
+}
+TEST
+  ipptool -q "$URI" "$TMP/set-printer.test" ||
+    fail "Set-Printer-Attributes brother-rendering-default=$1 failed"
+}
+
+# 4. With brother-rendering=native (the default is printer, Phase 2 Task 9
+# exit criterion), a job goes to the raw port as HBP, not to the device's IPP.
+set_rendering native
 "$MKPWG" "$TMP/page.pwg"
 ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
   fail "Print-Job to the service failed"
@@ -192,20 +212,7 @@ wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the copies jo
 
 # 6. brother-rendering=printer switches to pass-through; copies reach the
 # device's IPP.
-cat >"$TMP/set-printer.test" <<'TEST'
-{
-  OPERATION Set-Printer-Attributes
-  GROUP operation-attributes-tag
-  ATTR charset attributes-charset utf-8
-  ATTR language attributes-natural-language en
-  ATTR uri printer-uri $uri
-  GROUP printer-attributes-tag
-  ATTR keyword brother-rendering-default printer
-  STATUS successful-ok
-}
-TEST
-ipptool -q "$URI" "$TMP/set-printer.test" ||
-  fail "Set-Printer-Attributes brother-rendering-default=printer failed"
+set_rendering printer
 ipptool -q -f "$TMP/two.pwg" -d filetype=image/pwg-raster "$URI" "$TMP/copies2.test" ||
   fail "pass-through Print-Job to the service failed"
 wait_for 20 has_outputs 1 || fail "pass-through job did not reach the IPP fake within 20 s"
@@ -230,7 +237,8 @@ print(x, y, w, h)' "$newest")
 (($(num_raw) == 2)) || fail "the 600 dpi pass-through job reached the fake 9100"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the 600 dpi pass-through job"
 
-# 6b. A state.conf written by the Phase 1 service prints natively, unchanged.
+# 6b. A state.conf written by the Phase 1 service works unchanged: it keeps
+# Phase 1's pass-through (the default), and switches to native on request.
 stop_service
 mkdir -p "$TMP/state1" "$TMP/spool1"
 sed -e "s/@HOST@/127.0.0.1/" -e "s/@PORT@/$FAKE_PORT/" \
@@ -238,10 +246,16 @@ sed -e "s/@HOST@/127.0.0.1/" -e "s/@PORT@/$FAKE_PORT/" \
 start_service "$TMP/state1" "$TMP/spool1"
 ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
   fail "Print-Job to the Phase 1 upgraded service failed"
-wait_for 20 has_raw 3 || fail "upgraded Phase 1 install did not print natively within 20 s"
-check_hbp "$TMP/raw-out/job-4.hbp" 1
-(($(num_output) == 2)) || fail "the upgraded install's job reached the IPP fake"
+wait_for 20 has_outputs 3 || fail "upgraded Phase 1 install did not pass through within 20 s"
+(($(num_raw) == 2)) || fail "the upgraded install's default job reached the fake 9100"
 wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the upgraded install's job"
+set_rendering native
+ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
+  fail "native Print-Job to the Phase 1 upgraded service failed"
+wait_for 20 has_raw 3 || fail "upgraded Phase 1 install did not print natively within 20 s"
+check_hbp "$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)" 1
+(($(num_output) == 3)) || fail "the upgraded install's native job reached the IPP fake"
+wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the upgraded install's native job"
 
 # 7. The real device's mDNS name (warning only).
 if ! getent hosts BRW2C337A54A224.local >/dev/null; then

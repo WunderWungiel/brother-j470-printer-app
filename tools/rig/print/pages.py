@@ -114,10 +114,20 @@ def _square_at(inches):
     return page
 
 
+def exit_chart(w, h):
+    """Phase 2 exit criterion (spec §7.2): photo-like gradients on the top
+    60 % and the 21-step grey ramp below, on one sheet."""
+    n, x0, bw = 21, 30, (w - 60) / 21
+    ramp = "\n".join(f"{1 - i / 20:.3f} setgray {x0 + i * bw:.2f} 60 {bw:.2f} 150 rectfill"
+                     for i in range(n))
+    return [f"gsave 0 {h * 0.4:.0f} {w} {h * 0.6:.0f} rectclip\n{photo_like(w, h)[0]}\ngrestore\n{ramp}"]
+
+
 PAGES = {"white": white, "k100": k100, "cmyk-patches": cmyk_patches, "grey-ramp": grey_ramp,
          "rgb-ramp": rgb_ramp, "text-10pt": text_10pt, "photo-like": photo_like,
          "duplex-4p": duplex_4p, "edge-marks": edge_marks,
-         "square-0in": _square_at(0), "square-1in": _square_at(1), "square-2in": _square_at(2)}
+         "square-0in": _square_at(0), "square-1in": _square_at(1), "square-2in": _square_at(2),
+         "exit-chart": exit_chart}
 
 
 def main(argv):

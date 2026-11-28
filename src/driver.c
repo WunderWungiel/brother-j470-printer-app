@@ -173,7 +173,10 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
   static const struct { const char *name, *dflt, *values[2]; } vendor[] = {
     { "brother-quality", "standard", { "standard", "photographic" } },
     { "brother-ink-save", "off", { "off", "on" } },
-    { "brother-rendering", "native", { "native", "printer" } },
+    // Default "printer": native colour v1 looked much worse than the
+    // device's own rendering in the Phase 2 exit check (washed-out colour,
+    // docs/acceptance/phase2.md). Back to "native" after Phase 6 calibration.
+    { "brother-rendering", "printer", { "native", "printer" } },
   };
   if (!*driver_attrs)
     *driver_attrs = ippNew();

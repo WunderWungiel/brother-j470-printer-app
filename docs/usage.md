@@ -4,9 +4,19 @@
 as your user and presents the printer to CUPS (and anything else that speaks
 IPP) as an IPP Everywhere printer on `localhost:8631`.
 
-Phase 1 status: jobs are passed through to the printer's own IPP endpoint as
-PWG raster (same print quality as a direct driverless queue). Ink levels are
-read from the printer every 30 s.
+Phase 2 status: the service can print two ways, chosen per job by
+`brother-rendering` (see [Rendering](#rendering-native-or-printer)):
+
+- **`printer`** (the default): the job goes to the printer's own IPP endpoint
+  as PWG raster, with the same print quality as a direct driverless queue.
+- **`native`**: the service renders the page itself and sends Brother's raster
+  format (HBP) to the printer's raw port 9100. That unlocks 600 dpi input,
+  draft and high quality, every Brother media type, borderless on the sizes
+  that allow it, duplex and ink-save. Its colour is not calibrated yet
+  (Phase 6), so photos and saturated colour look washed out. Text, grey
+  and business graphics print well.
+
+Ink levels are read from the printer every 30 s.
 
 ## Requirements
 
@@ -31,6 +41,8 @@ meson install -C build
 This installs:
 
 - `~/.local/bin/brother-j470`
+- `~/.local/bin/brj` (command-line tool: encode a PWG raster file to HBP,
+  send an HBP file, query status)
 - `~/.local/share/systemd/user/brother-j470.service`
 - `~/.local/share/doc/brother-j470/usage.md`
 
@@ -73,6 +85,7 @@ Set these with `systemctl --user edit brother-j470` (`[Service]`
 |---|---|---|
 | `BRJ_DEVICE_HOST` | `BRW2C337A54A224.local` | printer hostname |
 | `BRJ_DEVICE_IPP_PORT` | `631` | printer IPP port |
+| `BRJ_DEVICE_RAW_PORT` | `9100` | printer raw port for native jobs (the host is always the device URI's) |
 | `BRJ_LISTEN_PORT` | `8631` | port the service listens on |
 | `BRJ_STATE_DIR` | see above | state directory |
 | `BRJ_SPOOL_DIR` | see above | spool directory |
@@ -103,17 +116,91 @@ It should read `Gray *RGB`.
 
 ## Web interface
 
-Open <http://localhost:8631>. It shows the printer, its ink levels and jobs,
-and lets you change default media, quality and duplex.
+Open <http://localhost:8631>. It shows the printer, its ink levels and jobs.
+Its "Printing Defaults" page sets the default media, quality, duplex and the
+three Brother options below.
+
+## Rendering: native or printer
+
+`brother-rendering` picks how a job is printed:
+
+| value | path | when to use |
+|---|---|---|
+| `printer` (default) | PWG raster to the printer's IPP (`ipp://<host>:631/ipp/print`) | photos and colour; the printer's own colour tables |
+| `native` | HBP rendered by the service, sent to `<host>:9100` | 600 dpi text, draft, high, ink-save, Brother media types, borderless, envelopes |
+
+Set the default in the web UI (Printing Defaults → brother-rendering), or
+per job with the IPP job attribute `brother-rendering` (for example from
+`ipptool`). The other options below only take effect
+on native jobs. A job also falls back to `printer` if its raster is not
+8-bit sRGB/grey at 300 or 600 dpi, or its size has no native layout. The
+log says which path each job took (`Native HBP to …` or `Passing through
+to …`).
+
+The default is `printer` because the native colour pipeline is not
+calibrated yet. In the Phase 2 acceptance test its colour was much paler
+than the printer's own (docs/acceptance/phase2.md). It will switch back to
+`native` once calibration (Phase 6) passes the same test.
+
+**Firewall:** nothing to open. The service connects *out* to the printer's
+port 9100 (and 631); nothing connects in except on `localhost:8631`.
+
+## Native printing options
+
+| option | values | effect |
+|---|---|---|
+| `print-quality` | `draft`, `normal`, `high` | see the table below |
+| `media-type` | `stationery`, `stationery-heavyweight`, `stationery-inkjet`, `photographic-matte`, `photographic-glossy`, `photographic-high-gloss`, `transparency` | Brother media setting, print mode and ink limits |
+| `printer-resolution` | 300, 600 dpi | input resolution; 600 dpi is sharper for text |
+| `sides` | one-sided, two-sided long/short edge | duplex |
+| borderless | media with all margins 0 | sizes listed below |
+| `brother-quality` | `standard`, `photographic` | no effect on the output today: Brother's driver sends byte-identical streams for its Normal, Photo and Best settings on photo/inkjet media, and HQ mode comes from the media type. Kept for compatibility; on plain paper it logs a warning |
+| `brother-ink-save` | `off`, `on` | less ink |
+
+How quality and media combine:
+
+| media type | `draft` | `normal` | `high` |
+|---|---|---|---|
+| plain (`stationery`, `-heavyweight`) | 600×300, both directions, ink × 0.8 | 600×300, both directions | 600×300, one direction (sharper, slower) |
+| inkjet, matte, glossy, high-gloss, transparency | 1200×2400 HQ, ink × 0.8 | 1200×2400 HQ | 1200×2400 HQ |
+
+Draft and ink-save do not change the printer's mode; they scale the ink in
+the service's own pipeline (draft × 0.8, ink-save × 0.7, both × 0.56). Each
+media type also has a maximum ink level measured from Brother's driver
+(`docs/protocol/hbp.md` §7.6), so photo media never get more ink than
+Brother's driver would put down.
+
+### Combinations the printer can't do
+
+A job asking for one of these still prints, with the nearest setting the
+printer can do. The job log gets a warning saying what changed:
+
+| request | prints as |
+|---|---|
+| borderless on Executive, A5 or an envelope | with borders (borderless works on A4, Letter, A6, 4×6, 5×7, 5×8 and Photo L) |
+| borderless on transparency | with borders |
+| two-sided on anything but plain paper | one-sided |
+| two-sided on an envelope | one-sided |
+| two-sided short edge on anything but A4, Letter, Executive or A5, or when borderless | one-sided |
+| `brother-quality=photographic` on plain paper | standard (warning only) |
+| a photo or inkjet media type on an envelope | plain paper |
+| an unknown media type | plain paper |
 
 ## Current limitations
 
-- **No borderless printing yet.** The printer supports it on only some
-  sizes, and the service cannot yet offer it per size, so every size prints
-  with the 3 mm border. Use the old direct queue (below) for borderless.
-- **Envelope margins:** the printer needs about 22 mm at the top and bottom
-  of envelopes, but the service advertises 3 mm, so keep content away from
-  those edges.
+- **Native colour is not calibrated** (Phase 6). Saturated colours and
+  photos print washed out; that is why `printer` is the default.
+- **Borderless needs `native`.** With `brother-rendering=printer` the
+  printer's own IPP decides, as with the direct queue.
+- **Envelope margins:** on the `printer` path the printer needs about 22 mm
+  at the top and bottom of envelopes but the service advertises 3 mm, so
+  keep content away from those edges. On the native path, Brother's own
+  envelope layout is used. That path is not yet checked on a real
+  envelope.
+- **Not yet printed on paper:** native borderless photo (glossy 4×6) and the
+  DL envelope. Their streams match Brother's.
+- **CUPS queues made before Phase 2** don't offer the new options. Delete and
+  re-add the queue (see above).
 
 ## The old direct queue
 
@@ -122,8 +209,8 @@ If you already had a driverless queue that prints straight to the printer
 can:
 
 - **keep it** — both queues work side by side; the native one is the one
-  that will gain Brother-native printing, scanning and scan-button support
-  in later phases;
+  with Brother-native printing, and it gains scanning and scan-button
+  support in later phases;
 - **remove it** — `lpadmin -x MFC-J470DW`.
 
 Check which queues exist with `lpstat -v`.
@@ -133,7 +220,7 @@ Check which queues exist with `lpstat -v`.
 ```sh
 systemctl --user disable --now brother-j470
 lpadmin -x MFC-J470DW-native
-rm ~/.local/bin/brother-j470 ~/.local/share/systemd/user/brother-j470.service
+rm ~/.local/bin/brother-j470 ~/.local/bin/brj ~/.local/share/systemd/user/brother-j470.service
 rm -r ~/.local/share/doc/brother-j470 ~/.local/state/brother-j470 ~/.cache/brother-j470
 systemctl --user daemon-reload
 ```
