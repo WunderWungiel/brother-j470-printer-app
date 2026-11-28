@@ -12,6 +12,7 @@ libbrj = static_library('brj',
   'libbrj/raster_util.c',
   'libbrj/passthru.c',
   'libbrj/hbp_settings.c',
+  'libbrj/hbp_compress.c',
   include_directories: libbrj_inc,
   dependencies: cups_dep)
 libbrj_dep = declare_dependency(
@@ -35,6 +36,12 @@ foreach t : ['model', 'status', 'raster_util', 'passthru', 'hbp_settings']
     include_directories: test_inc,
     dependencies: libbrj_dep))
 endforeach
+
+# Also round-trips every row of the Brother captures when they are present.
+test('hbp_compress', executable('test_hbp_compress', 'tests/test_hbp_compress.c',
+  include_directories: test_inc,
+  c_args: ['-DBRJ_FIXTURES_DIR="' + meson.project_source_root() / 'fixtures' / 'private' + '"'],
+  dependencies: libbrj_dep), timeout: 120)
 
 mkpwg = executable('mkpwg', 'tests/integration/mkpwg.c',
   dependencies: cups_dep)
