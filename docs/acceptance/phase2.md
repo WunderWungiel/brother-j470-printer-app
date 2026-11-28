@@ -88,3 +88,22 @@ default at `printer`, those features (600 dpi, draft ink scaling, ink-save,
 the extra media types) apply only when native is selected. A Phase 1 install
 keeps printing exactly as before. Switch the default back to `native` once
 Phase 6 calibration passes this same exit check.
+
+## Open items after the branch review (2026-11-28)
+
+Not yet checked on the real printer. Each needs the owner's permission:
+
+- **Cancel mid-send (native).** A cancel cuts the 9100 stream at a 64 KiB
+  boundary, possibly inside a page, with no epilogue. Unknown whether the
+  J470DW ejects the page, waits showing "data remaining", or reads the next
+  job's bytes as the rest of this one. Test: one large native job,
+  cancelled partway, then one normal job right after it. If it misbehaves,
+  stop at the next page boundary and send the epilogue instead.
+- **Pass-through changes from the review:** borderless now goes to the
+  printer's IPP as zero margins (A4, Letter, A6, 4×6, 5×7, 5×8, Photo L),
+  and media types are mapped to stationery, stationery-inkjet or
+  photographic-glossy. The device advertises both, but neither has been
+  printed.
+- **Paper-out during a native job:** the service now waits up to 30 minutes
+  for the device to resume reading. Not yet seen live.
+- Deferred jobs 4 and 7 above.
