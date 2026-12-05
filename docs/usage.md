@@ -195,6 +195,71 @@ printer can do. The job log gets a warning saying what changed:
 | a photo or inkjet media type on an envelope | plain paper |
 | an unknown media type | plain paper |
 
+## Scanning from the command line
+
+`brj scan` talks to the scanner directly (TCP port 54921), with no Brother
+software:
+
+```
+brj scan [--host H] [--port N] [--source auto|flatbed|adf]
+         [--mode color|gray|lineart] [--resolution DPI]
+         [--area X,Y,W,H] [--brightness N] [--contrast N] -o OUT
+```
+
+| option | default | meaning |
+|---|---|---|
+| `--host H` | `$BRJ_DEVICE_HOST` | the printer, e.g. `BRWxxxxxxxxxxxx.local` |
+| `--port N` | 54921 | only for testing against a fake scanner |
+| `--source` | `auto` | `auto`: the feeder if it has paper, else the glass. `flatbed`: the glass only. `adf`: the feeder only |
+| `--mode` | `color` | `color`, `gray` (256 levels) or `lineart` (black and white) |
+| `--resolution` | 300 | 100, 150, 200, 300, 400 or 600 dpi |
+| `--area X,Y,W,H` | whole glass or page | in mm from the glass's top-left corner; decimals allowed. Clamped to the glass |
+| `--brightness`, `--contrast` | 50 | 0–100; 50 leaves the image as the scanner sends it |
+| `-o OUT` | required | output file; its extension picks the format |
+
+**Formats.** `.jpg`/`.jpeg` (JPEG), `.png`, `.pnm`/`.ppm`/`.pgm`/`.pbm`
+(PNM). Use JPEG for colour: a page the scanner sent whole is saved exactly
+as sent, with no second compression (a short or cropped page is
+re-encoded at quality 90). Use PNG for grey and line-art: they stay
+lossless and small. JPEG can't hold line-art.
+
+**Page names.** The feeder can give several pages:
+
+- if OUT contains `%d`, page *n* goes to OUT with `%d` replaced by *n*
+  (`-o page%d.png` → `page1.png`, `page2.png`, …);
+- otherwise page 1 goes to OUT and page *n* to `<name>-<n>.<ext>`
+  (`-o scan.png` → `scan.png`, `scan-2.png`, …).
+
+Each page prints `page N: WxH, DPI dpi -> FILE` when it is written. A file
+appears only once its page is complete.
+
+**Feeder pages are cropped to the paper.** The scanner does not know how
+long a page in the feeder is, so it reads up to legal length and stops
+where the paper ends. `brj scan` keeps exactly the rows the scanner
+read: an A4 page comes out about 297 mm long, with no grey or white tail.
+Glass scans always have the requested size.
+
+**Errors** (exit code 1; pages already written stay):
+
+| message | what to do |
+|---|---|
+| `scanner busy` | someone is copying, scanning or using the panel. Wait and retry |
+| `document feeder empty` | `--source adf` with no paper in the feeder. Load it, or use `--source flatbed` |
+| `document feeder loaded` (“remove it”) | `--source flatbed` with paper in the feeder: the scanner would feed it instead. Remove it, or use `--source adf` |
+| `cannot connect` | wrong host, printer off or asleep on another network. Check `--host` and that `ping` reaches it |
+| `timed out` | the scanner stopped answering (Wi-Fi dropped, printer busy with an error). Check the panel and retry |
+| `connection lost` | the connection dropped mid-scan; the page in progress is not saved |
+| `canceled` | you pressed Ctrl-C; the scanner is told to stop, and the page in progress is not saved |
+| `invalid request` | a resolution the scanner doesn't have, brightness/contrast outside 0–100, or an area outside the glass |
+
+Exit code 2 means the command line was wrong (unknown option or format).
+
+**Firewall:** nothing to open. `brj scan` only makes outbound TCP
+connections to port 54921.
+
+Desktop scanning apps (Simple Scan, GIMP, macOS/Windows "add scanner")
+come in Phase 4, through eSCL. Until then use `brj scan`.
+
 ## Current limitations
 
 - **Native colour is not calibrated** (Phase 6). Saturated colours and

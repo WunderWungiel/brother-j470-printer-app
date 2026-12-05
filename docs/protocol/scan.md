@@ -308,6 +308,21 @@ brscan4 closed, retried about 6 times 0.3–1 s apart, then failed
   connections and ran normally: a cancelled session leaves no busy state.
 - Cancelling before `X` sends nothing: brscan4 just closes (a 4 s try).
 
+**Live check with our client** (`brj scan`, Phase 3 acceptance,
+`docs/acceptance/phase3.md`, 2026-12-05), all verified:
+
+- Busy: while one `brj scan` ran, a second got `-NG 401` in 0.012 s. The
+  busy greeting comes at once, not after the ~1 s a ready greeting takes.
+- Cancel: `ESC R` mid-page at 600 dpi Colour; the client was out 0.36 s
+  later, and a scan right after ran normally (no busy state).
+- Feeder empty with ADF asked, and feeder loaded with glass asked: the
+  lease's `adf` field is enough. The client closes after `I`, before `D`
+  or `X`, and the device does nothing.
+- Feeder pages: the device stops sending rows 2–5 mm past the paper
+  (A4: 3531–3540 rows @300 in JPEG, 3567–3571 in RLENGTH), always white.
+- §5 area rule: six dpis of the same 20,20,50,50 mm area put a printed
+  box at the same glass position, within the 16 px `x` alignment.
+
 **Timing** (matters for client timeouts): the greeting arrives about
 1.05–1.1 s after connect, and brscan4 waits about 1.1 s more before `I`.
 At 600 dpi Colour the first image chunk comes about 9 s after `X`, and the
@@ -325,9 +340,9 @@ last about 30 s after that.
 | `D ADF` reply | `0x80` | ADF holds paper (observed) |
 | scanimage | "Document feeder out of documents" | local brscan4 status after the last ADF page; nothing on the wire |
 
-Not yet observed: a cover opened mid-scan, a paper jam and a non-zero lease
-status. Capture these in Phase 3 when
-writing the client, with `tools/rig/scan/capture.sh <case> …`.
+The live run (§6) saw no status byte beyond these. Not yet observed: a
+cover opened mid-scan, a paper jam and a non-zero lease status (Phase 6
+error handling); capture them with `tools/rig/scan/capture.sh <case> …`.
 
 ## 8. Tooling
 
