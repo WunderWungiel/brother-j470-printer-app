@@ -8,6 +8,7 @@ m_dep = meson.get_compiler('c').find_library('m', required: false)
 jpeg_dep = dependency('libjpeg')
 png_dep = dependency('libpng')
 xml_dep = dependency('libxml-2.0', version: '>= 2.13')
+threads_dep = dependency('threads')
 
 libbrj_inc = include_directories('libbrj')
 libbrj = static_library('brj',
@@ -39,9 +40,10 @@ pappl_dep = dependency('pappl', version: '>= 1.4')
 brother_j470 = executable('brother-j470',
   'src/main.c',
   'src/driver.c',
+  'src/devlock.c',
   'src/system.c',
   c_args: ['-DVERSION="' + meson.project_version() + '"'],
-  dependencies: [libbrj_dep, pappl_dep],
+  dependencies: [libbrj_dep, pappl_dep, threads_dep],
   install: true)
 
 test_inc = include_directories('tests')
@@ -62,12 +64,15 @@ test('hbp_writer', executable('test_hbp_writer', 'tests/test_hbp_writer.c',
   include_directories: test_inc,
   dependencies: libbrj_dep), timeout: 120)
 
-threads_dep = dependency('threads')
 foreach t : ['net', 'hbp_job', 'scan']
   test(t, executable('test_' + t, 'tests/test_' + t + '.c',
     include_directories: test_inc,
     dependencies: [libbrj_dep, threads_dep]), timeout: 120)
 endforeach
+
+test('devlock', executable('test_devlock', 'tests/test_devlock.c', 'src/devlock.c',
+  include_directories: [test_inc, include_directories('src')],
+  dependencies: threads_dep))
 
 brj = executable('brj', 'src/brj.c', dependencies: libbrj_dep, install: true)
 

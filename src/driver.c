@@ -2,6 +2,8 @@
 // or PWG pass-through to the device's IPP endpoint.
 #include "driver.h"
 
+#include "devlock.h"
+
 #include <brj.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -63,8 +65,8 @@ void brj_device_uri(char *buf, size_t bufsize, const char *host, int port) {
 }
 
 // Splits a brj-ipp device URI into host, port and resource.
-static bool split_device_uri(const char *uri, char *host, size_t hostlen,
-                             int *port, char *resource, size_t reslen) {
+bool brj_device_split_uri(const char *uri, char *host, size_t hostlen,
+                          int *port, char *resource, size_t reslen) {
   char scheme[32], userpass[256];
   if (!uri ||
       httpSeparateURI(HTTP_URI_CODING_ALL, uri, scheme, sizeof(scheme),
@@ -334,7 +336,7 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
   request_query(printer, true);
   char host[256], resource[256];
   int port;
-  if (!split_device_uri(papplPrinterGetDeviceURI(printer), host, sizeof(host),
+  if (!brj_device_split_uri(papplPrinterGetDeviceURI(printer), host, sizeof(host),
                         &port, resource, sizeof(resource))) {
     papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Bad device URI '%s'.",
                 papplPrinterGetDeviceURI(printer));
@@ -501,16 +503,29 @@ static bool rendjob(pappl_job_t *job, pappl_pr_options_t *o,
     return false;
   bool ok = true;
   char err[512] = "";
-  if (bj->hbp) {
-    // finish() polls the cancel flag itself and ends a cancelled job.
-    if (papplJobIsCanceled(job))
-      brj_hbp_abort(bj->hbp);
-    else
+  bool locked = false;
+  if (!job_canceled(job)) {
+    locked = brj_devlock_try(BRJ_DEV_PRINT);
+    if (!locked) {
+      papplLogJob(job, PAPPL_LOGLEVEL_INFO, "Waiting for the scanner.");
+      locked = brj_devlock_wait(BRJ_DEV_PRINT, job_canceled, job);
+    }
+    if (locked && job_canceled(job)) {
+      brj_devlock_release();
+      locked = false;
+    }
+  }
+
+  if (locked) {
+    if (bj->hbp)
       ok = brj_hbp_finish(bj->hbp, err, sizeof(err));
-  } else if (papplJobIsCanceled(job)) {
-    brj_passthru_abort(bj->pt);
+    else
+      ok = brj_passthru_finish(bj->pt, err, sizeof(err));
+    brj_devlock_release();
+  } else if (bj->hbp) {
+    brj_hbp_abort(bj->hbp);
   } else {
-    ok = brj_passthru_finish(bj->pt, err, sizeof(err));
+    brj_passthru_abort(bj->pt);
   }
   if (!ok)
     papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "%s", err);
@@ -627,7 +642,7 @@ static void *status_worker(void *arg) {
       char host[256], resource[256];
       int port;
       brj_status_t st;
-      bool ok = split_device_uri(todo[k].uri, host, sizeof(host), &port,
+      bool ok = brj_device_split_uri(todo[k].uri, host, sizeof(host), &port,
                                  resource, sizeof(resource)) &&
                 brj_status_query(host, port, resource, QUERY_TIMEOUT_MS, &st);
       pthread_mutex_lock(&slots_lock);

@@ -30,6 +30,10 @@ void brj_device_register_scheme(void);
 // Formats "brj-ipp://host:port/ipp/print" into buf.
 void brj_device_uri(char *buf, size_t bufsize, const char *host, int port);
 
+// Splits a brj-ipp device URI into host, port and resource.
+bool brj_device_split_uri(const char *uri, char *host, size_t hostlen,
+                          int *port, char *resource, size_t reslen);
+
 const char *brj_autoadd_cb(const char *device_info, const char *device_uri,
                            const char *device_id, void *data);
 bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
