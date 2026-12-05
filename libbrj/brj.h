@@ -12,5 +12,6 @@
 #include "net.h"
 #include "hbp_job.h"
 #include "scan_proto.h"
+#include "scan_page.h"
 
 #endif

@@ -5,6 +5,8 @@ project('brother-j470', 'c',
 
 cups_dep = dependency('cups')
 m_dep = meson.get_compiler('c').find_library('m', required: false)
+jpeg_dep = dependency('libjpeg')
+png_dep = dependency('libpng')
 
 libbrj_inc = include_directories('libbrj')
 libbrj = static_library('brj',
@@ -20,12 +22,13 @@ libbrj = static_library('brj',
   'libbrj/net.c',
   'libbrj/hbp_job.c',
   'libbrj/scan_proto.c',
+  'libbrj/scan_page.c',
   include_directories: libbrj_inc,
-  dependencies: [cups_dep, m_dep])
+  dependencies: [cups_dep, m_dep, jpeg_dep, png_dep])
 libbrj_dep = declare_dependency(
   link_with: libbrj,
   include_directories: libbrj_inc,
-  dependencies: [cups_dep, m_dep])
+  dependencies: [cups_dep, m_dep, jpeg_dep, png_dep])
 
 # The PAPPL service. PAPPL is needed only here, never by libbrj.
 pappl_dep = dependency('pappl', version: '>= 1.4')
@@ -39,7 +42,7 @@ brother_j470 = executable('brother-j470',
 
 test_inc = include_directories('tests')
 foreach t : ['model', 'status', 'raster_util', 'passthru', 'hbp_settings',
-           'color', 'halftone', 'scan_proto']
+           'color', 'halftone', 'scan_proto', 'scan_page']
   test(t, executable('test_' + t, 'tests/test_' + t + '.c',
     include_directories: test_inc,
     dependencies: libbrj_dep))
