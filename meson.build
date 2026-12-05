@@ -41,6 +41,7 @@ brother_j470 = executable('brother-j470',
   'src/main.c',
   'src/driver.c',
   'src/devlock.c',
+  'src/escl.c',
   'src/system.c',
   c_args: ['-DVERSION="' + meson.project_version() + '"'],
   dependencies: [libbrj_dep, pappl_dep, threads_dep],
@@ -73,6 +74,11 @@ endforeach
 test('devlock', executable('test_devlock', 'tests/test_devlock.c', 'src/devlock.c',
   include_directories: [test_inc, include_directories('src')],
   dependencies: threads_dep))
+
+test('escl_core', executable('test_escl_core', 'tests/test_escl_core.c',
+  'src/escl.c', 'src/devlock.c',
+  include_directories: [test_inc, include_directories('src')],
+  dependencies: [libbrj_dep, threads_dep]))
 
 brj = executable('brj', 'src/brj.c', dependencies: libbrj_dep, install: true)
 
