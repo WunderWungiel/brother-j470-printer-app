@@ -4,6 +4,7 @@
 #include "test.h"
 
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -94,6 +95,71 @@ TEST(net_roundtrip) {
   ASSERT_TRUE(memcmp(k.got, data, N) == 0);
   free(k.got);
   free(data);
+}
+
+// --- brj_net_read_some ---
+
+typedef struct {
+  int lfd;
+  int hold_ms; // keep the connection open (silent) this long, then close
+} peer_t;
+
+static void *peer_main(void *arg) {
+  peer_t *p = arg;
+  int c = accept(p->lfd, NULL, NULL);
+  if (c < 0)
+    return NULL;
+  struct timespec ts = {p->hold_ms / 1000, (long)(p->hold_ms % 1000) * 1000000L};
+  nanosleep(&ts, NULL);
+  close(c);
+  return NULL;
+}
+
+static bool flag_set(void *ctx) { return *(volatile bool *)ctx; }
+
+static void read_some_case(int hold_ms, int timeout_ms, bool cancel, ssize_t want_r,
+                           int want_errno, double max_s) {
+  peer_t p = {0, hold_ms};
+  int port;
+  p.lfd = listen_any(&port);
+  pthread_t th;
+  pthread_create(&th, NULL, peer_main, &p);
+  int fd = brj_net_connect("127.0.0.1", port, 5000);
+  ASSERT_TRUE(fd >= 0);
+  volatile bool flag = cancel;
+  unsigned char buf[16];
+  double t0 = now_s();
+  errno = 0;
+  ssize_t r = brj_net_read_some(fd, buf, sizeof buf, timeout_ms, flag_set, (void *)&flag);
+  int e = errno;
+  double dt = now_s() - t0;
+  close(fd);
+  pthread_join(th, NULL);
+  close(p.lfd);
+  ASSERT_EQ_INT(r, want_r);
+  if (want_r < 0)
+    ASSERT_EQ_INT(e, want_errno);
+  ASSERT_TRUE(dt < max_s);
+}
+
+TEST(net_read_some_eof) { read_some_case(0, 5000, false, 0, 0, 2.0); }
+TEST(net_read_some_timeout) { read_some_case(1500, 300, false, -1, ETIMEDOUT, 1.0); }
+TEST(net_read_some_cancel) { read_some_case(1500, 5000, true, -1, ECANCELED, 0.5); }
+
+TEST(net_read_some_data) {
+  int port;
+  int lfd = listen_any(&port);
+  int fd = brj_net_connect("127.0.0.1", port, 5000);
+  ASSERT_TRUE(fd >= 0);
+  int c = accept(lfd, NULL, NULL);
+  ASSERT_TRUE(write(c, "hello", 5) == 5);
+  unsigned char buf[16];
+  ssize_t r = brj_net_read_some(fd, buf, sizeof buf, 2000, NULL, NULL);
+  ASSERT_EQ_INT(r, 5);
+  ASSERT_TRUE(memcmp(buf, "hello", 5) == 0);
+  close(c);
+  close(fd);
+  close(lfd);
 }
 
 RUN_TESTS()

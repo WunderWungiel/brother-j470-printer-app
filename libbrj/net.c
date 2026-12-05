@@ -10,7 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define WAIT_SLICE_MS 250 // how often a blocked write checks for a cancel
+#define WAIT_SLICE_MS 250 // how often a blocked read or write checks for a cancel
 
 static long long now_ms(void) {
   struct timespec ts;
@@ -128,4 +128,30 @@ bool brj_net_write_all(int fd, const void *buf, size_t len, int timeout_ms,
     return false;
   }
   return true;
+}
+
+ssize_t brj_net_read_some(int fd, void *buf, size_t cap, int timeout_ms,
+                          bool (*canceled)(void *ctx), void *ctx) {
+  long long deadline = now_ms() + timeout_ms;
+  for (;;) {
+    ssize_t n = recv(fd, buf, cap, MSG_DONTWAIT);
+    if (n >= 0)
+      return n;
+    if (errno == EINTR)
+      continue;
+    if (errno != EAGAIN && errno != EWOULDBLOCK)
+      return -1;
+    if (canceled && canceled(ctx)) {
+      errno = ECANCELED;
+      return -1;
+    }
+    long long now = now_ms();
+    if (now >= deadline) {
+      errno = ETIMEDOUT;
+      return -1;
+    }
+    long long until = now + WAIT_SLICE_MS < deadline ? now + WAIT_SLICE_MS : deadline;
+    if (wait_fd(fd, POLLIN, until) < 0)
+      return -1;
+  }
 }

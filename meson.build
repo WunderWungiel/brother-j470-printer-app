@@ -23,6 +23,7 @@ libbrj = static_library('brj',
   'libbrj/hbp_job.c',
   'libbrj/scan_proto.c',
   'libbrj/scan_page.c',
+  'libbrj/scan.c',
   include_directories: libbrj_inc,
   dependencies: [cups_dep, m_dep, jpeg_dep, png_dep])
 libbrj_dep = declare_dependency(
@@ -59,7 +60,7 @@ test('hbp_writer', executable('test_hbp_writer', 'tests/test_hbp_writer.c',
   dependencies: libbrj_dep), timeout: 120)
 
 threads_dep = dependency('threads')
-foreach t : ['net', 'hbp_job']
+foreach t : ['net', 'hbp_job', 'scan']
   test(t, executable('test_' + t, 'tests/test_' + t + '.c',
     include_directories: test_inc,
     dependencies: [libbrj_dep, threads_dep]), timeout: 120)

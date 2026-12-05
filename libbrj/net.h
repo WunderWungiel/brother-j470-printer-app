@@ -4,6 +4,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <sys/types.h>
 
 // Connects to host:port, trying every address the name resolves to, each
 // within timeout_ms. Returns a connected, non-blocking socket, or -1 with
@@ -16,5 +17,12 @@ int brj_net_connect(const char *host, int port, int timeout_ms);
 // ECANCELED. false with errno set on any error. Never raises SIGPIPE.
 bool brj_net_write_all(int fd, const void *buf, size_t len, int timeout_ms,
                        bool (*canceled)(void *ctx), void *ctx);
+
+// Reads what is there (at most cap bytes), waiting up to timeout_ms for data.
+// While waiting, canceled(ctx) (may be NULL) is polled about every 250 ms.
+// Returns bytes read (>= 1), 0 on orderly close, -1 with errno (ETIMEDOUT,
+// ECANCELED, other).
+ssize_t brj_net_read_some(int fd, void *buf, size_t cap, int timeout_ms,
+                          bool (*canceled)(void *ctx), void *ctx);
 
 #endif
