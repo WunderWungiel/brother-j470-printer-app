@@ -39,15 +39,16 @@ Prior art and how it compares: `prior-art.md`.
 | `Q` | capability query | none |
 | `I` | lease: "what would you give me at this resolution and mode?" | `R`, `M` |
 | `D` | ADF probe | bare `ADF` |
-| `X` | start scan | `R M C J B N A S P G L` (always in this order) |
+| `X` | start scan | `R M C J B N A S P G L` (always in this order; no `J` for Grey, Line-art, ERRDIF) |
+| `R` | cancel, sent after `X` while data flows | none: exactly `1b 52`, **no LF, no 0x80** (§6) |
 
 ### Fields of `X` (and `I`)
 
 | Field | Values seen | Meaning |
 |---|---|---|
-| `R` | `100,100`, `300,300`, `600,600` | x,y dpi |
-| `M` | `CGRAY` / `GRAY64` / `TEXT` | Colour 24-bit / Grey 8-bit / Line-art 1-bit |
-| `C` | `JPEG` (Colour), `RLENGTH` (Grey, Line-art) | data encoding. brscan4 never sends `NONE` (**unverified** whether the device accepts it) |
+| `R` | `100,100` `150,150` `200,200` `300,300` `400,400` `600,600` `1200,1200`, and `600,1200` (Grey at 1200, §3) | x,y dpi: the lease's values, not the user's |
+| `M` | `CGRAY` / `GRAY64` / `TEXT` / `ERRDIF` | Colour 24-bit / Grey 8-bit / Line-art 1-bit / dithered grey 1-bit |
+| `C` | `JPEG` (Colour), `RLENGTH` (Grey, Line-art, ERRDIF) | data encoding. brscan4 never sends `NONE` (**unverified** whether the device accepts it) |
 | `J` | `MID` | always `MID`, meaning unknown (JPEG quality?) |
 | `B`, `N` | `50` | brightness and contrast, 0–100, 50 = neutral. brscan4 sends `B`/`N` even for Colour, where its UI greys them out |
 | `A` | `x1,y1,x2,y2` | scan area in device pixels at `R` (see §5) |
@@ -59,8 +60,11 @@ brscan4's SANE mode names map to `M` as follows:
 - "True Gray" → `GRAY64`;
 - "Black & White" → `TEXT`.
 
-The fourth mode, "Gray[Error Diffusion]", was not captured. It is probably
-`ERRDIF` (**unverified**).
+- "Gray[Error Diffusion]" → `ERRDIF` (verified, fb-errdif-300-sub). It
+  is sent with `C=RLENGTH` and no `J`. The rows are 1-bit, `ceil(width/8)`
+  bytes, PackBits-coded like Line-art, 1 = black. The device dithers:
+  the decoded rows are byte-identical to brscan4's PBM. Phase 3 does not
+  offer this mode; it is recorded only.
 
 ## 3. Replies (device → client)
 
@@ -91,20 +95,36 @@ That is the opposite of what mfc-j430w claims. Values observed:
 |---|---|---|---|---|---|
 | 100 | 2 | 213 | 842 | 295 | 1161 |
 | 300 | 2 | 213 | 2527 | 295 | 3484 |
+| 150 | 2 | 213 | 1263 | 295 | 1742 |
+| 200 | 2 | 213 | 1685 | 295 | 2322 |
+| 400 | 2 | 213 | 3370 | 295 | 4645 |
 | 600 | 2 | 213 | 5055 | 295 | 6968 |
+| 1200 (Colour, Line-art) | 2 | 213 | 10110 | 295 | 13937 |
+| 1200 (Grey) | 2 | 213 | **5055** (xdpi **600**) | 295 | 13937 |
 | 300, ADF loaded | 1 | 213 | 2527 | **0** | **0** |
 
 - When the ADF is loaded, the page length is unknown, so the height comes
   back as 0. brscan4 then requests legal length (355.6 mm) and the device
   sends however much paper there is (§4.3).
-- The lease mode doesn't change the numbers.
+- The lease mode doesn't change the numbers, with one exception: Grey at
+  1200 dpi leases **600×1200** (`xdpi` 600). brscan4 then sends `R=600,1200`
+  and widens the 600-dpi rows to 1200 itself, by interpolation (not pixel
+  repetition).
 
 ### `D` (ADF probe) reply
 
-- One byte. `0xC2` is the reply when the ADF is empty.
-- brscan4 sends `D ADF` only when the source is FlatBed, presumably to warn
-  if paper is in the feeder. No capture had it loaded at that moment, so the
-  "paper present" reply is **unverified**.
+- One byte: `0xC2` when the ADF is empty, `0x80` when it holds paper
+  (both verified; the latter in fb-adf-loaded).
+- brscan4 sends `D ADF` when the source is FlatBed, and also when the lease
+  says `adf=1`. It is never sent when the source is ADF.
+- With paper in the feeder and FlatBed asked (fb-adf-loaded): the lease
+  says `adf=1`, height 0; brscan4 sends `D ADF` (reply `0x80`) and then an
+  `X` whose area is **shifted** in x: the 50×50 mm box at 20,20 mm, which is
+  `208,211,800,801` @300 on the glass, became `1059,211,1651,801`. The
+  device **fed the page** and scanned that box of it (the owner checked the
+  image against the paper). One capture only, so the x shift (+851 px @300)
+  has no derived rule (**unverified** beyond this case). Our client never
+  sends a flatbed sub-area while `adf=1`, so it does not need the rule.
 
 ### Device capabilities (this unit)
 
@@ -112,8 +132,23 @@ That is the opposite of what mfc-j430w claims. Values observed:
 |---|---|---|
 | Max width | 213 mm. brscan4 caps the request at 2480 px @300 (210 mm, aligned to 16 px) | same |
 | Max height | 295 mm (3484 px @300) | unbounded by the lease. brscan4 asks for 355.6 mm (legal) |
-| Resolutions captured | 100, 300, 600 | 300 |
+| Resolutions captured | 100 150 200 300 400 600 1200 | 300 |
 | Resolutions brscan4 offers | 100 150 200 300 400 600 1200 2400 4800 9600 (above 1200 is probably interpolated by the host, **unverified**) | |
+
+### Native resolutions
+
+A dpi is native when the lease echoes it in both axes and the image comes
+back exactly the `A` extent (`test_resolution_leases`).
+
+- **100, 150, 200, 300, 400, 600**: native in every mode (verified at 300
+  for Colour, Grey and Line-art; at 150, 200 and 400 for Colour; 100 and 600
+  from the Phase 2 matrix in all three modes).
+- **1200**: native for Colour and Line-art only. Grey at 1200 is 600×1200
+  (§3 lease).
+- Never above 1200: those are host-side interpolation in brscan4.
+
+The square list that is native in every mode is therefore
+**100, 150, 200, 300, 400, 600**. That is the list our scan caps use.
 
 ## 4. Image data
 
@@ -166,6 +201,14 @@ The decoded row length:
 - Line-art: `ceil(width/8)` bytes, MSB first, **1 = black**. That is the
   same bit sense as PBM `P4`, so rows can be written out as they are.
 
+**ADF** (adf-grey-300, adf-lineart-300, two A4 pages each): the `X` asks
+for `A=0,0,2480,4175` (legal), and the device sends only the paper's rows,
+3563–3571 per page (≈302 mm), then `0x82`. The page number in the `0x82`
+header counts up (1, 2), and one `0x80` ends the batch. brscan4 pads each
+page to 4175 rows with white. So for RLENGTH, as for JPEG (§4.3), rows
+**stop at the paper's end**; nothing marks the short page except the
+early `0x82`.
+
 Rows short of the request: on full-page flatbed scans at 100 and 300 dpi,
 the device sends fewer rows than requested (1155/1161 at 100 dpi, 3475/3484
 at 300 dpi). At 600 dpi and on sub-areas it sends exactly the requested
@@ -189,20 +232,39 @@ must do the same to produce an image of the requested size.
 
 ## 5. Scan area (`A`)
 
-brscan4 turns the user's mm area into device pixels at `R` like this:
+brscan4 turns the user's mm area into device pixels at `R` like this.
 
-- x1 and x2 are aligned to multiples of 16 px. The full width is 2480 px
-  @300 rather than the lease's 2527.
-- The origin is shifted by about **−2.4 mm in x and −2.1 mm in y**. Asking
-  for a box at (20 mm, 20 mm) sends x1/y1 = 208/211 @300 (17.6/17.9 mm).
-  The device's coordinate origin therefore sits a couple of millimetres
-  outside the visible glass corner.
-- The extent is kept: a 50×50 mm box gives 592×590 px @300.
+**Area rule** (checked against every sub-area capture at 100, 150, 200,
+300, 400, 600 and 1200 dpi, and the 600×1200 Grey case):
+
+- origin offset `o = dpi/12` px in each axis (25 px @300, 1/12 in ≈
+  2.12 mm), using that axis's dpi;
+- `x = round16(mm·dpi/25.4 − o)`, where round16 is the nearest multiple of
+  16, ties up;
+- `y = floor(mm·dpi/25.4 − o)`;
+- full width = `round16(210 mm·dpi/25.4)`: 832, 2480, 4960 @100/300/600.
+  The lease's 213 mm (2527 px @300) is never asked for.
+- full height: flatbed = the lease's `h_px`; ADF = `floor(355.6 mm·dpi/25.4 − o)`,
+  4175 @300 (the lease height is 0 when the feeder is loaded).
+
+All 28 x values fit. Of the 14 y values, 13 fit. The exception is y1 at
+1200 dpi: 845 against the rule's 844 (844.88 before flooring). That is one
+pixel, 0.02 mm, at a dpi our caps do not offer.
+
+The plan's earlier fit used an x offset of 28 px @300. That fits 100, 300
+and 600 but not 400 (288 against 272) or 1200 (848 against 832); `dpi/12`
+fits all of them.
+
+The extent is kept: a 50×50 mm box gives 592×590 px @300.
 
 | Request (mm) | 100 dpi | 300 dpi | 600 dpi |
 |---|---|---|---|
 | full | `0,0,832,1161` | `0,0,2480,3484` | `0,0,4960,6968` |
 | 50×50 at 20,20 | `64,70,272,267` | `208,211,800,801` | `416,422,1600,1603` |
+
+| 50×50 at 20,20 | 150 dpi | 200 dpi | 400 dpi | 1200 dpi | Grey 1200 (600×1200) |
+|---|---|---|---|---|---|
+| `A` | `112,105,400,400` | `144,140,528,534` | `288,281,1072,1069` | `848,845,3200,3207` | `416,845,1600,3207` |
 
 The image comes back exactly `x2−x1` × `y2−y1` (RLENGTH may be short at the
 bottom, §4.2).
@@ -215,8 +277,9 @@ connect ──► S: "+OK 200\r\n"  (or "-NG 401": busy, close, retry later)
    ├─ (conn 1)  C: ESC Q        S: 30-byte caps (0xC1…)          close
    │
    └─ (conn 2)  C: ESC I R,M    S: lease
-                [flatbed only] C: ESC D ADF   S: 0xC2 (ADF empty)
+                [FlatBed, or adf=1] C: ESC D ADF   S: 0xC2 (empty) | 0x80 (paper)
                 C: ESC X …      S: { chunk }* 0x82  [ { chunk }* 0x82 … ]  0x80
+                   └─ C: ESC R (1b 52)   S: rest of the chunk in flight, 0x83
                 close
 ```
 
@@ -228,26 +291,53 @@ connect ──► S: "+OK 200\r\n"  (or "-NG 401": busy, close, retry later)
 - So a client that wants "ADF only" must check `adf` in the lease itself and
   fail with "feeder empty".
 
+**One connection at a time** (busy-a/busy-b, verified). While one client's
+connection is open, every other connect is greeted with exactly
+`2d 4e 47 20 34 30 31 0d 0a` (`-NG 401\r\n`). The device does not queue:
+brscan4 closed, retried about 6 times 0.3–1 s apart, then failed
+(`scanimage` rc 1, "open of device failed: Invalid argument").
+
+**Cancel** (cancel-fb-600, SIGINT 25 s into a 600 dpi Colour scan, mid-JPEG):
+
+- brscan4 sends `ESC R`: exactly `1b 52`, no LF and no 0x80.
+- The device finishes the chunk in flight, then sends one byte, `0x83`.
+  No `0x82` and no `0x80` follow.
+- The socket closed about 3 s later (brscan4 itself crashed, rc 139, so who
+  closed first is not shown).
+- A scan started right after (after-cancel) got `+OK 200` on both
+  connections and ran normally: a cancelled session leaves no busy state.
+- Cancelling before `X` sends nothing: brscan4 just closes (a 4 s try).
+
+**Timing** (matters for client timeouts): the greeting arrives about
+1.05–1.1 s after connect, and brscan4 waits about 1.1 s more before `I`.
+At 600 dpi Colour the first image chunk comes about 9 s after `X`, and the
+last about 30 s after that.
+
 ## 7. Errors and status codes
 
 | Where | Value | Meaning |
 |---|---|---|
 | greeting | `+OK 200` | ready (observed) |
-| greeting | `-NG 401` | busy (prior art; **unverified**) |
+| greeting | `-NG 401\r\n` | busy: another connection is open (verified, §6) |
+| after `X` | `0x83` | cancel acknowledged, after `ESC R` (verified, §6) |
 | lease byte 0 | `0x00` | OK (only value observed) |
 | `D ADF` reply | `0xC2` | ADF empty (observed) |
+| `D ADF` reply | `0x80` | ADF holds paper (observed) |
 | scanimage | "Document feeder out of documents" | local brscan4 status after the last ADF page; nothing on the wire |
 
-Not yet observed: a cover opened mid-scan, a paper jam, cancel (`ESC R` in
-prior art) and a non-zero lease status. Capture these in Phase 3 when
+Not yet observed: a cover opened mid-scan, a paper jam and a non-zero lease
+status. Capture these in Phase 3 when
 writing the client, with `tools/rig/scan/capture.sh <case> …`.
 
 ## 8. Tooling
 
 - `tools/rig/scan/capture.sh <case> <scanimage args…>` runs one capture in
   the `brj-rig-scan` container (brscan4 + tcpdump, host network).
-- `tools/rig/scan/capture-matrix.sh [flatbed|adf|adf-empty]` runs the
-  matrices above.
+- `tools/rig/scan/capture.sh --interrupt-after SECONDS <case> …` sends
+  SIGINT to scanimage after SECONDS (the cancel case).
+- `tools/rig/scan/capture-matrix.sh [flatbed|adf|adf-empty|res|errdif|adf-rle|fb-adf-loaded|cancel|busy]`
+  runs the matrices above. The header of the script says what to load for
+  each set.
 - `tools/scandump.py <case.pcap> [--image out.pnm]` dumps the dialogue and
   rebuilds the pages.
 - `tools/pcap.py` is a stdlib pcap reader with TCP reassembly.

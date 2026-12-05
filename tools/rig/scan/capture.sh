@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Capture one scan case through Brother's brscan4 in the brj-rig-scan container.
-#   capture.sh <case> <scanimage args...>
+#   capture.sh [--interrupt-after SECONDS] <case> <scanimage args...>
 #   e.g. capture.sh fb-colour-300 --mode '24bit Color[Fast]' --resolution 300
+# --interrupt-after sends SIGINT to scanimage after SECONDS (cancel capture).
 # Output: fixtures/private/scan/<case>.{pcap,pnm,log}  (gitignored)
 # The container has no mDNS, so the host resolves the name and pins it.
 set -euo pipefail

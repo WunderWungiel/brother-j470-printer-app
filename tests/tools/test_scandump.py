@@ -24,6 +24,22 @@ CAPS = os.path.join(ROOT, "fixtures", "private", "scan")
 HAVE_CAPS = os.path.isdir(CAPS)
 CASE_RE = re.compile(r"^fb-(colour|grey|lineart)-(\d+)(-sub)?$")
 MODE_CODE = {"colour": "CGRAY", "grey": "GRAY64", "lineart": "TEXT"}
+# Requests the device does not serve at the asked dpi: case -> leased (x, y).
+# brscan4 then widens the image itself (interpolating, not repeating pixels).
+LEASE_DIFFERS = {"fb-grey-1200-sub": (600, 1200)}
+
+
+def cap(case):
+    return os.path.join(CAPS, case + ".pcap")
+
+
+def have(*cases):
+    return all(os.path.exists(cap(c)) for c in cases)
+
+
+def widen(px, w, k):
+    """Repeat every pixel of a w-wide grey image k times horizontally."""
+    return bytes(b for i in range(0, len(px), w) for b in px[i:i + w] for _ in range(k))
 
 
 def flatbed_cases():
@@ -94,7 +110,8 @@ class TestRequests(unittest.TestCase):
 @unittest.skipUnless(HAVE_CAPS, "fixtures/private/scan absent (run tools/rig/scan/capture-matrix.sh)")
 class TestFlatbed(unittest.TestCase):
     def test_have_full_matrix(self):
-        self.assertEqual(len(flatbed_cases()), 18)
+        # 18 from the Phase 2 matrix, 6 from the `res` set
+        self.assertEqual(len(flatbed_cases()), 24)
 
     def test_reconstruct_matches_scanimage(self):
         for case, mode, dpi, sub in flatbed_cases():
@@ -104,6 +121,12 @@ class TestFlatbed(unittest.TestCase):
                 with open(os.path.join(CAPS, case + ".pnm"), "rb") as f:
                     rk, rw, rh, rpx = read_pnm(f.read())
                 k, w, h, px = read_pnm(scandump.page_to_pnm(s.pages[0]))
+                if case in LEASE_DIFFERS:
+                    # brscan4 widened a half-width grey image
+                    k2 = dpi // LEASE_DIFFERS[case][0]
+                    self.assertEqual((k, w * k2, h), (rk, rw, rh))
+                    self.assertGreaterEqual(psnr(widen(px, w, k2), rpx, 1), 30.0)
+                    continue
                 self.assertEqual((k, w, h), (rk, rw, rh))
                 if mode == "colour":
                     if s.pages[0].encoding == "JPEG" and not shutil.which("djpeg"):
@@ -120,22 +143,124 @@ class TestFlatbed(unittest.TestCase):
                 x = [r for r in s.requests if r.type == "X"]
                 self.assertEqual(len(x), 1)
                 f = x[0].fields
-                self.assertEqual(f["R"], f"{dpi},{dpi}")
+                xdpi, ydpi = LEASE_DIFFERS.get(case, (dpi, dpi))
+                self.assertEqual(f["R"], f"{xdpi},{ydpi}")
                 self.assertEqual(f["M"], MODE_CODE[mode])
                 a = [int(v) for v in f["A"].split(",")]
-                px = lambda mm: mm * dpi / 25.4  # noqa: E731
+                px = lambda mm: mm * ydpi / 25.4  # noqa: E731
+                pxx = lambda mm: mm * xdpi / 25.4  # noqa: E731
                 # brscan4 aligns x to 16 px and shifts the origin by ~2.4 mm (x)
                 # and ~2.1 mm (y) into device coordinates (see scan.md).
                 self.assertEqual((a[0] % 16, a[2] % 16), (0, 0), f"A={a}")
                 if sub:
                     # asked: 50x50 mm box at 20,20 mm
-                    self.assertLessEqual(abs((a[2] - a[0]) - px(50)), 16, f"A={a}")
+                    self.assertLessEqual(abs((a[2] - a[0]) - pxx(50)), 16, f"A={a}")
                     self.assertLessEqual(abs((a[3] - a[1]) - px(50)), 2, f"A={a}")
-                    self.assertLessEqual(abs(a[0] - px(20)), px(4), f"A={a}")
+                    self.assertLessEqual(abs(a[0] - pxx(20)), pxx(4), f"A={a}")
                     self.assertLessEqual(abs(a[1] - px(20)), px(3), f"A={a}")
                 else:
                     self.assertEqual(a[:2], [0, 0])
                     self.assertGreater(a[2], 200 * dpi / 25.4)  # wider than 200 mm
+
+
+RES_CASES = ["fb-colour-150-sub", "fb-colour-200-sub", "fb-colour-400-sub",
+             "fb-colour-1200-sub", "fb-grey-1200-sub", "fb-lineart-1200-sub"]
+
+
+@unittest.skipUnless(have(*RES_CASES), "res captures absent (capture-matrix.sh res)")
+class TestResolutions(unittest.TestCase):
+    def test_resolution_leases(self):
+        for case in RES_CASES:
+            with self.subTest(case=case):
+                dpi = int(case.split("-")[2])
+                s = scandump.decode(cap(case))
+                x, = [r for r in s.requests if r.type == "X"]
+                want = LEASE_DIFFERS.get(case, (dpi, dpi))
+                self.assertEqual((s.lease["xdpi"], s.lease["ydpi"]), want)
+                self.assertEqual(x.fields["R"], "%d,%d" % want)
+                a = [int(v) for v in x.fields["A"].split(",")]
+                pg, = s.pages
+                if pg.encoding == "JPEG" and not shutil.which("djpeg"):
+                    self.skipTest("djpeg not installed")
+                _, w, h, _ = read_pnm(scandump.page_to_pnm(pg))
+                self.assertEqual((w, h), (a[2] - a[0], a[3] - a[1]))
+
+
+@unittest.skipUnless(have("adf-grey-300", "adf-lineart-300"),
+                     "ADF RLENGTH captures absent (capture-matrix.sh adf-rle)")
+class TestAdfRlength(unittest.TestCase):
+    def test_adf_rlength_pages(self):
+        for case in ("adf-grey-300", "adf-lineart-300"):
+            with self.subTest(case=case):
+                s = scandump.decode(cap(case))
+                self.assertEqual([p.number for p in s.pages], [1, 2])
+                x, = [r for r in s.requests if r.type == "X"]
+                a = [int(v) for v in x.fields["A"].split(",")]
+                for pg in s.pages:
+                    # rows stop at the paper's end (~297 mm), short of the asked height
+                    self.assertLess(len(pg.rows), a[3] - a[1])
+                    self.assertGreater(len(pg.rows), 290 * 300 / 25.4)
+                    self.assertEqual(int.from_bytes(pg.end_header[3:5], "little"), pg.number)
+                    with open(os.path.join(CAPS, f"{case}-p{pg.number}.pnm"), "rb") as f:
+                        ref = read_pnm(f.read())
+                    self.assertEqual(read_pnm(scandump.page_to_pnm(pg)), ref)
+
+    def test_rlength_payload_counted(self):
+        s = scandump.decode(cap("adf-grey-300"))
+        for pg in s.pages:
+            self.assertEqual(pg.payload_bytes, sum(c[6] for c in pg.chunks))
+            self.assertGreater(pg.payload_bytes, 0)
+
+
+@unittest.skipUnless(have("fb-adf-loaded"), "fb-adf-loaded capture absent")
+class TestFlatbedFeederLoaded(unittest.TestCase):
+    def test_device_switches_to_feeder(self):
+        s = scandump.decode(cap("fb-adf-loaded"))
+        self.assertEqual(s.lease["adf"], 1)
+        d, = [r for r in s.requests if r.type == "D"]
+        self.assertEqual(d.args, ["ADF"])
+        self.assertIn(("s", "reply 80"), s.connections[-1])
+        self.assertEqual(len(s.pages), 1)
+
+
+@unittest.skipUnless(have("fb-errdif-300-sub"), "errdif capture absent")
+class TestErrdif(unittest.TestCase):
+    def test_errdif_is_1bit_rlength(self):
+        s = scandump.decode(cap("fb-errdif-300-sub"))
+        x, = [r for r in s.requests if r.type == "X"]
+        self.assertEqual((x.fields["M"], x.fields["C"]), ("ERRDIF", "RLENGTH"))
+        self.assertNotIn("J", x.fields)
+        pg, = s.pages
+        self.assertEqual({len(r) for r in pg.rows}, {(pg.width + 7) // 8})
+
+
+@unittest.skipUnless(have("cancel-fb-600", "after-cancel"), "cancel captures absent")
+class TestCancel(unittest.TestCase):
+    def test_cancel_dialogue(self):
+        s = scandump.decode(cap("cancel-fb-600"))
+        self.assertEqual(s.after_x, b"\x1bR")   # ESC R, no LF, no 0x80
+        self.assertIn(("s", "reply 83"), s.connections[-1])
+
+    def test_chunk_in_flight_stays_on_its_page(self):
+        # the device finishes the chunk in flight after ESC R: same page, no page end
+        s = scandump.decode(cap("cancel-fb-600"))
+        pg, = s.pages
+        self.assertIsNone(pg.end_header)
+
+    def test_scan_right_after_cancel(self):
+        s = scandump.decode(cap("after-cancel"))
+        self.assertEqual(s.status, ["+OK 200", "+OK 200"])
+        self.assertEqual(len(s.pages), 1)
+
+
+@unittest.skipUnless(have("busy-b"), "busy captures absent (capture-matrix.sh busy)")
+class TestBusy(unittest.TestCase):
+    def test_busy_greeting(self):
+        # The device serves one connection at a time and never queues:
+        # a second client is greeted -NG 401 and brscan4 gives up.
+        s = scandump.decode(cap("busy-b"))
+        self.assertIn(b"-NG 401\r\n", s.greetings)
+        self.assertIn(b"+OK 200\r\n", s.greetings)   # busy-a's own connections
 
 
 @unittest.skipUnless(os.path.exists(os.path.join(CAPS, "adf-colour-300.pcap")),

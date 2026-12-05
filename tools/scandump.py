@@ -54,7 +54,9 @@ class Page:
         self.data = bytearray()
         self.rows = []         # decoded rows (RLENGTH pages)
         self.chunks = []       # header tuples, for the dump
+        self.payload_bytes = 0  # chunk payload bytes received, any encoding
         self.end_header = None
+        self.x_req = None      # the X request this page answers
 
 
 class Session:
@@ -65,6 +67,8 @@ class Session:
         self.query_reply = None
         self.lease = None      # parsed I reply
         self.pages = []
+        self.greetings = []    # raw greeting line of every connection
+        self.after_x = b""     # client bytes after an X request that are not a request (ESC R = cancel)
 
 
 def unpackbits(src):
@@ -92,6 +96,10 @@ def parse_requests(buf):
     while p < len(buf):
         if buf[p] != 0x1B:
             raise ScanError(f"client byte {buf[p]:#x} at {p}: expected ESC")
+        if buf[p:p + 2] == b"\x1bR":   # cancel: 2 bytes, no LF, no 0x80
+            out.append(Request("R", {}, [], b"\x1bR"))
+            p += 2
+            continue
         q = buf.index(b"\x80", p)
         body = buf[p + 1:q].decode("ascii")
         lines = body.split("\n")
@@ -122,7 +130,10 @@ def parse_lease(reply):
 
 def _parse_chunks(sess, buf, p, x_req):
     """Consume image chunks from buf[p:]; return new p. Stops at session end or data end."""
-    page = None
+    # A client byte (ESC R) can split the server data mid-page: carry on the
+    # page this X request left open.
+    last = sess.pages[-1] if sess.pages else None
+    page = last if last and last.x_req is x_req and last.end_header is None else None
     while p < len(buf):
         hid = buf[p]
         if hid == SESSION_END and p + 1 == len(buf):
@@ -137,6 +148,7 @@ def _parse_chunks(sess, buf, p, x_req):
                 page = _page(sess, num, x_req)
             page.chunks.append(h)
             payload = buf[p + 12:p + 12 + n]
+            page.payload_bytes += len(payload)
             if hid == CHUNK_ROW:
                 page.rows.append(unpackbits(payload))
             elif hid == CHUNK_RAW_ROW:
@@ -160,6 +172,7 @@ def _parse_chunks(sess, buf, p, x_req):
 
 def _page(sess, num, x_req):
     pg = Page(num)
+    pg.x_req = x_req
     f = x_req.fields if x_req else {}
     pg.encoding = f.get("C")
     pg.mode = f.get("M")
@@ -183,12 +196,16 @@ def decode(path):
                 reqs = parse_requests(data)
                 for r in reqs:
                     dialogue.append(("c", r))
+                    if r.type == "R":
+                        sess.after_x += r.raw
                 sess.requests.extend(reqs)
-                last = reqs[-1] if reqs else last
+                if reqs and reqs[-1].type != "R":
+                    last = reqs[-1]
                 continue
             p = 0
             if last is None:  # greeting
                 end = data.index(b"\n") + 1 if b"\n" in data else len(data)
+                sess.greetings.append(bytes(data[:end]))
                 line = data[:end].decode("ascii", "replace").strip()
                 sess.status.append(line)
                 dialogue.append(("s", f"status {line!r}"))
@@ -280,7 +297,7 @@ def main(argv):
     for pg in s.pages:
         got = f" ({len(pg.rows)} rows sent)" if pg.rows else ""
         print(f"page {pg.number}: {pg.mode} {pg.encoding} {pg.dpi} {pg.width}x{pg.height}{got} "
-              f"{len(pg.chunks)} chunks {len(pg.data)} bytes end={pg.end_header and pg.end_header.hex(' ')}")
+              f"{len(pg.chunks)} chunks {pg.payload_bytes} bytes end={pg.end_header and pg.end_header.hex(' ')}")
     if a.image:
         base, ext = os.path.splitext(a.image)
         for pg in s.pages:
