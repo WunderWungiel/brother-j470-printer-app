@@ -1,6 +1,6 @@
 # MFC-J470DW Printer Application — Phase 3 Implementation Plan (scan core)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** `libbrj` scans from the MFC-J470DW over TCP 54921 with no Brother
 code. It covers flatbed and ADF, in colour, grey and line-art, at the
@@ -182,12 +182,12 @@ owner is asked before each set and told what to load.
 | `cancel` | `cancel-fb-600`: colour 600 full, SIGINT after 4 s; then `after-cancel`: colour 100 sub, right away | page on glass |
 | `busy` | `busy-a`: colour 600 full, in the background; `busy-b`: colour 100 sub, 1 s later | page on glass |
 
-- [ ] **Step 1:** Add an optional leading `--interrupt-after SECONDS`
+- [x] **Step 1:** Add an optional leading `--interrupt-after SECONDS`
   argument to `capture.sh`, passed to `entry.sh`. `entry.sh` then sends
   SIGINT to scanimage after that many seconds. Add the sets above.
   Run each set with the owner. Expected: every case has a non-empty
   `.pcap`, and `.log` ends with `scanimage rc=`.
-- [ ] **Step 2:** Add tests to `tests/tools/test_scandump.py` (skip when a
+- [x] **Step 2:** Add tests to `tests/tools/test_scandump.py` (skip when a
   capture is absent):
   - `test_resolution_leases`: for every `res` case, the lease's
     `xdpi,ydpi` equals the requested dpi, or the test records that it
@@ -202,10 +202,10 @@ owner is asked before each set and told what to load.
 
   Run: `python3 -I -m unittest discover tests/tools -v`. Expected: the new
   tests FAIL until scandump handles them.
-- [ ] **Step 3:** Extend `scandump.py` until all tests pass. This includes
+- [x] **Step 3:** Extend `scandump.py` until all tests pass. This includes
   `Session.after_x`, client bytes after the `X` request, and a 1-byte
   non-chunk reply after `X`.
-- [ ] **Step 4:** Write the facts into `scan.md`:
+- [x] **Step 4:** Write the facts into `scan.md`:
   - **§3 Native resolutions.** A dpi is native when the lease echoes it
     and the image has the `A` size. Never list above 1200.
   - **§4.2 ADF RLENGTH.** Say whether rows stop at the paper's end.
@@ -219,7 +219,7 @@ owner is asked before each set and told what to load.
     lists colour, grey and line-art).
 
   Mark each fact verified, or **unverified** if a capture failed.
-- [ ] **Step 5:** Commit:
+- [x] **Step 5:** Commit:
   `git add tools/rig/scan tools/scandump.py tests/tools/test_scandump.py docs/protocol/scan.md && git commit -m "recon: scan resolutions, ADF RLENGTH, cancel, busy captures"`
 
 ### Task 2: Scan model data and area conversion
@@ -258,7 +258,7 @@ bool brj_scan_area_to_px(const brj_scan_caps_t *c, int dpi, const brj_scan_area_
                          int max_h_px, brj_scan_px_area_t *out, char *err, size_t errlen);
 ```
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - In `test_model.c`, `model_scan_caps`: `max_width == 21000`, the
     origin is 28/25, `resolutions` equals the `scan.md` §3 list, and
     `brj_scan_caps_has_dpi(c, 300)` is true while 
@@ -280,16 +280,16 @@ bool brj_scan_area_to_px(const brj_scan_caps_t *c, int dpi, const brj_scan_area_
     and `y2 - y1 >= 1`.
   - `area_empty_rejected`: `{-100,0,5000,5000}` and `{30000,0,5000,5000}`
     return false, with a non-empty err.
-- [ ] **Step 2:** Run `meson test -C build model scan_proto`. Expected:
+- [x] **Step 2:** Run `meson test -C build model scan_proto`. Expected:
   FAIL (missing symbols).
-- [ ] **Step 3:** Implement. Use the formulas in "Facts" above, in
+- [x] **Step 3:** Implement. Use the formulas in "Facts" above, in
   `double`.
   - **Tiny areas:** if `x2 − x1 < 16`, set `x2 = x1 + 16`. If that passes
     the max width, move `x1` left by the excess.
   - **Rows:** if `y2 ≤ y1`, set `y2 = y1 + 1`.
   - **J470DW data:** the `scan.md` §3 resolutions.
-- [ ] **Step 4:** Run `meson test -C build`. Expected: all PASS.
-- [ ] **Step 5:** Commit:
+- [x] **Step 4:** Run `meson test -C build`. Expected: all PASS.
+- [x] **Step 5:** Commit:
   `git add libbrj tests meson.build && git commit -m "scan: model caps and mm-to-device area conversion"`
 
 ### Task 3: Protocol framing (requests, greeting, lease, chunks)
@@ -349,7 +349,7 @@ void brj_scan_next_chunk(const uint8_t *buf, size_t len, brj_scan_chunk_t *out);
   `UNKNOWN`. A data chunk claiming more than 65524 payload bytes is
   `UNKNOWN`.
 
-- [ ] **Step 1: Write the failing tests** in `test_scan_proto.c`:
+- [x] **Step 1: Write the failing tests** in `test_scan_proto.c`:
   - `req_start_grey_bytes`: `memcmp` against
     `"\x1bX\nR=300,300\nM=GRAY64\nC=RLENGTH\nB=50\nN=50\nA=208,211,800,801\nS=NORMAL_SCAN\nP=0\nG=0\nL=0\n\x80"`.
   - `req_start_colour_bytes`: the same at `A=0,0,2480,4175` with `M=CGRAY`
@@ -376,10 +376,10 @@ void brj_scan_next_chunk(const uint8_t *buf, size_t len, brj_scan_chunk_t *out);
     SESSION_END with consumed 1.
   - `chunk_unknown`: `c3` → UNKNOWN, id 0xC3, consumed 1.
     `64 09 00 …` → UNKNOWN.
-- [ ] **Step 2:** Run `meson test -C build scan_proto`. Expected: FAIL.
-- [ ] **Step 3:** Implement the functions above in `scan_proto.c`.
-- [ ] **Step 4:** Run `meson test -C build`. Expected: all PASS.
-- [ ] **Step 5:** Commit: `git commit -am "scan: protocol framing"`
+- [x] **Step 2:** Run `meson test -C build scan_proto`. Expected: FAIL.
+- [x] **Step 3:** Implement the functions above in `scan_proto.c`.
+- [x] **Step 4:** Run `meson test -C build`. Expected: all PASS.
+- [x] **Step 5:** Commit: `git commit -am "scan: protocol framing"`
 
 ### Task 4: Page assembly and decoding
 
@@ -441,7 +441,7 @@ size_t brj_packbits_decode(const uint8_t *src, size_t n, uint8_t *dst, size_t ca
   libjpeg's message. Treat warnings (premature end) as non-fatal.
 - An SOF width that differs from `width` is an error.
 
-- [ ] **Step 1: Write the failing tests** in `test_scan_page.c`. The
+- [x] **Step 1: Write the failing tests** in `test_scan_page.c`. The
   tests build JPEGs with a libjpeg encoder helper in the test file:
   quality 95, 4:2:0, a deterministic gradient. They slice the JPEG into
   `0x64` chunks of at most 65524 bytes, with a chosen final `rows_done`.
@@ -465,10 +465,10 @@ size_t brj_packbits_decode(const uint8_t *src, size_t n, uint8_t *dst, size_t ca
     not crash.
   - `page_wrong_chunk_kind`: a `ROW` chunk on a colour page →
     `brj_scan_page_add` returns false.
-- [ ] **Step 2:** Run `meson test -C build scan_page`. Expected: FAIL.
-- [ ] **Step 3:** Implement `scan_page.c`.
-- [ ] **Step 4:** Run `meson test -C build`. Expected: all PASS.
-- [ ] **Step 5:** Commit: `git commit -am "scan: page assembly, PackBits and JPEG decoding"`
+- [x] **Step 2:** Run `meson test -C build scan_page`. Expected: FAIL.
+- [x] **Step 3:** Implement `scan_page.c`.
+- [x] **Step 4:** Run `meson test -C build`. Expected: all PASS.
+- [x] **Step 5:** Commit: `git commit -am "scan: page assembly, PackBits and JPEG decoding"`
 
 ### Task 5: Scan session
 
@@ -566,7 +566,7 @@ brj_scan_result_t brj_scan_run(const brj_model_t *m, const char *host, const brj
 
    A page in progress is freed, never delivered.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - In `test_net.c`: `net_read_some_eof` (the peer closes → 0),
     `net_read_some_timeout` (a silent peer, 300 ms → -1/ETIMEDOUT within
     1 s) and `net_read_some_cancel` (cancel flag → -1/ECANCELED within
@@ -611,10 +611,10 @@ brj_scan_result_t brj_scan_run(const brj_model_t *m, const char *host, const brj
   - `scan_invalid_dpi`: dpi 250 → `ERR_INVALID`, and the fake saw no
     connection.
   - `scan_sink_abort`: `on_page` returns false → `ERR_SINK`.
-- [ ] **Step 2:** Run `meson test -C build net scan`. Expected: FAIL.
-- [ ] **Step 3:** Implement `brj_net_read_some` and `scan.c`.
-- [ ] **Step 4:** Run `meson test -C build`. Expected: all PASS.
-- [ ] **Step 5:** Commit: `git commit -am "scan: session client with source checks, timeouts and cancel"`
+- [x] **Step 2:** Run `meson test -C build net scan`. Expected: FAIL.
+- [x] **Step 3:** Implement `brj_net_read_some` and `scan.c`.
+- [x] **Step 4:** Run `meson test -C build`. Expected: all PASS.
+- [x] **Step 5:** Commit: `git commit -am "scan: session client with source checks, timeouts and cancel"`
 
 ### Task 6: Page writers
 
@@ -649,7 +649,7 @@ bool brj_scan_page_write(const brj_scan_page_t *pg, brj_out_format_t f, const ch
     .pnm".
   - Set the JFIF density to `dpi`.
 
-- [ ] **Step 1: Write the failing tests.** Each builds pages through the
+- [x] **Step 1: Write the failing tests.** Each builds pages through the
   Task 4 API, with synthetic chunks.
   - `out_format_from_path`: `.PNG` → PNG, `.jpeg` → JPEG, `.pbm` → PNM,
     `.tiff` → false.
@@ -668,10 +668,10 @@ bool brj_scan_page_write(const brj_scan_page_t *pg, brj_out_format_t f, const ch
     `path.part` exists.
   - `out_failure_leaves_nothing`: path in a nonexistent directory →
     false, and no `.part` is left behind.
-- [ ] **Step 2:** Run `meson test -C build scan_out`. Expected: FAIL.
-- [ ] **Step 3:** Implement `scan_out.c`.
-- [ ] **Step 4:** Run `meson test -C build`. Expected: all PASS.
-- [ ] **Step 5:** Commit: `git commit -am "scan: PNM, PNG and JPEG page writers"`
+- [x] **Step 2:** Run `meson test -C build scan_out`. Expected: FAIL.
+- [x] **Step 3:** Implement `scan_out.c`.
+- [x] **Step 4:** Run `meson test -C build`. Expected: all PASS.
+- [x] **Step 5:** Commit: `git commit -am "scan: PNM, PNG and JPEG page writers"`
 
 ### Task 7: `brj scan` and the fake scanner
 
@@ -715,7 +715,7 @@ bool brj_scan_page_write(const brj_scan_page_t *pg, brj_out_format_t f, const ch
     - It prints `listening` on stdout once bound, so tests can wait for
       it.
 
-- [ ] **Step 1: Write the failing tests** in `test_brj_scan.py`.
+- [x] **Step 1: Write the failing tests** in `test_brj_scan.py`.
   - Synthetic, always run:
     - `test_flatbed_png`: synth, 1 page 64×20, `-o out.png` → exit 0,
       and the PNG is 64×20 Gray8.
@@ -748,12 +748,12 @@ bool brj_scan_page_write(const brj_scan_page_t *pg, brj_out_format_t f, const ch
       "feeder", and the fake exits 0 (we closed after `I`).
     - With Task 1's `adf-grey-300`: the same as `test_replay_adf` for
       RLENGTH pages.
-- [ ] **Step 2:** Run `meson test -C build scan-cli -v`. Expected: FAIL.
-- [ ] **Step 3:** Implement `cmd_scan` in `src/brj.c`, then `fake54921.py`.
-- [ ] **Step 4:** Run `meson test -C build`. Expected: all PASS. With
+- [x] **Step 2:** Run `meson test -C build scan-cli -v`. Expected: FAIL.
+- [x] **Step 3:** Implement `cmd_scan` in `src/brj.c`, then `fake54921.py`.
+- [x] **Step 4:** Run `meson test -C build`. Expected: all PASS. With
   fixtures present, the replay tests ran and did not skip (check `-v`
   output).
-- [ ] **Step 5:** Commit:
+- [x] **Step 5:** Commit:
   `git add src/brj.c tests/integration/fake54921.py tests/tools/test_brj_scan.py meson.build && git commit -m "scan: brj scan CLI and capture-replaying fake scanner"`
 
 ### Task 8: Live acceptance and docs
@@ -762,7 +762,7 @@ bool brj_scan_page_write(const brj_scan_page_t *pg, brj_out_format_t f, const ch
 - Create: `docs/acceptance/phase3.md`
 - Modify: `docs/usage.md`, `docs/protocol/scan.md`
 
-- [ ] **Step 1:** Write `docs/acceptance/phase3.md` as a checklist, in
+- [x] **Step 1:** Write `docs/acceptance/phase3.md` as a checklist, in
   the same shape as `phase2.md`. Each line has the command, what the
   owner loads, the expected result, and the observed result.
   1. Flatbed colour 300, A4, a photo → `-o fb.jpg`. The JPEG is
@@ -784,13 +784,13 @@ bool brj_scan_page_write(const brj_scan_page_t *pg, brj_out_format_t f, const ch
       second scan works (or record how long the device stays busy).
   11. Busy: start a copy on the panel, then scan → "busy" error within
       a second.
-- [ ] **Step 2:** Run the checklist with the owner, item by item. Record
+- [x] **Step 2:** Run the checklist with the owner, item by item. Record
   the observed results. File each failure as a fix in this branch with a
   test that reproduces it on the fake, then rerun the item.
-- [ ] **Step 3:** Update `scan.md` with what the live run confirmed:
+- [x] **Step 3:** Update `scan.md` with what the live run confirmed:
   - mark §6/§7 facts verified;
   - add any status byte seen in items 8–11 to §7.
-- [ ] **Step 4:** Add "Scanning from the command line" to
+- [x] **Step 4:** Add "Scanning from the command line" to
   `docs/usage.md`. Cover:
   - every `brj scan` option, and the default source `auto`, which means
     the feeder if it has paper;
@@ -800,7 +800,7 @@ bool brj_scan_page_write(const brj_scan_page_t *pg, brj_out_format_t f, const ch
   - the errors and what to do about each;
   - firewall: none needed (outbound TCP 54921 only);
   - desktop apps get the scanner in Phase 4 (eSCL).
-- [ ] **Step 5:** Commit:
+- [x] **Step 5:** Commit:
   `git add docs && git commit -m "phase 3: live acceptance and docs"`
 
 ---
