@@ -304,6 +304,26 @@ TEST(scan_on_started_called_once_before_x) {
   free(f);
 }
 
+static bool canceled_at_start(void *ctx) {
+  return ((started_t *)ctx)->calls > 0;
+}
+
+TEST(scan_on_started_can_cancel_before_x) {
+  fake_t *f = fake_new();
+  put_session_end(f);
+  brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_FLATBED);
+  started_t started = {.fake = f};
+  brj_scan_opts_t o = started_opts(&started);
+  o.canceled = canceled_at_start;
+  o.cancel_ctx = &started;
+  pages_t pg = {.ok = true};
+  run_t r = run(f, &rq, &o, &pg);
+  ASSERT_EQ_INT(started.calls, 1);
+  ASSERT_TRUE(!saw_x(f));
+  ASSERT_EQ_INT(r.r, BRJ_SCAN_ERR_CANCELED);
+  free(f);
+}
+
 TEST(scan_on_started_adf) {
   fake_t *f = fake_new();
   f->lease_adf = 1;

@@ -359,8 +359,13 @@ static brj_scan_result_t session(conn_t *c, const brj_model_t *m, const char *ho
 
   // 7. Scan.
   size_t n = brj_scan_req_start(req, sizeof req, rq->dpi, rq->mode, rq->brightness, rq->contrast, &a);
-  if (c->o->on_started)
+  if (c->o->canceled && c->o->canceled(c->o->cancel_ctx))
+    return fail(c, BRJ_SCAN_ERR_CANCELED, "canceled");
+  if (c->o->on_started) {
     c->o->on_started(c->o->started_ctx, from_adf);
+    if (c->o->canceled && c->o->canceled(c->o->cancel_ctx))
+      return fail(c, BRJ_SCAN_ERR_CANCELED, "canceled");
+  }
   if ((r = send_req(c, req, n, "start")) != BRJ_SCAN_OK)
     return r;
   return receive(c, rq, &a, from_adf, on_page, ctx);
