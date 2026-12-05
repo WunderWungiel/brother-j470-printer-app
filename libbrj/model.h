@@ -41,6 +41,16 @@ typedef struct brj_media_type_s {
   float ink_max[4], ink_total;
 } brj_media_type_t;
 
+// Scanner limits, docs/protocol/scan.md §3 and §5.
+typedef struct brj_scan_caps_s {
+  const int *resolutions;     // native square dpi in every mode, ascending (scan.md §3)
+  size_t num_resolutions;
+  int max_width;              // hundredths of mm: 21000
+  int flatbed_max_length;     // hundredths of mm: 29500 (lease h_mm)
+  int adf_max_length;         // hundredths of mm: 35560 (legal; what brscan4 asks for)
+  int origin_x_300, origin_y_300; // device origin offset in 1/300 in (scan.md §5)
+} brj_scan_caps_t;
+
 typedef struct brj_model_s {
   const char *make_and_model; // "Brother MFC-J470DW"
   const char *device_id_mdl;  // "MFC-J470DW"
@@ -51,6 +61,7 @@ typedef struct brj_model_s {
   int margin_left, margin_right, margin_top, margin_bottom; // hundredths of mm, bordered
   const int *resolutions; // dpi, ascending
   size_t num_resolutions;
+  const brj_scan_caps_t *scan;
 } brj_model_t;
 
 const brj_model_t *brj_model_j470dw(void);
@@ -62,5 +73,8 @@ const brj_media_size_t *brj_model_find_size(const brj_model_t *m,
 // NULL if the model has no media type with this PWG keyword.
 const brj_media_type_t *brj_model_find_type(const brj_model_t *m,
                                             const char *pwg);
+
+// true if dpi is in c's native list (false for a NULL c).
+bool brj_scan_caps_has_dpi(const brj_scan_caps_t *c, int dpi);
 
 #endif

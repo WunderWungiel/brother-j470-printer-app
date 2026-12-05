@@ -79,6 +79,20 @@ static const brj_media_type_t j470dw_media_types[] = {
 
 static const int j470dw_resolutions[] = {300, 600};
 
+// scan.md §3: square dpi the lease echoes in every mode. 1200 is left out:
+// Grey at 1200 leases 600x1200.
+static const int j470dw_scan_resolutions[] = {100, 150, 200, 300, 400, 600};
+
+static const brj_scan_caps_t j470dw_scan = {
+    .resolutions = j470dw_scan_resolutions,
+    .num_resolutions = sizeof(j470dw_scan_resolutions) / sizeof(j470dw_scan_resolutions[0]),
+    .max_width = 21000,
+    .flatbed_max_length = 29500,
+    .adf_max_length = 35560,
+    .origin_x_300 = 25,
+    .origin_y_300 = 25,
+};
+
 static const brj_model_t j470dw = {
     .make_and_model = "Brother MFC-J470DW",
     .device_id_mdl = "MFC-J470DW",
@@ -92,6 +106,7 @@ static const brj_model_t j470dw = {
     .margin_bottom = 300,
     .resolutions = j470dw_resolutions,
     .num_resolutions = sizeof(j470dw_resolutions) / sizeof(j470dw_resolutions[0]),
+    .scan = &j470dw_scan,
 };
 
 const brj_model_t *brj_model_j470dw(void) { return &j470dw; }
@@ -114,4 +129,13 @@ const brj_media_type_t *brj_model_find_type(const brj_model_t *m,
     if (strcmp(m->media_types[i].pwg, pwg) == 0)
       return &m->media_types[i];
   return NULL;
+}
+
+bool brj_scan_caps_has_dpi(const brj_scan_caps_t *c, int dpi) {
+  if (!c)
+    return false;
+  for (size_t i = 0; i < c->num_resolutions; i++)
+    if (c->resolutions[i] == dpi)
+      return true;
+  return false;
 }

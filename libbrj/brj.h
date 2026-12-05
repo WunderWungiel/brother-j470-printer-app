@@ -11,5 +11,6 @@
 #include "halftone.h"
 #include "net.h"
 #include "hbp_job.h"
+#include "scan_proto.h"
 
 #endif

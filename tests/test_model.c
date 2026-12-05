@@ -127,4 +127,24 @@ TEST(every_size_has_layout) {
   }
 }
 
+TEST(model_scan_caps) {
+  const brj_scan_caps_t *c = brj_model_j470dw()->scan;
+  ASSERT_TRUE(c != NULL);
+  ASSERT_EQ_INT(c->max_width, 21000);
+  ASSERT_EQ_INT(c->flatbed_max_length, 29500);
+  ASSERT_EQ_INT(c->adf_max_length, 35560);
+  // scan.md §5: dpi/12 in both axes (25 px @300)
+  ASSERT_EQ_INT(c->origin_x_300, 25);
+  ASSERT_EQ_INT(c->origin_y_300, 25);
+  // scan.md §3: square dpi native in every mode
+  static const int want[] = {100, 150, 200, 300, 400, 600};
+  ASSERT_EQ_INT(c->num_resolutions, sizeof(want) / sizeof(want[0]));
+  for (size_t i = 0; i < c->num_resolutions; i++)
+    ASSERT_EQ_INT(c->resolutions[i], want[i]);
+  ASSERT_TRUE(brj_scan_caps_has_dpi(c, 300));
+  ASSERT_TRUE(!brj_scan_caps_has_dpi(c, 1200)); // Grey leases 600x1200
+  ASSERT_TRUE(!brj_scan_caps_has_dpi(c, 2400));
+  ASSERT_TRUE(!brj_scan_caps_has_dpi(NULL, 300));
+}
+
 RUN_TESTS()
