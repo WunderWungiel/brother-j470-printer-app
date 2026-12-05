@@ -12,8 +12,8 @@
 
 typedef enum { BRJ_SCAN_COLOR, BRJ_SCAN_GRAY, BRJ_SCAN_LINEART } brj_scan_mode_t;
 
-// Hundredths of mm from the glass's top-left corner. w == 0 && h == 0: the
-// whole source.
+// Hundredths of mm from the glass's top-left corner. {0,0,0,0}: the whole
+// source; any other area needs w > 0 and h > 0.
 typedef struct brj_scan_area_s { int x, y, w, h; } brj_scan_area_t;
 
 // Device pixels at the scan dpi, as sent in the X request's A field.
@@ -25,8 +25,8 @@ int brj_scan_max_height_px(const brj_scan_caps_t *c, int dpi, bool adf, int leas
 
 // Convert a to device pixels at dpi, clamped to
 // [0, round16(max_width)] × [0, max_h_px]. Width is at least 16 px, height at
-// least 1 row. false (err set) when the area is negative or starts outside
-// the source.
+// least 1 row. false (err set) when the area is negative, has a zero width or
+// height (other than {0,0,0,0}), or starts outside the source.
 bool brj_scan_area_to_px(const brj_scan_caps_t *c, int dpi, const brj_scan_area_t *a,
                          int max_h_px, brj_scan_px_area_t *out, char *err, size_t errlen);
 

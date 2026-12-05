@@ -307,6 +307,12 @@ static brj_scan_result_t session(conn_t *c, const brj_model_t *m, const char *ho
   default: from_adf = lease.adf == 1; break;
   }
 
+  // The feeder moves a sub-area by a rule not yet derived (scan.md §5,
+  // fb-adf-loaded): refuse it rather than scan the wrong region.
+  if (from_adf && (rq->area.w || rq->area.h || rq->area.x || rq->area.y))
+    return fail(c, BRJ_SCAN_ERR_INVALID,
+                "a scan area works only on the glass, not with the document feeder");
+
   // 5. ADF probe, as brscan4 sends it for the glass.
   if (!from_adf) {
     if ((r = send_req(c, req, brj_scan_req_adf_probe(req, sizeof req), "feeder probe")) !=

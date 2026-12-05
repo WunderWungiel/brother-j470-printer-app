@@ -92,6 +92,25 @@ TEST(area_empty_rejected) {
   }
 }
 
+// A zero width or height is a mistake, not "widen to 16 px" or "whole page";
+// 0,0,0,0 alone means the whole source.
+TEST(area_zero_extent_rejected) {
+  static const brj_scan_area_t bad[] = {
+      {2000, 2000, 0, 5000}, {2000, 2000, 5000, 0}, {1000, 1000, 0, 0}, {0, 1000, 0, 0}};
+  for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+    char err[128] = "";
+    brj_scan_px_area_t o;
+    ASSERT_TRUE(!brj_scan_area_to_px(caps(), 300, &bad[i], 3484, &o, err, sizeof err));
+    ASSERT_TRUE(err[0] != '\0');
+  }
+  brj_scan_area_t whole = {0, 0, 0, 0};
+  char err[128] = "";
+  brj_scan_px_area_t o;
+  ASSERT_TRUE(brj_scan_area_to_px(caps(), 300, &whole, 3484, &o, err, sizeof err));
+  ASSERT_EQ_INT(o.x2, 2480);
+  ASSERT_EQ_INT(o.y2, 3484);
+}
+
 // --- requests (scan.md §2) ---
 
 #define ASSERT_BYTES(buf, n, lit)                                          \

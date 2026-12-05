@@ -213,7 +213,7 @@ brj scan [--host H] [--port N] [--source auto|flatbed|adf]
 | `--source` | `auto` | `auto`: the feeder if it has paper, else the glass. `flatbed`: the glass only. `adf`: the feeder only |
 | `--mode` | `color` | `color`, `gray` (256 levels) or `lineart` (black and white) |
 | `--resolution` | 300 | 100, 150, 200, 300, 400 or 600 dpi |
-| `--area X,Y,W,H` | whole glass or page | in mm from the glass's top-left corner; decimals allowed. Clamped to the glass |
+| `--area X,Y,W,H` | whole glass or page | in mm from the glass's top-left corner; decimals allowed. Clamped to the glass. Glass only: refused when the scan comes from the feeder. Width and height must be above 0 |
 | `--brightness`, `--contrast` | 50 | 0–100; 50 leaves the image as the scanner sends it |
 | `-o OUT` | required | output file; its extension picks the format |
 
@@ -235,9 +235,10 @@ appears only once its page is complete.
 
 **Feeder pages are cropped to the paper.** The scanner does not know how
 long a page in the feeder is, so it reads up to legal length and stops
-where the paper ends. `brj scan` keeps exactly the rows the scanner
-read: an A4 page comes out about 297 mm long, with no grey or white tail.
-Glass scans always have the requested size.
+shortly after the paper ends. `brj scan` keeps exactly the rows the
+scanner sent: an A4 page comes out about 299 mm long in colour and 302 mm
+in grey or line-art, i.e. with a 2–5 mm white strip at the bottom, never a
+grey or legal-length tail. Glass scans always have the requested size.
 
 **Errors** (exit code 1; pages already written stay):
 
@@ -250,7 +251,7 @@ Glass scans always have the requested size.
 | `timed out` | the scanner stopped answering (Wi-Fi dropped, printer busy with an error). Check the panel and retry |
 | `connection lost` | the connection dropped mid-scan; the page in progress is not saved |
 | `canceled` | you pressed Ctrl-C; the scanner is told to stop, and the page in progress is not saved |
-| `invalid request` | a resolution the scanner doesn't have, brightness/contrast outside 0–100, or an area outside the glass |
+| `invalid request` | a resolution the scanner doesn't have, brightness/contrast outside 0–100, an area outside the glass or with no width or height, or an area with the feeder |
 
 Exit code 2 means the command line was wrong (unknown option or format).
 

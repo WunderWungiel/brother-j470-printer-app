@@ -411,6 +411,31 @@ TEST(scan_auto_follows_lease) {
   free(f);
 }
 
+// The feeder shifts a sub-area by an unknown rule (scan.md §5, fb-adf-loaded):
+// refuse it rather than scan the wrong region. AUTO with paper loaded too.
+TEST(scan_adf_subarea_rejected) {
+  brj_scan_source_t srcs[] = {BRJ_SCAN_SRC_ADF, BRJ_SCAN_SRC_AUTO};
+  for (size_t i = 0; i < 2; i++) {
+    fake_t *f = fake_new();
+    f->lease_adf = 1;
+    f->lease_h = 0;
+    put_row(f, 1, 16, 0);
+    put_page_end(f, 1);
+    put_session_end(f);
+    brj_scan_request_t rq = grey_rq(srcs[i]);
+    rq.area = SMALL;
+    brj_scan_opts_t o;
+    brj_scan_opts_default(&o);
+    pages_t pg = {.ok = true};
+    run_t r = run(f, &rq, &o, &pg);
+    ASSERT_EQ_INT(r.r, BRJ_SCAN_ERR_INVALID);
+    ASSERT_TRUE(strstr(r.err, "glass") != NULL);
+    ASSERT_TRUE(!saw_x(f));
+    ASSERT_EQ_INT(pg.pages, 0);
+    free(f);
+  }
+}
+
 TEST(scan_busy_greeting) {
   fake_t *f = fake_new();
   f->greeting[0] = "-NG 401\r\n";

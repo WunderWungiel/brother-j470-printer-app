@@ -28,6 +28,11 @@ bool brj_scan_area_to_px(const brj_scan_caps_t *c, int dpi, const brj_scan_area_
     return false;
   }
   int max_w = round16(mm100_to_px(c->max_width, dpi));
+  if ((a->w == 0) != (a->h == 0) || (a->w == 0 && (a->x != 0 || a->y != 0))) {
+    snprintf(err, errlen, "scan area %d,%d %dx%d has no width or height", a->x, a->y, a->w,
+             a->h);
+    return false;
+  }
   if (a->w == 0 && a->h == 0) {
     *out = (brj_scan_px_area_t){0, 0, max_w, max_h_px};
     return true;
