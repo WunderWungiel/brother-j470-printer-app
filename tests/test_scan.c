@@ -33,6 +33,7 @@ typedef struct {
   int lfd, port;
   atomic_bool stop;
   atomic_int nconn;
+  atomic_bool received_x;
   atomic_bool streamed; // the stream (or its first part) was written
   uint8_t req[MAX_REQS][REQ_MAX];
   size_t req_len[MAX_REQS];
@@ -118,6 +119,7 @@ static void serve(fake_t *f, int c, int idx) {
     } else if (q[1] == 'D') {
       write_full(c, &f->d_reply, 1);
     } else if (q[1] == 'X') {
+      atomic_store(&f->received_x, true);
       size_t n = f->stream_len;
       if (f->close_after && f->close_after < n)
         n = f->close_after;
@@ -262,7 +264,141 @@ static bool saw_x(const fake_t *f) {
   return false;
 }
 
+typedef struct {
+  fake_t *fake;
+  int calls;
+  bool from_adf, saw_x;
+} started_t;
+
+static void on_started(void *ctx, bool from_adf) {
+  started_t *started = ctx;
+  started->calls++;
+  started->from_adf = from_adf;
+  started->saw_x = atomic_load(&started->fake->received_x);
+}
+
+static brj_scan_opts_t started_opts(started_t *started) {
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  o.on_started = on_started;
+  o.started_ctx = started;
+  return o;
+}
+
 // --- tests ---
+
+TEST(scan_on_started_called_once_before_x) {
+  fake_t *f = fake_new();
+  put_row(f, 1, 16, 0);
+  put_page_end(f, 1);
+  put_session_end(f);
+  brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_FLATBED);
+  rq.area = SMALL;
+  started_t started = {.fake = f};
+  brj_scan_opts_t o = started_opts(&started);
+  pages_t pg = {.ok = true};
+  ASSERT_EQ_INT(run(f, &rq, &o, &pg).r, BRJ_SCAN_OK);
+  ASSERT_EQ_INT(pg.pages, 1);
+  ASSERT_EQ_INT(started.calls, 1);
+  ASSERT_TRUE(!started.from_adf && !started.saw_x && saw_x(f));
+  free(f);
+}
+
+TEST(scan_on_started_adf) {
+  fake_t *f = fake_new();
+  f->lease_adf = 1;
+  for (unsigned page = 1; page <= 2; page++) {
+    put_row(f, page, 16, 0);
+    put_page_end(f, page);
+  }
+  put_session_end(f);
+  brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_ADF);
+  started_t started = {.fake = f};
+  brj_scan_opts_t o = started_opts(&started);
+  pages_t pg = {.ok = true};
+  ASSERT_EQ_INT(run(f, &rq, &o, &pg).r, BRJ_SCAN_OK);
+  ASSERT_EQ_INT(pg.pages, 2);
+  ASSERT_EQ_INT(started.calls, 1);
+  ASSERT_TRUE(started.from_adf);
+  free(f);
+}
+
+TEST(scan_on_started_not_called_on_early_failure) {
+  const brj_scan_result_t errors[] = {
+    BRJ_SCAN_ERR_BUSY, BRJ_SCAN_ERR_FEEDER_EMPTY, BRJ_SCAN_ERR_FEEDER_LOADED
+  };
+  for (unsigned i = 0; i < sizeof errors / sizeof errors[0]; i++) {
+    fake_t *f = fake_new();
+    if (i == 0)
+      f->greeting[0] = "-NG 401\r\n";
+    if (i == 2)
+      f->lease_adf = 1;
+    brj_scan_request_t rq = grey_rq(i == 1 ? BRJ_SCAN_SRC_ADF : BRJ_SCAN_SRC_FLATBED);
+    started_t started = {.fake = f};
+    brj_scan_opts_t o = started_opts(&started);
+    pages_t pg = {.ok = true};
+    ASSERT_EQ_INT(run(f, &rq, &o, &pg).r, errors[i]);
+    ASSERT_EQ_INT(started.calls, 0);
+    ASSERT_TRUE(!saw_x(f));
+    free(f);
+  }
+}
+
+TEST(scan_probe_reports_feeder) {
+  for (int adf = 1; adf <= 2; adf++) {
+    fake_t *f = fake_new();
+    f->lease_adf = adf;
+    pthread_t th = fake_start(f);
+    brj_scan_opts_t o;
+    brj_scan_opts_default(&o);
+    o.port = f->port;
+    bool loaded = adf != 1;
+    char err[128];
+    brj_scan_result_t r = brj_scan_probe(brj_model_j470dw(), "127.0.0.1", &o, &loaded,
+                                        err, sizeof err);
+    fake_stop(f, th);
+    ASSERT_EQ_INT(r, BRJ_SCAN_OK);
+    ASSERT_EQ_INT(loaded, adf == 1);
+    ASSERT_EQ_INT(atomic_load(&f->nconn), 1);
+    ASSERT_EQ_INT(f->nreq, 1);
+    uint8_t want[256];
+    size_t n = brj_scan_req_lease(want, sizeof want, 300, BRJ_SCAN_COLOR);
+    ASSERT_TRUE(req_is(f, 0, want, n));
+    free(f);
+  }
+}
+
+TEST(scan_probe_busy) {
+  fake_t *f = fake_new();
+  f->greeting[0] = "-NG 401\r\n";
+  pthread_t th = fake_start(f);
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  o.port = f->port;
+  bool loaded = false;
+  char err[128];
+  brj_scan_result_t r = brj_scan_probe(brj_model_j470dw(), "127.0.0.1", &o, &loaded,
+                                      err, sizeof err);
+  fake_stop(f, th);
+  ASSERT_EQ_INT(r, BRJ_SCAN_ERR_BUSY);
+  ASSERT_EQ_INT(f->nreq, 0);
+  free(f);
+}
+
+TEST(scan_probe_connect_error) {
+  fake_t *f = fake_new();
+  pthread_t th = fake_start(f);
+  fake_stop(f, th);
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  o.port = f->port;
+  free(f);
+  bool loaded = false;
+  char err[128];
+  ASSERT_EQ_INT(brj_scan_probe(brj_model_j470dw(), "127.0.0.1", &o, &loaded, err,
+                               sizeof err), BRJ_SCAN_ERR_CONNECT);
+}
+
 
 TEST(scan_flatbed_grey_ok) {
   fake_t *f = fake_new();

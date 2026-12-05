@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zlib
 
@@ -143,6 +144,18 @@ class TestSynthetic(unittest.TestCase):
         self.assertEqual(rows[0][0], 0)       # the gradient runs dark to light
         self.assertGreater(rows[0][63], 200)
         self.assertIn("page 1: 64x20, 100 dpi ->", r.stderr)
+
+    def test_synth_delays(self):
+        for option, delay, minimum in (("--row-delay-ms", "50", 1),
+                                       ("--greeting-delay-ms", "1000", 2)):
+            with self.subTest(option=option):
+                f = self.fake("--rows", "20", option, delay)
+                start = time.monotonic()
+                r = brj_scan(f.port, "--source", "flatbed", "--mode", "gray",
+                             "--resolution", "100", "--area", AREA_64x20,
+                             "-o", self.path("delayed.png"))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertGreaterEqual(time.monotonic() - start, minimum)
 
     def test_adf_pages_naming(self):
         f = self.fake("--adf", "3", "--rows", "20")

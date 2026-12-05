@@ -24,7 +24,12 @@ void brj_scan_request_default(brj_scan_request_t *rq) {
 }
 
 void brj_scan_opts_default(brj_scan_opts_t *o) {
-  *o = (brj_scan_opts_t){BRJ_SCAN_PORT, 5000, 10000, 60000, NULL, NULL};
+  *o = (brj_scan_opts_t){
+    .port = BRJ_SCAN_PORT,
+    .connect_timeout_ms = 5000,
+    .reply_timeout_ms = 10000,
+    .data_timeout_ms = 60000,
+  };
 }
 
 const char *brj_scan_result_str(brj_scan_result_t r) {
@@ -252,6 +257,29 @@ static brj_scan_result_t receive(conn_t *c, const brj_scan_request_t *rq,
   return r;
 }
 
+static brj_scan_result_t open_lease(conn_t *c, const char *host, int dpi,
+                                    brj_scan_mode_t mode, brj_scan_lease_t *lease) {
+  uint8_t req[256];
+  brj_scan_result_t r;
+  if ((r = open_conn(c, host)) != BRJ_SCAN_OK)
+    return r;
+  size_t n = brj_scan_req_lease(req, sizeof req, dpi, mode);
+  if ((r = send_req(c, req, n, "lease")) != BRJ_SCAN_OK)
+    return r;
+  long long deadline = now_ms() + c->o->reply_timeout_ms;
+  int l;
+  while ((l = brj_scan_parse_lease(c->buf, c->len, lease)) == 0)
+    if ((r = fill(c, (int)(deadline - now_ms()), "lease")) != BRJ_SCAN_OK)
+      return r;
+  if (l < 0)
+    return fail(c, BRJ_SCAN_ERR_PROTOCOL, "malformed lease reply");
+  consume(c, (size_t)l);
+  if (lease->status != 0)
+    return fail(c, BRJ_SCAN_ERR_DEVICE, "device refused the scan (lease status %d)",
+                lease->status);
+  return BRJ_SCAN_OK;
+}
+
 static brj_scan_result_t session(conn_t *c, const brj_model_t *m, const char *host,
                                  const brj_scan_request_t *rq, brj_scan_page_fn on_page,
                                  void *ctx) {
@@ -274,23 +302,9 @@ static brj_scan_result_t session(conn_t *c, const brj_model_t *m, const char *ho
   close_conn(c);
 
   // 3. Connection 2: lease.
-  if ((r = open_conn(c, host)) != BRJ_SCAN_OK)
-    return r;
-  size_t n = brj_scan_req_lease(req, sizeof req, rq->dpi, rq->mode);
-  if ((r = send_req(c, req, n, "lease")) != BRJ_SCAN_OK)
-    return r;
-  deadline = now_ms() + c->o->reply_timeout_ms;
   brj_scan_lease_t lease;
-  int l;
-  while ((l = brj_scan_parse_lease(c->buf, c->len, &lease)) == 0)
-    if ((r = fill(c, (int)(deadline - now_ms()), "lease")) != BRJ_SCAN_OK)
-      return r;
-  if (l < 0)
-    return fail(c, BRJ_SCAN_ERR_PROTOCOL, "malformed lease reply");
-  consume(c, (size_t)l);
-  if (lease.status != 0)
-    return fail(c, BRJ_SCAN_ERR_DEVICE, "device refused the scan (lease status %d)",
-                lease.status);
+  if ((r = open_lease(c, host, rq->dpi, rq->mode, &lease)) != BRJ_SCAN_OK)
+    return r;
   if (lease.xdpi != rq->dpi || lease.ydpi != rq->dpi)
     return fail(c, BRJ_SCAN_ERR_DEVICE, "device offered %dx%d dpi, not %d", lease.xdpi,
                 lease.ydpi, rq->dpi);
@@ -344,7 +358,9 @@ static brj_scan_result_t session(conn_t *c, const brj_model_t *m, const char *ho
     return BRJ_SCAN_ERR_INVALID;
 
   // 7. Scan.
-  n = brj_scan_req_start(req, sizeof req, rq->dpi, rq->mode, rq->brightness, rq->contrast, &a);
+  size_t n = brj_scan_req_start(req, sizeof req, rq->dpi, rq->mode, rq->brightness, rq->contrast, &a);
+  if (c->o->on_started)
+    c->o->on_started(c->o->started_ctx, from_adf);
   if ((r = send_req(c, req, n, "start")) != BRJ_SCAN_OK)
     return r;
   return receive(c, rq, &a, from_adf, on_page, ctx);
@@ -392,5 +408,25 @@ brj_scan_result_t brj_scan_run(const brj_model_t *m, const char *host, const brj
   brj_scan_result_t r = session(&c, m, host, rq, on_page, ctx);
   close_conn(&c);
   free(c.buf);
+  return r;
+}
+
+brj_scan_result_t brj_scan_probe(const brj_model_t *m, const char *host,
+                                 const brj_scan_opts_t *o, bool *adf_loaded,
+                                 char *err, size_t errlen) {
+  conn_t c = {.fd = -1, .o = o, .err = err, .errlen = errlen};
+  if (errlen)
+    err[0] = '\0';
+  if (!m->scan || !brj_scan_caps_has_dpi(m->scan, 300))
+    return fail(&c, BRJ_SCAN_ERR_DEVICE, "this model has no 300 dpi scan mode");
+  c.buf = malloc(BUF_CAP);
+  if (!c.buf)
+    return fail(&c, BRJ_SCAN_ERR_IO, "out of memory");
+  brj_scan_lease_t lease;
+  brj_scan_result_t r = open_lease(&c, host, 300, BRJ_SCAN_COLOR, &lease);
+  close_conn(&c);
+  free(c.buf);
+  if (r == BRJ_SCAN_OK)
+    *adf_loaded = lease.adf == 1;
   return r;
 }

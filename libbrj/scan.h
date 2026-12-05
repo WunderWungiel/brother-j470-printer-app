@@ -53,9 +53,17 @@ typedef struct brj_scan_opts_s {
   int data_timeout_ms;    // 60000: silence between image bytes (ADF page changes)
   bool (*canceled)(void *ctx);
   void *cancel_ctx;
+  // Called once after source and area validation, immediately before X.
+  void (*on_started)(void *ctx, bool from_adf);
+  void *started_ctx;
 } brj_scan_opts_t;
 
 void brj_scan_opts_default(brj_scan_opts_t *o);
+
+// Read feeder state with a single colour lease at 300 dpi.
+brj_scan_result_t brj_scan_probe(const brj_model_t *m, const char *host,
+                                 const brj_scan_opts_t *o, bool *adf_loaded,
+                                 char *err, size_t errlen);
 
 // Called once per finished page, in order; pg is freed after it returns.
 // false aborts the scan (ERR_SINK).

@@ -4,6 +4,7 @@
     fake54921.py --port P replay <case.pcap>
     fake54921.py --port P synth [--busy] [--adf N] [--pages K] [--rows R]
                                 [--width W] [--drop-after-rows N]
+                                [--row-delay-ms N] [--greeting-delay-ms N]
 
 Listens on 127.0.0.1:P (P = 0 picks a free port) and prints
 `listening <port>` on stdout once bound.
@@ -23,6 +24,8 @@ synth: a scripted grey device that serves connections until killed.
   --rows R             rows per page (default 20)
   --width W            row length in bytes (default: the X request's A width)
   --drop-after-rows N  close the connection after N rows in all
+  --row-delay-ms N     wait N ms before each row chunk (default 0)
+  --greeting-delay-ms N  wait N ms after accept, before the greeting (default 0)
 Rows are raw (0x40) chunks holding a left-to-right gradient.
 """
 import argparse
@@ -30,6 +33,7 @@ import os
 import socket
 import struct
 import sys
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -147,6 +151,8 @@ def synth_scan(conn, args, x):
         for _ in range(args.rows):
             if args.drop_after_rows is not None and sent >= args.drop_after_rows:
                 return False
+            if args.row_delay_ms:
+                time.sleep(args.row_delay_ms / 1000)
             send(conn, row_chunk(page, row))
             sent += 1
         send(conn, page_end(page))
@@ -155,6 +161,8 @@ def synth_scan(conn, args, x):
 
 
 def synth_conn(conn, args):
+    if args.greeting_delay_ms:
+        time.sleep(args.greeting_delay_ms / 1000)
     if args.busy:
         send(conn, GREETING_BUSY)
         return
@@ -200,7 +208,11 @@ def main(argv):
     sp.add_argument("--rows", type=int, default=20)
     sp.add_argument("--width", type=int, default=0)
     sp.add_argument("--drop-after-rows", type=int, default=None)
+    sp.add_argument("--row-delay-ms", type=int, default=0)
+    sp.add_argument("--greeting-delay-ms", type=int, default=0)
     args = ap.parse_args(argv)
+    if args.cmd == "synth" and (args.row_delay_ms < 0 or args.greeting_delay_ms < 0):
+        sp.error("delays must be nonnegative")
     srv = listen(args.port)
     if args.cmd == "replay":
         return run_replay(srv, args.pcap)
