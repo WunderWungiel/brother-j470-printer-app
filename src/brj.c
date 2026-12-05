@@ -3,12 +3,15 @@
 //   brj hbp <in.pwg> <out.hbp> [-o key=value ...]   encode PWG raster to HBP
 //   brj send <file.hbp> [--host H] [--port 9100]     send a file to the raw port
 //   brj status [--host H]                            print device state and ink
+//   brj scan [--host H] [--port N] [options] -o OUT   scan to PNM, PNG or JPEG
 // H defaults to $BRJ_DEVICE_HOST.
 #define _POSIX_C_SOURCE 200809L
 #include "brj.h"
 
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,11 +23,18 @@ static int usage(void) {
   fputs("usage: brj hbp <in.pwg> <out.hbp> [-o key=value ...]\n"
         "       brj send <file.hbp> [--host H] [--port 9100]\n"
         "       brj status [--host H]\n"
+        "       brj scan [--host H] [--port N] [--source auto|flatbed|adf]\n"
+        "                [--mode color|gray|lineart] [--resolution DPI]\n"
+        "                [--area X,Y,W,H] [--brightness N] [--contrast N] -o OUT\n"
         "--host defaults to $BRJ_DEVICE_HOST\n"
         "\n"
         "hbp keys: media, media-type, sides, print-color-mode (color|monochrome),\n"
         "  print-quality (draft|normal|high), brother-quality (standard|photographic),\n"
-        "  brother-ink-save (on|off), borderless (true|false), copies\n",
+        "  brother-ink-save (on|off), borderless (true|false), copies\n"
+        "\n"
+        "scan: --area is in mm from the glass's top-left corner; OUT's extension\n"
+        "  (.pnm .ppm .pgm .pbm .png .jpg .jpeg) picks the format; with %d in OUT\n"
+        "  page n goes to OUT with %d replaced by n, else page n >= 2 to <stem>-n<ext>\n",
         stderr);
   return 2;
 }
@@ -307,6 +317,177 @@ static int cmd_status(int argc, char **argv) {
   return 0;
 }
 
+// --- brj scan ---
+
+static volatile sig_atomic_t interrupted;
+
+static void on_sigint(int sig) {
+  (void)sig;
+  interrupted = 1;
+}
+
+static bool scan_canceled(void *ctx) {
+  (void)ctx;
+  return interrupted != 0;
+}
+
+static bool parse_int(const char *s, int lo, int hi, int *out) {
+  char *end;
+  errno = 0;
+  long v = strtol(s, &end, 10);
+  if (!*s || *end || errno || v < lo || v > hi)
+    return false;
+  *out = (int)v;
+  return true;
+}
+
+// "X,Y,W,H" in mm (decimals allowed) -> hundredths of mm.
+static bool parse_area(const char *s, brj_scan_area_t *a) {
+  int v[4];
+  const char *p = s;
+  for (int i = 0; i < 4; i++) {
+    char *end;
+    errno = 0;
+    double d = strtod(p, &end);
+    if (end == p || errno || !isfinite(d) || fabs(d) > 100000.0)
+      return false;
+    v[i] = (int)lround(d * 100.0);
+    if (i < 3 && *end != ',')
+      return false;
+    p = end + (i < 3);
+    if (i == 3 && *end)
+      return false;
+  }
+  *a = (brj_scan_area_t){v[0], v[1], v[2], v[3]};
+  return true;
+}
+
+typedef struct {
+  const char *out;
+  brj_out_format_t fmt;
+  int failed; // a write failed: its message is printed already
+} scan_sink_t;
+
+// Page n's file name: OUT with its first %d replaced by n, else OUT for page 1
+// and <stem>-<n><ext> after.
+static bool page_path(const char *out, unsigned n, char *buf, size_t cap) {
+  const char *pct = strstr(out, "%d");
+  int len;
+  if (pct)
+    len = snprintf(buf, cap, "%.*s%u%s", (int)(pct - out), out, n, pct + 2);
+  else if (n == 1)
+    len = snprintf(buf, cap, "%s", out);
+  else {
+    const char *slash = strrchr(out, '/');
+    const char *dot = strrchr(out, '.');
+    if (!dot || (slash && dot < slash) || dot == (slash ? slash + 1 : out))
+      dot = out + strlen(out);
+    len = snprintf(buf, cap, "%.*s-%u%s", (int)(dot - out), out, n, dot);
+  }
+  return len >= 0 && (size_t)len < cap;
+}
+
+static bool scan_on_page(void *ctx, const brj_scan_page_t *pg) {
+  scan_sink_t *s = ctx;
+  char path[4096], err[256];
+  if (!page_path(s->out, pg->number, path, sizeof path)) {
+    fprintf(stderr, "brj: page %u: output name too long\n", pg->number);
+    s->failed = 1;
+    return false;
+  }
+  if (!brj_scan_page_write(pg, s->fmt, path, err, sizeof err)) {
+    fprintf(stderr, "brj: page %u: %s\n", pg->number, err);
+    s->failed = 1;
+    return false;
+  }
+  fprintf(stderr, "page %u: %ux%u, %d dpi -> %s\n", pg->number, pg->width, pg->height, pg->dpi,
+          path);
+  return true;
+}
+
+static int cmd_scan(int argc, char **argv) {
+  const char *host = getenv("BRJ_DEVICE_HOST"), *out = NULL;
+  brj_scan_request_t rq;
+  brj_scan_request_default(&rq);
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  for (int i = 0; i < argc; i++) {
+    const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+    if (!v)
+      return usage();
+    i++;
+    if (strcmp(a, "--host") == 0)
+      host = v;
+    else if (strcmp(a, "--port") == 0) {
+      if (!parse_int(v, 1, 65535, &o.port))
+        return usage();
+    } else if (strcmp(a, "-o") == 0)
+      out = v;
+    else if (strcmp(a, "--source") == 0) {
+      if (strcmp(v, "auto") == 0)
+        rq.source = BRJ_SCAN_SRC_AUTO;
+      else if (strcmp(v, "flatbed") == 0)
+        rq.source = BRJ_SCAN_SRC_FLATBED;
+      else if (strcmp(v, "adf") == 0)
+        rq.source = BRJ_SCAN_SRC_ADF;
+      else
+        return usage();
+    } else if (strcmp(a, "--mode") == 0) {
+      if (strcmp(v, "color") == 0)
+        rq.mode = BRJ_SCAN_COLOR;
+      else if (strcmp(v, "gray") == 0)
+        rq.mode = BRJ_SCAN_GRAY;
+      else if (strcmp(v, "lineart") == 0)
+        rq.mode = BRJ_SCAN_LINEART;
+      else
+        return usage();
+    } else if (strcmp(a, "--resolution") == 0) {
+      if (!parse_int(v, 1, 100000, &rq.dpi))
+        return usage();
+    } else if (strcmp(a, "--brightness") == 0) {
+      if (!parse_int(v, -1000, 1000, &rq.brightness))
+        return usage();
+    } else if (strcmp(a, "--contrast") == 0) {
+      if (!parse_int(v, -1000, 1000, &rq.contrast))
+        return usage();
+    } else if (strcmp(a, "--area") == 0) {
+      if (!parse_area(v, &rq.area))
+        return usage();
+    } else
+      return usage();
+  }
+  if (!out)
+    return usage();
+  scan_sink_t sink = {.out = out};
+  if (!brj_out_format_from_path(out, &sink.fmt)) {
+    fprintf(stderr, "brj: %s: unknown format (use .pnm .ppm .pgm .pbm .png .jpg .jpeg)\n", out);
+    return 2;
+  }
+  if (sink.fmt == BRJ_OUT_JPEG && rq.mode == BRJ_SCAN_LINEART) {
+    fputs("brj: JPEG cannot hold line-art; use .pbm or .png\n", stderr);
+    return 2;
+  }
+  if (!have_host(host))
+    return 2;
+
+  struct sigaction sa = {0};
+  sa.sa_handler = on_sigint;
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGINT, &sa, NULL);
+  o.canceled = scan_canceled;
+
+  char err[256];
+  brj_scan_result_t r = brj_scan_run(brj_model_j470dw(), host, &o, &rq, scan_on_page, &sink, err,
+                                     sizeof err);
+  if (r == BRJ_SCAN_OK)
+    return 0;
+  if (!(r == BRJ_SCAN_ERR_SINK && sink.failed))
+    fprintf(stderr, "brj: scan failed: %s: %s\n", brj_scan_result_str(r), err);
+  else
+    fprintf(stderr, "brj: scan failed: %s\n", brj_scan_result_str(r));
+  return 1;
+}
+
 int main(int argc, char **argv) {
   if (argc < 2)
     return usage();
@@ -316,5 +497,7 @@ int main(int argc, char **argv) {
     return cmd_send(argc - 2, argv + 2);
   if (strcmp(argv[1], "status") == 0)
     return cmd_status(argc - 2, argv + 2);
+  if (strcmp(argv[1], "scan") == 0)
+    return cmd_scan(argc - 2, argv + 2);
   return usage();
 }

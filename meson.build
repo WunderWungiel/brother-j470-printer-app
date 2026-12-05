@@ -77,6 +77,14 @@ test('hbp-encoder', python3,
   depends: brj,
   timeout: 600)
 
+# `brj scan` against fake54921.py: synthetic always, capture replay when
+# fixtures/private/scan is present.
+test('scan-cli', python3,
+  args: ['-I', meson.project_source_root() / 'tests' / 'tools' / 'test_brj_scan.py'],
+  env: {'BRJ': brj.full_path()},
+  depends: brj,
+  timeout: 900)
+
 mkpwg = executable('mkpwg', 'tests/integration/mkpwg.c',
   dependencies: cups_dep)
 test('service-smoke', find_program('tests/integration/service-smoke.sh'),
