@@ -301,6 +301,38 @@ TEST(page_jpeg_width_mismatch) {
   brj_scan_page_free(pg);
 }
 
+// A device that streams without ending the page must not grow memory without
+// bound: rows past the requested height, or JPEG bytes past the raw page size
+// plus 1 MiB, are refused.
+TEST(page_store_bounded) {
+  brj_scan_px_area_t a = area(8, 4);
+  brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_GRAY, 300, &a, false);
+  ASSERT_TRUE(pg);
+  uint8_t row[8] = {0};
+  brj_scan_chunk_t c = {BRJ_CHUNK_RAW_ROW, 0x40, 1, 0, row, sizeof row, 12 + sizeof row};
+  for (int i = 0; i < 4; i++)
+    ASSERT_TRUE(brj_scan_page_add(pg, &c));
+  ASSERT_TRUE(!brj_scan_page_add(pg, &c));
+  brj_scan_page_free(pg);
+
+  a = area(16, 16); // raw 768 bytes: cap 768 + 1 MiB
+  pg = brj_scan_page_new(1, BRJ_SCAN_COLOR, 300, &a, false);
+  ASSERT_TRUE(pg);
+  static uint8_t blob[65524];
+  brj_scan_chunk_t j = {BRJ_CHUNK_JPEG, 0x64, 1, 0, blob, sizeof blob, 12 + sizeof blob};
+  size_t total = 0;
+  bool ok = true;
+  while (ok && total < 4u << 20) {
+    ok = brj_scan_page_add(pg, &j);
+    if (ok)
+      total += sizeof blob;
+  }
+  ASSERT_TRUE(!ok);
+  ASSERT_TRUE(total <= 768 + (1u << 20));
+  ASSERT_TRUE(total + sizeof blob > 768 + (1u << 20));
+  brj_scan_page_free(pg);
+}
+
 TEST(page_wrong_chunk_kind) {
   brj_scan_px_area_t a = area(8, 4);
   brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_COLOR, 300, &a, false);

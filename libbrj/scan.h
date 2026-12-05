@@ -40,6 +40,12 @@ typedef enum {
 
 const char *brj_scan_result_str(brj_scan_result_t r);
 
+// Checks what needs no scanner: dpi, brightness, contrast, mode, source and
+// the area's shape. false (err set) on the first problem. brj_scan_run calls it
+// too.
+bool brj_scan_request_check(const brj_model_t *m, const brj_scan_request_t *rq, char *err,
+                            size_t errlen);
+
 typedef struct brj_scan_opts_s {
   int port;               // BRJ_SCAN_PORT
   int connect_timeout_ms; // 5000

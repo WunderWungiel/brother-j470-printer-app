@@ -191,6 +191,7 @@ static brj_scan_result_t receive(conn_t *c, const brj_scan_request_t *rq,
                                  brj_scan_page_fn on_page, void *ctx) {
   brj_scan_page_t *pg = NULL;
   brj_scan_result_t r = BRJ_SCAN_OK;
+  unsigned delivered = 0;
   for (;;) {
     if (is_canceled(c->o)) {
       r = fail(c, BRJ_SCAN_ERR_CANCELED, "canceled");
@@ -207,6 +208,8 @@ static brj_scan_result_t receive(conn_t *c, const brj_scan_request_t *rq,
     if (ch.kind == BRJ_CHUNK_SESSION_END) {
       if (pg)
         r = fail(c, BRJ_SCAN_ERR_PROTOCOL, "page %u has no end mark", pg->number);
+      else if (delivered == 0)
+        r = fail(c, BRJ_SCAN_ERR_DEVICE, "the scanner ended the scan with no pages");
       break;
     }
     if (ch.kind == BRJ_CHUNK_UNKNOWN) {
@@ -228,6 +231,7 @@ static brj_scan_result_t receive(conn_t *c, const brj_scan_request_t *rq,
       }
       brj_scan_page_finish(pg);
       bool ok = on_page(ctx, pg);
+      delivered++;
       brj_scan_page_free(pg);
       pg = NULL;
       if (!ok) {
@@ -235,8 +239,9 @@ static brj_scan_result_t receive(conn_t *c, const brj_scan_request_t *rq,
         break;
       }
     } else if (!brj_scan_page_add(pg, &ch)) {
-      r = fail(c, BRJ_SCAN_ERR_PROTOCOL, "unexpected chunk 0x%02x for page %u (page %u)",
-               ch.id, ch.page, pg->number);
+      r = fail(c, BRJ_SCAN_ERR_PROTOCOL,
+               "page %u: unexpected data (chunk 0x%02x for page %u, or more than asked for)",
+               pg->number, ch.id, ch.page);
       break;
     }
     consume(c, ch.consumed);
@@ -331,6 +336,9 @@ static brj_scan_result_t session(conn_t *c, const brj_model_t *m, const char *ho
 
   // 6. Area.
   int max_h = brj_scan_max_height_px(caps, rq->dpi, from_adf, lease.height_px);
+  if (max_h < 1)
+    return fail(c, BRJ_SCAN_ERR_DEVICE, "the scanner reported no scan height (lease %d px)",
+                lease.height_px);
   brj_scan_px_area_t a;
   if (!brj_scan_area_to_px(caps, rq->dpi, &rq->area, max_h, &a, c->err, c->errlen))
     return BRJ_SCAN_ERR_INVALID;
@@ -342,6 +350,31 @@ static brj_scan_result_t session(conn_t *c, const brj_model_t *m, const char *ho
   return receive(c, rq, &a, from_adf, on_page, ctx);
 }
 
+bool brj_scan_request_check(const brj_model_t *m, const brj_scan_request_t *rq, char *err,
+                            size_t errlen) {
+  const char *why = NULL;
+  if (!m->scan || !brj_scan_caps_has_dpi(m->scan, rq->dpi)) {
+    snprintf(err, errlen, "%d dpi is not a scan resolution of this model", rq->dpi);
+    return false;
+  }
+  if (rq->brightness < 0 || rq->brightness > 100 || rq->contrast < 0 || rq->contrast > 100)
+    why = "brightness and contrast must be 0..100";
+  else if (rq->mode != BRJ_SCAN_COLOR && rq->mode != BRJ_SCAN_GRAY &&
+           rq->mode != BRJ_SCAN_LINEART)
+    why = "unknown scan mode";
+  else if (rq->source != BRJ_SCAN_SRC_AUTO && rq->source != BRJ_SCAN_SRC_FLATBED &&
+           rq->source != BRJ_SCAN_SRC_ADF)
+    why = "unknown scan source";
+  if (why) {
+    snprintf(err, errlen, "%s", why);
+    return false;
+  }
+  // The area's shape (negative, zero width or height, past the right edge);
+  // the bottom edge needs the lease and is checked in the session.
+  brj_scan_px_area_t px;
+  return brj_scan_area_to_px(m->scan, rq->dpi, &rq->area, 1 << 20, &px, err, errlen);
+}
+
 brj_scan_result_t brj_scan_run(const brj_model_t *m, const char *host, const brj_scan_opts_t *o,
                                const brj_scan_request_t *rq, brj_scan_page_fn on_page, void *ctx,
                                char *err, size_t errlen) {
@@ -350,16 +383,8 @@ brj_scan_result_t brj_scan_run(const brj_model_t *m, const char *host, const brj
     err[0] = '\0';
 
   // 1. Validate.
-  if (!m->scan || !brj_scan_caps_has_dpi(m->scan, rq->dpi))
-    return fail(&c, BRJ_SCAN_ERR_INVALID, "%d dpi is not a scan resolution of this model",
-                rq->dpi);
-  if (rq->brightness < 0 || rq->brightness > 100 || rq->contrast < 0 || rq->contrast > 100)
-    return fail(&c, BRJ_SCAN_ERR_INVALID, "brightness and contrast must be 0..100");
-  if (rq->mode != BRJ_SCAN_COLOR && rq->mode != BRJ_SCAN_GRAY && rq->mode != BRJ_SCAN_LINEART)
-    return fail(&c, BRJ_SCAN_ERR_INVALID, "unknown scan mode");
-  if (rq->source != BRJ_SCAN_SRC_AUTO && rq->source != BRJ_SCAN_SRC_FLATBED &&
-      rq->source != BRJ_SCAN_SRC_ADF)
-    return fail(&c, BRJ_SCAN_ERR_INVALID, "unknown scan source");
+  if (!brj_scan_request_check(m, rq, err, errlen))
+    return BRJ_SCAN_ERR_INVALID;
 
   c.buf = malloc(BUF_CAP);
   if (!c.buf)

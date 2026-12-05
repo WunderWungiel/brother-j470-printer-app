@@ -5,9 +5,10 @@ MFC-J470DW, using `tools/rig/scan` and `tools/scandump.py`. Captures are in
 `fixtures/private/scan/` (not committed). Every fact here comes from those
 captures unless it is marked **unverified**.
 
-Verification: `tests/tools/test_scandump.py` rebuilds all 18 flatbed cases
-(Colour / Grey / Line-art × 100 / 300 / 600 dpi × full / sub-area) and the
-3-page ADF case from the wire. The output is **byte-identical** to
+Verification: `tests/tools/test_scandump.py` rebuilds the 18-case flatbed
+matrix (Colour / Grey / Line-art × 100 / 300 / 600 dpi × full / sub-area),
+the 6 resolution cases added later (24 in all) and the ADF cases from the
+wire. The output is **byte-identical** to
 scanimage's output in every case.
 
 Prior art and how it compares: `prior-art.md`.
@@ -20,9 +21,9 @@ Prior art and how it compares: `prior-art.md`.
   (connection 1, closed after the reply), then the scan session
   (connection 2).
 - On connect, the device first sends a 9-byte status line ending in CRLF:
-  - `+OK 200\r\n` means ready. This is the only one observed.
-  - `-NG 401` means busy (from prior art, **unverified**). Expect it while a
-    copy or another scan is running.
+  - `+OK 200\r\n` means ready.
+  - `-NG 401\r\n` means busy: another connection is open (verified, §6).
+    It comes at once, not after the ~1 s a ready greeting takes.
 
 ## 2. Request framing (client → device)
 
@@ -123,8 +124,9 @@ That is the opposite of what mfc-j430w claims. Values observed:
   `208,211,800,801` @300 on the glass, became `1059,211,1651,801`. The
   device **fed the page** and scanned that box of it (the owner checked the
   image against the paper). One capture only, so the x shift (+851 px @300)
-  has no derived rule (**unverified** beyond this case). Our client never
-  sends a flatbed sub-area while `adf=1`, so it does not need the rule.
+  has no derived rule (**unverified** beyond this case). Our client refuses
+  any sub-area when the scan comes from the feeder, so it does not need the
+  rule yet.
 
 ### Device capabilities (this unit)
 
@@ -226,9 +228,8 @@ must do the same to produce an image of the requested size.
   last chunk's row counter (header offset 6) down. The counter lags the
   real content by up to one 16-row MCU band, which is blank paper margin.
   This matches brscan4 to well over 40 dB PSNR.
-- A real client should also crop to the counter, rather than return a
-  legal-length page with white at the bottom. That is a product decision
-  for the eSCL phase.
+- Our client (`scan_page`) crops ADF pages to the counter instead, so a
+  page ends where the device stopped sending rows (A4: about 299 mm).
 
 ## 5. Scan area (`A`)
 

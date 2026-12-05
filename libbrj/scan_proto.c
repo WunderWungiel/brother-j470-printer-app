@@ -13,24 +13,47 @@ static int round16(double v) { return (int)floor(v / 16.0 + 0.5) * 16; }
 
 static double mm100_to_px(int mm100, int dpi) { return mm100 * (double)dpi / 2540.0; }
 
+// Hundredths of mm as the user typed them: "20", "20.5", "20.25".
+static const char *mm_str(char *buf, size_t cap, int mm100) {
+  int a = mm100 < 0 ? -mm100 : mm100;
+  const char *sign = mm100 < 0 ? "-" : "";
+  if (a % 100 == 0)
+    snprintf(buf, cap, "%s%d", sign, a / 100);
+  else if (a % 10 == 0)
+    snprintf(buf, cap, "%s%d.%d", sign, a / 100, a % 100 / 10);
+  else
+    snprintf(buf, cap, "%s%d.%02d", sign, a / 100, a % 100);
+  return buf;
+}
+
+// "X,Y mm WxH mm" for error messages.
+static void area_msg(char *err, size_t errlen, const brj_scan_area_t *a, const char *what) {
+  char x[16], y[16], w[16], h[16];
+  snprintf(err, errlen, "scan area %s,%s mm %sx%s mm %s", mm_str(x, sizeof x, a->x),
+           mm_str(y, sizeof y, a->y), mm_str(w, sizeof w, a->w), mm_str(h, sizeof h, a->h),
+           what);
+}
+
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 int brj_scan_max_height_px(const brj_scan_caps_t *c, int dpi, bool adf, int lease_h_px) {
-  if (!adf)
-    return lease_h_px;
+  if (!adf) {
+    // The lease is the device's word; keep it within the glass.
+    int glass = (int)ceil(mm100_to_px(c->flatbed_max_length, dpi));
+    return lease_h_px < 0 ? 0 : lease_h_px > glass ? glass : lease_h_px;
+  }
   return (int)floor(mm100_to_px(c->adf_max_length, dpi) - c->origin_y_300 * (double)dpi / 300.0);
 }
 
 bool brj_scan_area_to_px(const brj_scan_caps_t *c, int dpi, const brj_scan_area_t *a,
                          int max_h_px, brj_scan_px_area_t *out, char *err, size_t errlen) {
   if (a->x < 0 || a->y < 0 || a->w < 0 || a->h < 0) {
-    snprintf(err, errlen, "scan area %d,%d %dx%d is negative", a->x, a->y, a->w, a->h);
+    area_msg(err, errlen, a, "is negative");
     return false;
   }
   int max_w = round16(mm100_to_px(c->max_width, dpi));
   if ((a->w == 0) != (a->h == 0) || (a->w == 0 && (a->x != 0 || a->y != 0))) {
-    snprintf(err, errlen, "scan area %d,%d %dx%d has no width or height", a->x, a->y, a->w,
-             a->h);
+    area_msg(err, errlen, a, "has no width or height");
     return false;
   }
   if (a->w == 0 && a->h == 0) {
@@ -44,8 +67,7 @@ bool brj_scan_area_to_px(const brj_scan_caps_t *c, int dpi, const brj_scan_area_
   int y1 = clampi((int)floor(mm100_to_px(a->y, dpi) - oy), 0, max_h_px);
   int y2 = clampi((int)floor(mm100_to_px(a->y + a->h, dpi) - oy), 0, max_h_px);
   if (x1 >= max_w || y1 >= max_h_px) {
-    snprintf(err, errlen, "scan area %d,%d %dx%d starts outside the source", a->x, a->y,
-             a->w, a->h);
+    area_msg(err, errlen, a, "starts outside the source");
     return false;
   }
   // x1 and max_w are multiples of 16 and x1 < max_w, so x1 + 16 fits.

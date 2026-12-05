@@ -231,7 +231,9 @@ lossless and small. JPEG can't hold line-art.
   (`-o scan.png` → `scan.png`, `scan-2.png`, …).
 
 Each page prints `page N: WxH, DPI dpi -> FILE` when it is written. A file
-appears only once its page is complete.
+appears only once its page is complete. An existing file of the same name
+is replaced without asking, and a shorter batch leaves the higher-numbered
+files of an earlier one in place: use a fresh name or folder per batch.
 
 **Feeder pages are cropped to the paper.** The scanner does not know how
 long a page in the feeder is, so it reads up to legal length and stops
@@ -251,9 +253,13 @@ grey or legal-length tail. Glass scans always have the requested size.
 | `timed out` | the scanner stopped answering (Wi-Fi dropped, printer busy with an error). Check the panel and retry |
 | `connection lost` | the connection dropped mid-scan; the page in progress is not saved |
 | `canceled` | you pressed Ctrl-C; the scanner is told to stop, and the page in progress is not saved |
-| `invalid request` | a resolution the scanner doesn't have, brightness/contrast outside 0–100, an area outside the glass or with no width or height, or an area with the feeder |
+| `invalid request` | an area below the bottom of the glass, or an area with the feeder (the feeder takes whole pages only) |
+| `device error` | the scanner refused or ended the scan without pages; check the panel and retry |
 
-Exit code 2 means the command line was wrong (unknown option or format).
+Exit code 2 means the command line was wrong, and nothing was sent to the
+scanner: an unknown option or format, a resolution the scanner doesn't have,
+brightness or contrast outside 0–100, or an area that is negative, has no
+width or height, or starts right of the glass.
 
 **Firewall:** nothing to open. `brj scan` only makes outbound TCP
 connections to port 54921.

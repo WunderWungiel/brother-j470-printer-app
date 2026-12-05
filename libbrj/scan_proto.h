@@ -19,7 +19,8 @@ typedef struct brj_scan_area_s { int x, y, w, h; } brj_scan_area_t;
 // Device pixels at the scan dpi, as sent in the X request's A field.
 typedef struct brj_scan_px_area_s { int x1, y1, x2, y2; } brj_scan_px_area_t;
 
-// Full-source height in px. Flatbed: lease_h_px. ADF (the lease height is 0):
+// Full-source height in px. Flatbed: lease_h_px clamped to
+// [0, ceil(flatbed_max_length·dpi/2540)]. ADF (the lease height is 0):
 // floor(adf_max_length·dpi/2540 − origin_y_300·dpi/300).
 int brj_scan_max_height_px(const brj_scan_caps_t *c, int dpi, bool adf, int lease_h_px);
 

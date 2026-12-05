@@ -436,6 +436,35 @@ TEST(scan_adf_subarea_rejected) {
   }
 }
 
+// A session that ends before any page is a device failure, not success.
+TEST(scan_no_pages_fails) {
+  fake_t *f = fake_new();
+  put_session_end(f);
+  brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_FLATBED);
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  pages_t pg = {.ok = true};
+  run_t r = run(f, &rq, &o, &pg);
+  ASSERT_EQ_INT(r.r, BRJ_SCAN_ERR_DEVICE);
+  ASSERT_TRUE(strstr(r.err, "no pages") != NULL);
+  free(f);
+}
+
+// A flatbed lease with no height would make an empty A: refuse before X.
+TEST(scan_flatbed_lease_no_height) {
+  fake_t *f = fake_new();
+  f->lease_h = 0; // adf = 2: glass
+  brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_FLATBED);
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  pages_t pg = {.ok = true};
+  run_t r = run(f, &rq, &o, &pg);
+  ASSERT_EQ_INT(r.r, BRJ_SCAN_ERR_DEVICE);
+  ASSERT_TRUE(strstr(r.err, "height") != NULL);
+  ASSERT_TRUE(!saw_x(f));
+  free(f);
+}
+
 TEST(scan_busy_greeting) {
   fake_t *f = fake_new();
   f->greeting[0] = "-NG 401\r\n";

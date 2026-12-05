@@ -467,6 +467,11 @@ static int cmd_scan(int argc, char **argv) {
     fputs("brj: JPEG cannot hold line-art; use .pbm or .png\n", stderr);
     return 2;
   }
+  char err[256];
+  if (!brj_scan_request_check(brj_model_j470dw(), &rq, err, sizeof err)) {
+    fprintf(stderr, "brj: %s\n", err);
+    return 2;
+  }
   if (!have_host(host))
     return 2;
 
@@ -476,7 +481,6 @@ static int cmd_scan(int argc, char **argv) {
   sigaction(SIGINT, &sa, NULL);
   o.canceled = scan_canceled;
 
-  char err[256];
   brj_scan_result_t r = brj_scan_run(brj_model_j470dw(), host, &o, &rq, scan_on_page, &sink, err,
                                      sizeof err);
   if (r == BRJ_SCAN_OK)

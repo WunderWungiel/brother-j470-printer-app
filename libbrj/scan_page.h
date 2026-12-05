@@ -31,7 +31,8 @@ typedef struct brj_scan_page_s {
 brj_scan_page_t *brj_scan_page_new(unsigned number, brj_scan_mode_t m, int dpi,
                                    const brj_scan_px_area_t *a, bool from_adf);
 // Data chunks only (JPEG for colour, ROW/RAW_ROW otherwise). false: chunk kind
-// wrong for the mode, page number mismatch, or out of memory. The caller
+// wrong for the mode, page number mismatch, more rows than req_height, JPEG
+// bytes past row_bytes·req_height + 1 MiB, or out of memory. The caller
 // handles PAGE_END by calling brj_scan_page_finish.
 bool brj_scan_page_add(brj_scan_page_t *pg, const brj_scan_chunk_t *c);
 // Sets rows_sent, height, jpeg, jpeg_len and jpeg_intact.

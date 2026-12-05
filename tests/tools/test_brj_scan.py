@@ -201,16 +201,32 @@ class TestSynthetic(unittest.TestCase):
                      ["--area", "1,2,3", "-o", "x.png"],
                      ["-o", "x.tiff"],                         # unknown format
                      ["--mode", "lineart", "-o", "x.jpg"],     # JPEG cannot hold line-art
-                     ["--bogus", "-o", "x.png"]):
+                     ["--bogus", "-o", "x.png"],
+                     # request errors that need no scanner: refused before connecting
+                     ["--brightness", "200", "-o", "x.png"],
+                     ["--contrast", "-1", "-o", "x.png"],
+                     ["--resolution", "1200", "-o", "x.png"],
+                     ["--area", "-1,0,10,10", "-o", "x.png"],
+                     ["--area", "10,10,0,5", "-o", "x.png"],
+                     ["--area", "10,10,0,0", "-o", "x.png"]):
             r = brj_scan(1, *args, cwd=self.dir)
             self.assertEqual(r.returncode, 2, (args, r.stderr))
         self.assertEqual(os.listdir(self.dir), [])
 
-    def test_invalid_resolution(self):
+    def test_bad_request_says_why(self):
         r = brj_scan(1, "--resolution", "1200", "-o", self.path("x.png"))
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("invalid request", r.stderr)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("1200 dpi", r.stderr)
+        r = brj_scan(1, "--area", "10,10,0,5", "-o", self.path("x.png"))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no width or height", r.stderr)
 
+    def test_no_pages_fails(self):
+        f = self.fake("--pages", "0")
+        r = brj_scan(f.port, "--source", "flatbed", "--mode", "gray", "-o", self.path("o.png"))
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("no pages", r.stderr)
+        self.assertEqual(os.listdir(self.dir), [])
 
 def flatbed_cases():
     if not HAVE_CAPS:

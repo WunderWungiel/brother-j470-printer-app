@@ -75,6 +75,8 @@ brj_scan_page_t *brj_scan_page_new(unsigned number, brj_scan_mode_t m, int dpi,
   return pg;
 }
 
+#define JPEG_SLACK ((size_t)1 << 20)
+
 static bool append(brj_scan_page_priv_t *p, const uint8_t *src, size_t n) {
   if (n > p->cap - p->len) {
     size_t cap = p->cap ? p->cap : 65536;
@@ -97,12 +99,16 @@ bool brj_scan_page_add(brj_scan_page_t *pg, const brj_scan_chunk_t *c) {
   if (c->page != pg->number)
     return false;
   if (pg->mode == BRJ_SCAN_COLOR) {
-    if (c->kind != BRJ_CHUNK_JPEG || !append(p, c->payload, c->len))
+    // Bound the store: a JPEG never outgrows the raw page, plus slack.
+    size_t max = pg->row_bytes * pg->req_height + JPEG_SLACK;
+    if (c->kind != BRJ_CHUNK_JPEG || c->len > max - p->len || !append(p, c->payload, c->len))
       return false;
     p->last_rows_done = c->rows_done;
     return true;
   }
   if (c->kind != BRJ_CHUNK_ROW && c->kind != BRJ_CHUNK_RAW_ROW)
+    return false;
+  if (p->nrows >= pg->req_height) // more rows than asked for
     return false;
   if (p->nrows == p->rows_cap) {
     size_t cap = p->rows_cap ? 2 * p->rows_cap : 1024;

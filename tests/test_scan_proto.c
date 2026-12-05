@@ -111,6 +111,29 @@ TEST(area_zero_extent_rejected) {
   ASSERT_EQ_INT(o.y2, 3484);
 }
 
+// The flatbed height comes from the device: clamp it to the glass, and give 0
+// for a lease without one (the session refuses it).
+TEST(max_height_flatbed_bounded) {
+  ASSERT_EQ_INT(brj_scan_max_height_px(caps(), 300, false, 3484), 3484);
+  ASSERT_EQ_INT(brj_scan_max_height_px(caps(), 300, false, 1000000), 3485); // ceil(295 mm)
+  ASSERT_EQ_INT(brj_scan_max_height_px(caps(), 600, false, 6968), 6968);
+  ASSERT_EQ_INT(brj_scan_max_height_px(caps(), 300, false, 0), 0);
+  ASSERT_EQ_INT(brj_scan_max_height_px(caps(), 300, false, -5), 0);
+}
+
+// Area errors speak the user's unit (mm), not hundredths.
+TEST(area_error_in_mm) {
+  brj_scan_area_t a = {30000, 0, 5000, 5000};
+  char err[128] = "";
+  brj_scan_px_area_t o;
+  ASSERT_TRUE(!brj_scan_area_to_px(caps(), 300, &a, 3484, &o, err, sizeof err));
+  ASSERT_TRUE(strstr(err, "300,0 mm") != NULL);
+  ASSERT_TRUE(strstr(err, "50x50 mm") != NULL);
+  brj_scan_area_t b = {2050, 1000, 0, 5000};
+  ASSERT_TRUE(!brj_scan_area_to_px(caps(), 300, &b, 3484, &o, err, sizeof err));
+  ASSERT_TRUE(strstr(err, "20.5,10 mm") != NULL);
+}
+
 // --- requests (scan.md §2) ---
 
 #define ASSERT_BYTES(buf, n, lit)                                          \
