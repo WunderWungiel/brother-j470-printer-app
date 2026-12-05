@@ -1,10 +1,12 @@
 // Brother network scan protocol (TCP 54921), docs/protocol/scan.md.
-// This part: the user's scan area in mm -> device pixels (scan.md §5).
+// Request framing, replies and image chunks (scan.md §2–§4), and the
+// user's scan area in mm -> device pixels (scan.md §5). No I/O here.
 #ifndef BRJ_SCAN_PROTO_H
 #define BRJ_SCAN_PROTO_H
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "model.h"
 
@@ -27,5 +29,66 @@ int brj_scan_max_height_px(const brj_scan_caps_t *c, int dpi, bool adf, int leas
 // the source.
 bool brj_scan_area_to_px(const brj_scan_caps_t *c, int dpi, const brj_scan_area_t *a,
                          int max_h_px, brj_scan_px_area_t *out, char *err, size_t errlen);
+
+#define BRJ_SCAN_PORT 54921
+
+// --- greeting (scan.md §6, §7) ---
+
+typedef enum { BRJ_GREETING_READY, BRJ_GREETING_BUSY, BRJ_GREETING_BAD } brj_scan_greeting_t;
+
+// line without CR/LF: "+OK 200" is READY, "-NG 401" (another connection is
+// open) is BUSY, anything else BAD.
+brj_scan_greeting_t brj_scan_parse_greeting(const char *line);
+
+// --- requests (scan.md §2) ---
+// Each writes one framed request and returns its length, 0 if cap is too small.
+
+size_t brj_scan_req_query(uint8_t *buf, size_t cap);                            // ESC Q
+size_t brj_scan_req_lease(uint8_t *buf, size_t cap, int dpi, brj_scan_mode_t m); // ESC I R M
+size_t brj_scan_req_adf_probe(uint8_t *buf, size_t cap);                        // ESC D ADF
+// ESC X. Colour is C=JPEG with J=MID; Grey and Line-art are C=RLENGTH, no J.
+size_t brj_scan_req_start(uint8_t *buf, size_t cap, int dpi, brj_scan_mode_t m,
+                          int brightness, int contrast, const brj_scan_px_area_t *a);
+
+// --- replies (scan.md §3) ---
+
+typedef struct brj_scan_lease_s {
+  int status, xdpi, ydpi;
+  int adf; // 1 = paper in feeder, 2 = empty
+  int width_mm, width_px, height_mm, height_px;
+} brj_scan_lease_t;
+
+// I reply: u8 status, u16 LE length, ASCII "xdpi,ydpi,adf,w_mm,w_px,h_mm,h_px,"
+// NUL. >0: bytes consumed; 0: need more bytes; -1: malformed.
+int brj_scan_parse_lease(const uint8_t *buf, size_t len, brj_scan_lease_t *out);
+
+// The 30-byte Q reply, same convention; malformed unless byte 0 == 0xC1.
+int brj_scan_parse_query_reply(const uint8_t *buf, size_t len);
+
+// --- image chunks (scan.md §4) ---
+
+typedef enum {
+  BRJ_CHUNK_NEED_MORE,
+  BRJ_CHUNK_JPEG,        // 0x64: a slice of the page's JPEG stream
+  BRJ_CHUNK_ROW,         // 0x42: one PackBits-coded row
+  BRJ_CHUNK_RAW_ROW,     // 0x40: one uncompressed row
+  BRJ_CHUNK_PAGE_END,    // 0x82
+  BRJ_CHUNK_SESSION_END, // 0x80
+  BRJ_CHUNK_UNKNOWN      // anything else, e.g. a 1-byte status such as 0x83 (cancel ack)
+} brj_scan_chunk_kind_t;
+
+typedef struct brj_scan_chunk_s {
+  brj_scan_chunk_kind_t kind;
+  uint8_t id;                // first byte, also for UNKNOWN
+  unsigned page;             // header offset 3
+  unsigned rows_done;        // header offset 6 (JPEG progress)
+  const uint8_t *payload;    // points into buf
+  size_t len;
+  size_t consumed;           // bytes to drop from buf; 0 for NEED_MORE, 1 for SESSION_END/UNKNOWN
+} brj_scan_chunk_t;
+
+// Classify the chunk at the start of buf. A known id whose bytes 1–2 are not
+// 07 00, or a data chunk longer than 65524 bytes, is UNKNOWN.
+void brj_scan_next_chunk(const uint8_t *buf, size_t len, brj_scan_chunk_t *out);
 
 #endif

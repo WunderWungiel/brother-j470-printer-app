@@ -7,6 +7,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static int round16(double v) { return (int)floor(v / 16.0 + 0.5) * 16; }
 
@@ -49,4 +50,155 @@ bool brj_scan_area_to_px(const brj_scan_caps_t *c, int dpi, const brj_scan_area_
     y2 = y1 + 1;
   *out = (brj_scan_px_area_t){x1, y1, x2, y2};
   return true;
+}
+
+// --- greeting ---
+
+brj_scan_greeting_t brj_scan_parse_greeting(const char *line) {
+  if (!line)
+    return BRJ_GREETING_BAD;
+  if (strncmp(line, "+OK 200", 7) == 0)
+    return BRJ_GREETING_READY;
+  if (strncmp(line, "-NG 401", 7) == 0)
+    return BRJ_GREETING_BUSY;
+  return BRJ_GREETING_BAD;
+}
+
+// --- requests ---
+
+// Frame "ESC <body> 0x80" into buf; body holds the type letter and LF-ended
+// fields. Returns the length, 0 if it does not fit.
+static size_t frame(uint8_t *buf, size_t cap, const char *body, int body_len) {
+  if (body_len < 0 || (size_t)body_len + 2 > cap)
+    return 0;
+  buf[0] = 0x1b;
+  memcpy(buf + 1, body, (size_t)body_len);
+  buf[body_len + 1] = 0x80;
+  return (size_t)body_len + 2;
+}
+
+static const char *mode_code(brj_scan_mode_t m) {
+  switch (m) {
+  case BRJ_SCAN_COLOR: return "CGRAY";
+  case BRJ_SCAN_GRAY: return "GRAY64";
+  default: return "TEXT";
+  }
+}
+
+size_t brj_scan_req_query(uint8_t *buf, size_t cap) { return frame(buf, cap, "Q\n", 2); }
+
+size_t brj_scan_req_adf_probe(uint8_t *buf, size_t cap) {
+  return frame(buf, cap, "D\nADF\n", 6);
+}
+
+size_t brj_scan_req_lease(uint8_t *buf, size_t cap, int dpi, brj_scan_mode_t m) {
+  char body[64];
+  int n = snprintf(body, sizeof body, "I\nR=%d,%d\nM=%s\n", dpi, dpi, mode_code(m));
+  return n < (int)sizeof body ? frame(buf, cap, body, n) : 0;
+}
+
+size_t brj_scan_req_start(uint8_t *buf, size_t cap, int dpi, brj_scan_mode_t m,
+                          int brightness, int contrast, const brj_scan_px_area_t *a) {
+  char body[256];
+  bool jpeg = m == BRJ_SCAN_COLOR;
+  int n = snprintf(body, sizeof body,
+                   "X\nR=%d,%d\nM=%s\nC=%s\n%sB=%d\nN=%d\nA=%d,%d,%d,%d\n"
+                   "S=NORMAL_SCAN\nP=0\nG=0\nL=0\n",
+                   dpi, dpi, mode_code(m), jpeg ? "JPEG" : "RLENGTH", jpeg ? "J=MID\n" : "",
+                   brightness, contrast, a->x1, a->y1, a->x2, a->y2);
+  return n < (int)sizeof body ? frame(buf, cap, body, n) : 0;
+}
+
+// --- replies ---
+
+int brj_scan_parse_lease(const uint8_t *buf, size_t len, brj_scan_lease_t *out) {
+  if (len < 3)
+    return 0;
+  size_t n = (size_t)buf[1] | (size_t)buf[2] << 8;
+  if (len < 3 + n)
+    return 0;
+  int v[7], nv = 0;
+  const uint8_t *p = buf + 3, *end = buf + 3 + n;
+  while (p < end && *p != 0) {
+    if (nv == 7 || *p < '0' || *p > '9')
+      return -1;
+    long x = 0;
+    while (p < end && *p >= '0' && *p <= '9') {
+      x = x * 10 + (*p++ - '0');
+      if (x > 1000000)
+        return -1;
+    }
+    if (p == end || *p != ',')
+      return -1;
+    p++;
+    v[nv++] = (int)x;
+  }
+  if (nv != 7)
+    return -1;
+  *out = (brj_scan_lease_t){buf[0], v[0], v[1], v[2], v[3], v[4], v[5], v[6]};
+  return (int)(3 + n);
+}
+
+int brj_scan_parse_query_reply(const uint8_t *buf, size_t len) {
+  if (len < 1)
+    return 0;
+  if (buf[0] != 0xc1)
+    return -1;
+  if (len < 3)
+    return 0;
+  size_t n = 2 + (size_t)buf[2]; // byte 2 counts the bytes after the 2-byte prefix
+  return len < n ? 0 : (int)n;
+}
+
+// --- image chunks ---
+
+#define CHUNK_MAX_PAYLOAD 65524
+
+static unsigned u16le(const uint8_t *p) { return (unsigned)p[0] | (unsigned)p[1] << 8; }
+
+void brj_scan_next_chunk(const uint8_t *buf, size_t len, brj_scan_chunk_t *out) {
+  *out = (brj_scan_chunk_t){.kind = BRJ_CHUNK_NEED_MORE};
+  if (len < 1)
+    return;
+  uint8_t id = buf[0];
+  out->id = id;
+  brj_scan_chunk_kind_t kind;
+  switch (id) {
+  case 0x64: kind = BRJ_CHUNK_JPEG; break;
+  case 0x42: kind = BRJ_CHUNK_ROW; break;
+  case 0x40: kind = BRJ_CHUNK_RAW_ROW; break;
+  case 0x82: kind = BRJ_CHUNK_PAGE_END; break;
+  case 0x80:
+    out->kind = BRJ_CHUNK_SESSION_END;
+    out->consumed = 1;
+    return;
+  default:
+    out->kind = BRJ_CHUNK_UNKNOWN;
+    out->consumed = 1;
+    return;
+  }
+  if (len < 3)
+    return;
+  if (buf[1] != 0x07 || buf[2] != 0x00) {
+    out->kind = BRJ_CHUNK_UNKNOWN;
+    out->consumed = 1;
+    return;
+  }
+  size_t hdr = kind == BRJ_CHUNK_PAGE_END ? 10 : 12;
+  if (len < hdr)
+    return;
+  size_t plen = hdr == 12 ? u16le(buf + 10) : 0;
+  if (plen > CHUNK_MAX_PAYLOAD) {
+    out->kind = BRJ_CHUNK_UNKNOWN;
+    out->consumed = 1;
+    return;
+  }
+  if (len < hdr + plen)
+    return;
+  out->kind = kind;
+  out->page = u16le(buf + 3);
+  out->rows_done = u16le(buf + 6);
+  out->payload = hdr == 12 ? buf + 12 : NULL;
+  out->len = plen;
+  out->consumed = hdr + plen;
 }
