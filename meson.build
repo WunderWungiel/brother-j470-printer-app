@@ -7,6 +7,7 @@ cups_dep = dependency('cups')
 m_dep = meson.get_compiler('c').find_library('m', required: false)
 jpeg_dep = dependency('libjpeg')
 png_dep = dependency('libpng')
+xml_dep = dependency('libxml-2.0', version: '>= 2.13')
 
 libbrj_inc = include_directories('libbrj')
 libbrj = static_library('brj',
@@ -25,12 +26,13 @@ libbrj = static_library('brj',
   'libbrj/scan_page.c',
   'libbrj/scan.c',
   'libbrj/scan_out.c',
+  'libbrj/escl_xml.c',
   include_directories: libbrj_inc,
-  dependencies: [cups_dep, m_dep, jpeg_dep, png_dep])
+  dependencies: [cups_dep, m_dep, jpeg_dep, png_dep, xml_dep])
 libbrj_dep = declare_dependency(
   link_with: libbrj,
   include_directories: libbrj_inc,
-  dependencies: [cups_dep, m_dep, jpeg_dep, png_dep])
+  dependencies: [cups_dep, m_dep, jpeg_dep, png_dep, xml_dep])
 
 # The PAPPL service. PAPPL is needed only here, never by libbrj.
 pappl_dep = dependency('pappl', version: '>= 1.4')
@@ -44,7 +46,7 @@ brother_j470 = executable('brother-j470',
 
 test_inc = include_directories('tests')
 foreach t : ['model', 'status', 'raster_util', 'passthru', 'hbp_settings',
-           'color', 'halftone', 'scan_proto', 'scan_page', 'scan_out']
+           'color', 'halftone', 'scan_proto', 'scan_page', 'scan_out', 'escl_xml']
   test(t, executable('test_' + t, 'tests/test_' + t + '.c',
     include_directories: test_inc,
     dependencies: libbrj_dep))

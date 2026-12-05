@@ -15,5 +15,6 @@
 #include "scan_page.h"
 #include "scan.h"
 #include "scan_out.h"
+#include "escl_xml.h"
 
 #endif
