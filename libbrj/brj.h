@@ -14,5 +14,6 @@
 #include "scan_proto.h"
 #include "scan_page.h"
 #include "scan.h"
+#include "scan_out.h"
 
 #endif
