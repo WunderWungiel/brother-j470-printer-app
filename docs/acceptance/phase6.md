@@ -163,9 +163,52 @@ service) and the limits/quality scaling still run afterwards.
   `TestCalibrationCoverage` (3-count tolerance against the capped
   reference), so the end-to-end pipeline is guarded.
 
-### Live comparison
+### Live comparison round 1 (2026-12-06): native still worse
 
-Pending: two A4 plain `exit-chart` jobs at 300 dpi normal colour, native
-then printer, with the owner's approval and comparison of gradients, hue,
-saturation, the 21 grey steps, banding and smearing. The shipped default
-stays `printer` until this verdict and the Task 5 media checks pass.
+Two A4 plain `exit-chart` jobs were printed from the same 300 dpi PWG
+file with the candidate build (`e5544ae` + this table):
+
+| job | path | log line | duration |
+|---|---|---|---|
+| 17 | native | `Native HBP to BRW2C337A54A224.local:9100 (plain, 600x300)` | 64 s |
+| 18 | pass-through | `Passing through to ipp://BRW2C337A54A224.local:631/ipp/print` | 4 s |
+
+Owner, comparing the sheets: the later (printer) sheet "looks more vivid,
+better detail, overall better". **FAIL** against the Phase 2 criterion.
+
+Both sheets were scanned at 300 dpi colour through the ADF (native first)
+to quantify the gap:
+
+| measure | native | printer |
+|---|---|---|
+| photo-region mean chroma | 90.3 | 110.7 (+23 %) |
+| photo-region detail (`|dx|` mean) | 4.21 | 6.01 |
+| grey ramp steps 1–8 | darker | lighter by 4–8 levels |
+| grey ramp steps 13–18 | lighter | darker by 9–18 levels |
+
+So the printer's own rendering is not just more chromatic; it has more
+contrast (lighter highlights, deeper shadows) than the filter path. The
+grey ramp's mid/dark steps are the clearest defect: the native ramp is
+compressed near black.
+
+### Iteration — contrast pre-compensation
+
+The fit now measures the filter's response to contrast-expanded patches
+instead of the original ones. `pages.py calibration-precomp` (and the
+dark variant) print `128 + (v - 128) × 1.18` per channel, clamped; the
+resulting measurements are stored against the **original** RGB node, so
+`brj_color_rgb_to_cmyk` applies the compensation through the same table
+without extra per-pixel work. Mid grey, black and white are unchanged;
+highlights get lighter and shadows denser.
+
+- References regenerated from the pre-compensated pages; the table was
+  regenerated from them.
+- Pinned colour tests updated (dark neutrals move most, e.g. 76 grey K
+  100 → 121); neutral ramp still has one direction change per CMY plane
+  and monotonic K. Caps still hold: worst grid exceed 0.31 count, maximum
+  sum 1.471.
+- End-to-end encoder check now matches the pre-compensated reference
+  within 4 counts.
+
+A new native sheet is pending the owner's approval and comparison against
+job 18. The shipped default remains `printer`.

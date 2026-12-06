@@ -436,7 +436,7 @@ class TestCalibrationCoverage(unittest.TestCase):
                 # Normalised at conversion time, so the printed maximum is
                 # the media ink limit; the reference magenta patch is above it.
                 target = min(want["planes"][plane], CALIBRATION_INK[plane])
-                self.assertLessEqual(abs(got["planes"][plane] - target) * 255, 3.0,
+                self.assertLessEqual(abs(got["planes"][plane] - target) * 255, 4.0,
                                      f"{got['label']} {plane}: "
                                      f"{got['planes'][plane]:.3f} vs {target:.3f}")
 

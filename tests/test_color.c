@@ -97,21 +97,21 @@ static void check_patch(const brj_hbp_settings_t *s, const struct patch *p) {
 
 TEST(cmyk_calibrated_patches) {
   static const struct patch patches[] = {
-      {76, 76, 76, 89, 81, 95, 100},   // neutral step
-      {128, 128, 128, 66, 54, 71, 22}, // neutral between nodes
+      {76, 76, 76, 87, 79, 93, 121},   // neutral step (contrast-expanded)
+      {128, 128, 128, 65, 54, 71, 21}, // neutral between nodes
       {255, 0, 0, 3, 143, 124, 0},     // red: yellow reduced from Phase 2
       {0, 255, 0, 137, 3, 135, 0},     // green
       {0, 0, 255, 145, 107, 5, 0},     // blue
       {255, 255, 0, 0, 0, 150, 0},     // yellow
       {0, 255, 255, 141, 0, 0, 0},     // cyan
       {255, 0, 255, 0, 146, 0, 0},     // magenta (clipped at its ink limit)
-      {76, 0, 0, 27, 117, 79, 94},     // dark red
-      {76, 76, 0, 36, 46, 126, 51},    // dark yellow
-      {0, 0, 76, 119, 103, 26, 83},    // dark blue
-      {76, 0, 76, 40, 114, 36, 104},   // dark magenta
-      {200, 80, 40, 13, 105, 119, 5},  // interpolated orange
-      {100, 98, 96, 74, 72, 81, 66},   // near-neutral
-      {64, 128, 192, 132, 55, 13, 3},  // interpolated blue-grey
+      {76, 0, 0, 27, 112, 76, 108},    // dark red
+      {76, 76, 0, 37, 49, 122, 69},    // dark yellow
+      {0, 0, 76, 113, 98, 26, 101},    // dark blue
+      {76, 0, 76, 39, 109, 35, 116},   // dark magenta
+      {200, 80, 40, 12, 106, 121, 5},  // interpolated orange
+      {100, 98, 96, 72, 71, 79, 78},   // near-neutral
+      {64, 128, 192, 133, 58, 14, 4},  // interpolated blue-grey
   };
   brj_hbp_settings_t s = settings("stationery", true);
   for (size_t i = 0; i < sizeof patches / sizeof patches[0]; i++)

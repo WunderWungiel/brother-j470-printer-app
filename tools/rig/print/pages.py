@@ -171,13 +171,43 @@ def calibration_dark_layout(w, h):
     return _calibration_positions(w, h, colours)
 
 
+# The printer's own rendering has more contrast and chroma than the Phase 2
+# filter path (scanned exit charts: printer lighter above mid-grey, darker
+# below it, ~20 % more chroma). Measurement pages print this contrast-expanded
+# colour; the table built from them is indexed by the ORIGINAL colour, so the
+# conversion applies the same pre-compensation without touching neutrals'
+# hue or the media ink limits.
+CALIBRATION_CONTRAST = 1.18
+
+
+def _with_contrast(patches):
+    def scale(v):
+        x = 128.0 + (round(v * 255.0) - 128.0) * CALIBRATION_CONTRAST
+        return min(255.0, max(0.0, x)) / 255.0
+
+    out = []
+    for p in patches:
+        q = dict(p)
+        q["print_rgb"] = tuple(scale(c) for c in p["rgb"])
+        out.append(q)
+    return out
+
+
+def calibration_precomp_layout(w, h):
+    return _with_contrast(calibration_layout(w, h))
+
+
+def calibration_dark_precomp_layout(w, h):
+    return _with_contrast(calibration_dark_layout(w, h))
+
+
 def _calibration_body(w, h, title, patches):
     lines = ["/Helvetica-Bold findfont 12 scalefont setfont",
              f"30 {h - 24} moveto ({title}) show",
              "/Helvetica findfont 5 scalefont setfont",
              f"30 {h - 36} moveto (Each swatch is labelled with its 8-bit sRGB hex value.) show"]
     for p in patches:
-        r, g, b = p["rgb"]
+        r, g, b = p.get("print_rgb", p["rgb"])
         lines.append(f"{r:.3f} {g:.3f} {b:.3f} setrgbcolor "
                      f"{p['x']:.2f} {p['y']:.2f} {p['w']:.2f} {p['h']:.2f} rectfill")
     lines += ["0 setgray", "/Helvetica findfont 4.5 scalefont setfont"]
@@ -199,12 +229,25 @@ def calibration_dark(w, h):
                              calibration_dark_layout(w, h))
 
 
+def calibration_precomp(w, h):
+    """Measurement page: prints the contrast-expanded colours for the fit."""
+    return _calibration_body(w, h, "Calibration patches (pre-compensated) - sRGB, 300 dpi",
+                             calibration_precomp_layout(w, h))
+
+
+def calibration_dark_precomp(w, h):
+    return _calibration_body(w, h, "Calibration patches (dark, pre-compensated) - sRGB, 300 dpi",
+                             calibration_dark_precomp_layout(w, h))
+
+
 PAGES = {"white": white, "k100": k100, "cmyk-patches": cmyk_patches, "grey-ramp": grey_ramp,
          "rgb-ramp": rgb_ramp, "text-10pt": text_10pt, "photo-like": photo_like,
          "duplex-4p": duplex_4p, "edge-marks": edge_marks,
          "square-0in": _square_at(0), "square-1in": _square_at(1), "square-2in": _square_at(2),
          "exit-chart": exit_chart, "calibration-patches": calibration_patches,
-         "calibration-dark": calibration_dark}
+         "calibration-dark": calibration_dark,
+         "calibration-precomp": calibration_precomp,
+         "calibration-dark-precomp": calibration_dark_precomp}
 
 
 def main(argv):

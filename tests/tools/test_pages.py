@@ -81,5 +81,31 @@ class CalibrationDarkTest(unittest.TestCase):
         self.assertEqual(labels, drawn)
 
 
+class CalibrationPrecompTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.base = pages.calibration_layout(W, H)
+        cls.body = "\n".join(pages.PAGES["calibration-precomp"](W, H))
+        cls.fills = [(tuple(float(v) for v in m.group(1, 2, 3)),
+                      tuple(float(v) for v in m.group(4, 5, 6, 7)))
+                     for m in RECT.finditer(cls.body)]
+
+    def test_same_layout_and_labels_but_boosted_colours(self):
+        self.assertEqual(len(self.fills), len(self.base))
+        self.assertEqual(set(re.findall(r"#([0-9A-F]{6})", self.body)),
+                         {p["label"].split("#")[1] for p in self.base})
+        drawn = {tuple(round(v, 2) for v in rgb) for rgb, _ in self.fills}
+        original = {tuple(round(v, 2) for v in p["rgb"]) for p in self.base}
+        self.assertNotEqual(drawn, original)
+
+    def test_mid_grey_is_unchanged_and_contrast_expands_around_it(self):
+        by_hex = {p["label"].split("#")[1]: p["rgb"] for p in self.base}
+        fills = {tuple(round(v * 255) for v in rgb) for rgb, _ in self.fills}
+        self.assertIn((128, 128, 128), fills)      # mid grey stays put
+        self.assertIn((0, 0, 0), fills)            # black stays black
+        self.assertIn((255, 255, 255), fills)      # white stays white
+        self.assertNotIn(tuple(round(v * 255) for v in by_hex["4C4C4C"]), fills)
+
+
 if __name__ == "__main__":
     unittest.main()
