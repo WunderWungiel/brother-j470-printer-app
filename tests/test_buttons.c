@@ -169,6 +169,9 @@ static bool setup(fixture_t *f, bool silent, bool occupied) {
   atomic_store(&runs, 0);
   brj_buttons_cfg_default(&f->cfg);
   brj_buttons_conf_default(&f->conf, "/tmp", "brjtest");
+  strcpy(f->conf.folder, "/tmp/brj-buttons-XXXXXX");
+  if (!mkdtemp(f->conf.folder))
+    return false;
   f->cfg.get_host = get_host;
   f->cfg.run = run;
   f->cfg.log = logger;
@@ -190,6 +193,7 @@ static bool setup(fixture_t *f, bool silent, bool occupied) {
     close(f->fake.fd);
   if (f->held_port >= 0)
     close(f->held_port);
+  rmdir(f->conf.folder);
   return false;
 }
 
@@ -200,6 +204,7 @@ static void cleanup(fixture_t *f) {
   close(f->fake.fd);
   if (f->held_port >= 0)
     close(f->held_port);
+  rmdir(f->conf.folder);
 }
 
 static bool start(fixture_t *f) {

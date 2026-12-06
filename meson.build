@@ -85,6 +85,11 @@ test('buttons', executable('test_buttons', 'tests/test_buttons.c',
   include_directories: [test_inc, include_directories('src')],
   dependencies: [libbrj_dep, threads_dep]), timeout: 120)
 
+test('button_action', executable('test_button_action', 'tests/test_button_action.c',
+  'src/button_action.c', 'src/buttons_conf.c',
+  include_directories: [test_inc, include_directories('src')],
+  dependencies: [libbrj_dep, threads_dep]))
+
 test('devlock', executable('test_devlock', 'tests/test_devlock.c', 'src/devlock.c',
   include_directories: [test_inc, include_directories('src')],
   dependencies: threads_dep))

@@ -457,6 +457,7 @@ void brj_buttons_stop(brj_buttons_t *b) {
     pthread_join(b->registrar, NULL);
   if (b->worker_started)
     pthread_join(b->worker, NULL);
+  brj_button_commands_stop_logging(&b->cfg);
   if (b->event_fd >= 0)
     close(b->event_fd);
   if (b->wake[0] >= 0)

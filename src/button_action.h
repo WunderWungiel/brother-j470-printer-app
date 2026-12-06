@@ -10,4 +10,7 @@ brj_scan_result_t brj_button_run(const brj_buttons_cfg_t *c, const brj_buttons_c
     brj_skey_func_t f, const char *host, bool (*canceled)(void *), void *cancel_ctx,
     const struct tm *when, int *pages, char *err, size_t errlen);
 
+// Call after joining button workers, before destroying their logging context.
+void brj_button_commands_stop_logging(const brj_buttons_cfg_t *c);
+
 #endif
