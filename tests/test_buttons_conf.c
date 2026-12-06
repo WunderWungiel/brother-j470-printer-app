@@ -79,6 +79,17 @@ TEST(conf_missing_file_is_default) {
   ASSERT_TRUE(memcmp(&c, &expected, sizeof(c)) == 0);
 }
 
+TEST(conf_missing_file_validates_defaults) {
+  // A long HOME overflows the default folder, so the defaults are invalid.
+  char home[1200], err[256];
+  memset(home, '/', sizeof(home) - 1);
+  home[sizeof(home) - 1] = '\0';
+  brj_buttons_conf_t c;
+  ASSERT_TRUE(!brj_buttons_conf_load(brj_model_j470dw(), "/nonexistent/buttons.conf",
+                                     home, "host", &c, err, sizeof(err)));
+  ASSERT_TRUE(strstr(err, "folder"));
+}
+
 TEST(conf_rejects_newline_in_command) {
   brj_buttons_conf_t c;
   defaults(&c);

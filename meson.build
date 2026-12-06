@@ -38,7 +38,9 @@ libbrj_dep = declare_dependency(
 
 # The PAPPL service. PAPPL is needed only here, never by libbrj.
 pappl_dep = dependency('pappl', version: '>= 1.4')
-pam_dep = dependency('pam')
+# The /buttons login checks PAM directly: PAPPL's global auth also made
+# Print-Job require credentials, which CUPS does not send.
+pam_dep = dependency('pam', version: '>= 1.4')
 avahi_dep = dependency('avahi-client')
 brother_j470 = executable('brother-j470',
   'src/main.c',

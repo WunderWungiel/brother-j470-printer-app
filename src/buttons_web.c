@@ -100,11 +100,15 @@ static void status_html(pappl_client_t *client, const brj_buttons_state_t *state
     [BRJ_REG_NO_REPLY] = "No reply", [BRJ_REG_ERROR] = "Registration error",
     [BRJ_REG_NO_HOST] = "Device host unavailable"
   };
-  if (state->listening)
+  if (state->listening) {
     papplClientHTMLPrintf(client, "<p>Listening on UDP %d</p>\n", port);
-  else
-    papplClientHTMLPrintf(client, "<p>Not listening: port %d is in use (is brscan-skey running?)</p>\n",
-                          port);
+  } else if (*state->listen_error) {
+    papplClientHTMLPuts(client, "<p>Not listening: ");
+    papplClientHTMLEscape(client, state->listen_error, 0);
+    papplClientHTMLPuts(client, "</p>\n");
+  } else {
+    papplClientHTMLPrintf(client, "<p>Not listening on UDP %d</p>\n", port);
+  }
 
   char when[32];
   display_time(state->reg_time, when);

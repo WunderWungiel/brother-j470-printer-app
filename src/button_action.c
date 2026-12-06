@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "button_action.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -27,9 +28,41 @@ static bool make_dirs(char *path) {
   return !mkdir(path, 0700) || errno == EEXIST;
 }
 
+static bool page_name_matches(const char *name, const char *base, const char *ext) {
+  size_t base_len = strlen(base), ext_len = strlen(ext);
+  if (strncmp(name, base, base_len) || name[base_len] != '-')
+    return false;
+  const char *number = name + base_len + 1, *end = name + strlen(name);
+  if (end - number < (ptrdiff_t)ext_len + 2 || end[-ext_len - 1] != '.' ||
+      strcmp(end - ext_len, ext))
+    return false;
+  for (const char *p = number; p < end - ext_len - 1; p++)
+    if (*p < '0' || *p > '9')
+      return false;
+  return true;
+}
+
+// True if any "<stem>-<page>.<ext>" is already in the folder. Checking every
+// page, not only -1, keeps a later page from aborting a press.
+static bool stem_taken(const char *folder, const char *stem, const char *ext) {
+  const char *base = strrchr(stem, '/');
+  base = base ? base + 1 : stem;
+  DIR *dir = opendir(folder);
+  if (!dir)
+    return true;
+  bool taken = false;
+  struct dirent *entry;
+  while (!taken && (entry = readdir(dir)))
+    taken = page_name_matches(entry->d_name, base, ext);
+  closedir(dir);
+  return taken;
+}
+
 bool brj_button_file_stem(const char *folder, brj_skey_func_t f, const struct tm *when,
                           const char *ext, char *stem, size_t len) {
-  char date[32], path[STEM_SIZE + 32];
+  char date[32];
+  if (!folder || !when || !ext || (unsigned)f >= BRJ_SKEY_FUNC_COUNT)
+    return false;
   const char *name = brj_skey_func_name(f);
   size_t folder_len = strlen(folder);
   if (!name || !folder_len || !strftime(date, sizeof(date), "%Y-%m-%d-%H%M%S", when))
@@ -41,14 +74,29 @@ bool brj_button_file_stem(const char *folder, brj_skey_func_t f, const struct tm
                      snprintf(stem, len, "%s%s%s-%s_%d", folder, separator, name, date, i);
     if (n < 0 || (size_t)n >= len)
       return false;
-    n = snprintf(path, sizeof(path), "%s-1.%s", stem, ext);
-    if (n < 0 || (size_t)n >= sizeof(path))
-      return false;
-    struct stat st;
-    if (lstat(path, &st))
-      return errno == ENOENT;
+    if (!stem_taken(folder, stem, ext))
+      return true;
   }
   return false;
+}
+
+// A killed scan can leave ".brj-scan-XXXXXX/page" behind. Remove those
+// leftovers before starting a new press.
+static void remove_stale_staging(const char *folder) {
+  DIR *dir = opendir(folder);
+  if (!dir)
+    return;
+  struct dirent *entry;
+  char path[STEM_SIZE + 16];
+  while ((entry = readdir(dir))) {
+    if (strncmp(entry->d_name, ".brj-scan-", 10))
+      continue;
+    snprintf(path, sizeof(path), "%s/%s/page", folder, entry->d_name);
+    unlink(path);
+    snprintf(path, sizeof(path), "%s/%s", folder, entry->d_name);
+    rmdir(path);
+  }
+  closedir(dir);
 }
 
 typedef struct {
@@ -219,15 +267,32 @@ static void run_command(const brj_buttons_cfg_t *c, const char *name, const char
 brj_scan_result_t brj_button_run(const brj_buttons_cfg_t *c, const brj_buttons_conf_t *conf,
     brj_skey_func_t f, const char *host, bool (*canceled)(void *), void *cancel_ctx,
     const struct tm *when, int *pages, char *err, size_t errlen) {
+  if (!c || !c->run || !conf || !pages || !when ||
+      (unsigned)f >= BRJ_SKEY_FUNC_COUNT) {
+    if (pages)
+      *pages = 0;
+    snprintf(err, errlen, "Invalid button scan arguments");
+    return BRJ_SCAN_ERR_SINK;
+  }
   *pages = 0;
   char folder[sizeof(conf->folder)], stem[STEM_SIZE], staging[STEM_SIZE];
+  size_t folder_len = strnlen(conf->folder, sizeof(conf->folder));
+  if (folder_len == sizeof(conf->folder)) {
+    snprintf(err, errlen, "Scan folder is too long");
+    return BRJ_SCAN_ERR_SINK;
+  }
   if (conf->folder[0] != '/') {
     snprintf(err, errlen, "Scan folder must be an absolute path");
     return BRJ_SCAN_ERR_SINK;
   }
-  strcpy(folder, conf->folder);
+  memcpy(folder, conf->folder, folder_len + 1);
   snprintf(staging, sizeof(staging), "%s/.brj-scan-XXXXXX", folder);
-  if (!make_dirs(folder) || !mkdtemp(staging)) {
+  if (!make_dirs(folder)) {
+    snprintf(err, errlen, "%s: %s", folder, strerror(errno));
+    return BRJ_SCAN_ERR_SINK;
+  }
+  remove_stale_staging(folder);
+  if (!mkdtemp(staging)) {
     snprintf(err, errlen, "%s: %s", folder, strerror(errno));
     return BRJ_SCAN_ERR_SINK;
   }

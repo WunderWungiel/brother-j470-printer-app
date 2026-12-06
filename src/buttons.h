@@ -30,6 +30,7 @@ typedef enum {
 
 typedef struct {
   bool listening;
+  char listen_error[160];  // Why listening is false, for the web page.
   brj_reg_state_t reg;
   int reg_error_status;
   char device_ip[16], local_ip[16];

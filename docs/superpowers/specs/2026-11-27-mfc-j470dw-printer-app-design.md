@@ -294,6 +294,15 @@ as its own PNG or JPEG file, named
 `<button>-YYYY-MM-DD-HHMMSS[_N]-<page>.<ext>`; there is no PDF writer. The
 optional post-scan command receives every page file as an argument.
 
+PAPPL's own settings pages remain unauthenticated. Creating the system
+with the `login` auth service made PAPPL also demand credentials for
+Print-Job and Set-Printer-Attributes; CUPS sends none, so printing would
+break. PAPPL 1.4 offers no per-resource exemption, so the owner approved
+(2026-12-06) limiting the login to `/buttons`, the only page that can run
+commands. The web interface listens on localhost, which bounds the
+exposure to local users. This also adds `pam` as a build dependency, used
+only by `src/webauth.c` for that check.
+
 ### 7.5 Status
 
 Poll the device's IPP `Get-Printer-Attributes`:

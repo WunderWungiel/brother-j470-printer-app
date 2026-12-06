@@ -63,6 +63,7 @@ typedef struct {
 
 static int converse(int count, const struct pam_message **messages,
                     struct pam_response **responses, void *data) {
+  *responses = NULL;
   if (count < 1 || count > PAM_MAX_NUM_MSG)
     return PAM_CONV_ERR;
   const credentials_t *credentials = data;
@@ -95,11 +96,13 @@ failed:
   return PAM_CONV_ERR;
 }
 
-static bool authenticate(const char *service, const char *user, const char *password) {
+static bool authenticate(const char *service, const char *user, const char *password,
+                         const char *confdir) {
   credentials_t credentials = {user, password};
   struct pam_conv conversation = {converse, &credentials};
   pam_handle_t *pam = NULL;
-  int rc = pam_start(service, user, &conversation, &pam);
+  int rc = confdir ? pam_start_confdir(service, user, &conversation, confdir, &pam)
+                   : pam_start(service, user, &conversation, &pam);
   if (rc != PAM_SUCCESS)
     return false;
   rc = pam_authenticate(pam, PAM_DISALLOW_NULL_AUTHTOK);
@@ -113,17 +116,24 @@ static bool authenticate(const char *service, const char *user, const char *pass
   return ok;
 }
 
-brj_auth_result_t brj_webauth_check(const char *authorization, const char *owner,
-                                    const char *pam_service) {
+brj_auth_result_t brj_webauth_check_confdir(const char *authorization, const char *owner,
+                                            const char *pam_service, const char *confdir) {
   char decoded[CREDENTIAL_SIZE];
   const char *password = decode_basic(authorization, decoded);
   brj_auth_result_t result = BRJ_AUTH_REQUIRED;
   if (password && owner) {
     if (strcmp(decoded, owner))
       result = BRJ_AUTH_FORBIDDEN;
-    else if (*password && authenticate(pam_service, owner, password))
+    else if (!pam_service)
+      result = BRJ_AUTH_OK;
+    else if (*password && authenticate(pam_service, owner, password, confdir))
       result = BRJ_AUTH_OK;
   }
   explicit_bzero(decoded, sizeof(decoded));
   return result;
+}
+
+brj_auth_result_t brj_webauth_check(const char *authorization, const char *owner,
+                                    const char *pam_service) {
+  return brj_webauth_check_confdir(authorization, owner, pam_service, NULL);
 }

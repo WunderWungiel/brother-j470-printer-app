@@ -128,24 +128,64 @@ TEST(stem_avoids_existing_file) {
   ASSERT_EQ_INT(rmdir(root), 0);
 }
 
-TEST(existing_later_page_is_not_replaced) {
+TEST(later_page_collision_picks_new_stem) {
   ASSERT_TRUE(setup());
-  char path[128];
+  char path[160], expected[160];
   snprintf(path, sizeof(path), "%s/file-2026-12-06-143005-2.png", root);
   FILE *fp = fopen(path, "w");
   ASSERT_TRUE(fp);
   ASSERT_TRUE(fputs("keep me", fp) >= 0);
   ASSERT_EQ_INT(fclose(fp), 0);
-  ASSERT_EQ_INT(press(BRJ_SKEY_FILE), BRJ_SCAN_ERR_SINK);
-  ASSERT_EQ_INT(pages, 1);
+  ASSERT_EQ_INT(press(BRJ_SKEY_FILE), BRJ_SCAN_OK);
+  ASSERT_EQ_INT(pages, 3);
+
+  // The earlier file is untouched...
   fp = fopen(path, "r");
   ASSERT_TRUE(fp);
   char content[16];
   ASSERT_EQ_STR(fgets(content, sizeof(content), fp), "keep me");
   fclose(fp);
   ASSERT_EQ_INT(unlink(path), 0);
-  snprintf(path, sizeof(path), "%s/file-2026-12-06-143005-1.png", root);
-  ASSERT_EQ_INT(unlink(path), 0);
+
+  // ...and the press moved to a fresh stem instead of failing.
+  for (int i = 1; i <= 3; i++) {
+    snprintf(expected, sizeof(expected), "%s/file-2026-12-06-143005_2-%d.png", root, i);
+    ASSERT_TRUE(access(expected, F_OK) == 0);
+    ASSERT_EQ_INT(unlink(expected), 0);
+  }
+  ASSERT_EQ_INT(rmdir(root), 0);
+}
+
+TEST(stale_staging_directory_is_removed) {
+  ASSERT_TRUE(setup());
+  scan.pages = 0;
+  char dir[160], path[200];
+  snprintf(dir, sizeof(dir), "%s/.brj-scan-old", root);
+  ASSERT_EQ_INT(mkdir(dir, 0700), 0);
+  snprintf(path, sizeof(path), "%s/page", dir);
+  FILE *fp = fopen(path, "w");
+  ASSERT_TRUE(fp);
+  ASSERT_TRUE(fputs("half a page", fp) >= 0);
+  ASSERT_EQ_INT(fclose(fp), 0);
+  ASSERT_EQ_INT(press(BRJ_SKEY_FILE), BRJ_SCAN_OK);
+  ASSERT_TRUE(access(dir, F_OK) != 0);
+  ASSERT_EQ_INT(rmdir(root), 0);
+}
+
+TEST(rejects_bad_arguments) {
+  ASSERT_TRUE(setup());
+  scan.pages = 0;
+  char stem[128];
+  ASSERT_TRUE(!brj_button_file_stem(NULL, BRJ_SKEY_FILE, &when, "png", stem, sizeof(stem)));
+  ASSERT_TRUE(!brj_button_file_stem(root, BRJ_SKEY_FILE, NULL, "png", stem, sizeof(stem)));
+  ASSERT_TRUE(!brj_button_file_stem(root, BRJ_SKEY_FUNC_COUNT, &when, "png", stem, sizeof(stem)));
+  ASSERT_EQ_INT(press(BRJ_SKEY_FUNC_COUNT), BRJ_SCAN_ERR_SINK);
+  ASSERT_EQ_INT(scan.calls, 0);
+
+  brj_buttons_cfg_t cfg = {.run = run, .model = brj_model_j470dw()};
+  ASSERT_EQ_INT(brj_button_run(&cfg, &conf, BRJ_SKEY_FILE, "127.0.0.1", NULL, NULL,
+                               NULL, &pages, err, sizeof(err)), BRJ_SCAN_ERR_SINK);
+  ASSERT_EQ_INT(scan.calls, 0);
   ASSERT_EQ_INT(rmdir(root), 0);
 }
 

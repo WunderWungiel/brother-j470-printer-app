@@ -22,6 +22,7 @@ Ink levels are read from the printer every 30 s.
 
 - meson >= 1.3, a C17 compiler
 - PAPPL >= 1.4 and libcups 2.4 (Arch: `pacman -S pappl`)
+- libpam >= 1.4 (Arch: `pacman -S pam`) for the `/buttons` login
 - libxml2 and the Avahi client library for eSCL
 - mDNS name resolution for `.local` hosts (Avahi + `nss-mdns`), because the
   service reaches the printer by its mDNS name, which keeps working when its
@@ -331,8 +332,18 @@ All four default to the automatic source.
 Saving the page asks for your Linux user name and password. The service
 checks them through PAM service `login`, and only the account it runs as
 may save; any other account gets 403. `BRJ_AUTH_SERVICE` selects another
-PAM service, and `off` disables the login. Printing and PAPPL's own
-settings pages are unchanged.
+PAM service, and `off` disables the login.
+
+**Security note.** Only `/buttons` asks for this login. PAPPL's built-in
+pages (network, printer settings, jobs) are not authenticated. Enabling
+PAPPL's global authentication also made CUPS print jobs and
+Set-Printer-Attributes demand credentials, which desktop printing cannot
+supply, and PAPPL 1.4 has no per-page exemption. With the owner's
+approval the login was therefore limited to the page that can run
+commands. The web interface listens on localhost, so the exposure is
+limited to local users and their browsers. This is a deliberate
+deviation from the original design; see the Phase 5 note in §7.4 of the
+design document.
 
 The folder defaults to `~/Pictures/Scans` and is created with mode 0700.
 Each press writes `<button>-YYYY-MM-DD-HHMMSS-<page>.<ext>`: the button

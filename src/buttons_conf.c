@@ -176,8 +176,11 @@ bool brj_buttons_conf_load(const brj_model_t *m, const char *path, const char *h
                            const char *hostname, brj_buttons_conf_t *c, char *err, size_t errlen) {
   brj_buttons_conf_default(c, home, hostname);
   FILE *fp = fopen(path, "r");
-  if (!fp)
-    return errno == ENOENT || fail(err, errlen, "%s: %s", path, strerror(errno));
+  if (!fp) {
+    if (errno != ENOENT)
+      return fail(err, errlen, "%s: %s", path, strerror(errno));
+    return brj_buttons_conf_check(m, c, err, errlen);
+  }
 
   brj_buttons_conf_t next = *c;
   char *line = NULL;

@@ -4,6 +4,7 @@
 #include "test.h"
 
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -149,19 +150,61 @@ static brj_scan_result_t run(const brj_model_t *model, const char *host,
   return BRJ_SCAN_OK;
 }
 
+static brj_scan_result_t run_one_page_then_fail(const brj_model_t *model, const char *host,
+    const brj_scan_opts_t *opts, const brj_scan_request_t *request,
+    brj_scan_page_fn sink, void *ctx, char *err, size_t errlen) {
+  (void)model;
+  (void)host;
+  (void)opts;
+  (void)request;
+  atomic_fetch_add(&runs, 1);
+  const brj_scan_px_area_t area = {0, 0, 4, 1};
+  const uint8_t row[] = {40, 80, 160, 240};
+  brj_scan_chunk_t chunk = {BRJ_CHUNK_RAW_ROW, 0x40, 1, 0, row, sizeof(row), 12 + sizeof(row)};
+  brj_scan_page_t *page = brj_scan_page_new(1, BRJ_SCAN_GRAY, 300, &area, false);
+  bool ok = page && brj_scan_page_add(page, &chunk);
+  if (ok) {
+    brj_scan_page_finish(page);
+    ok = sink && sink(ctx, page);
+  }
+  brj_scan_page_free(page);
+  snprintf(err, errlen, "read error");
+  return ok ? BRJ_SCAN_ERR_IO : BRJ_SCAN_ERR_SINK;
+}
+
+static atomic_bool scan_entered;
+static brj_scan_result_t run_until_canceled(const brj_model_t *model, const char *host,
+    const brj_scan_opts_t *opts, const brj_scan_request_t *request,
+    brj_scan_page_fn page, void *ctx, char *err, size_t errlen) {
+  (void)model;
+  (void)host;
+  (void)request;
+  (void)page;
+  (void)ctx;
+  (void)err;
+  (void)errlen;
+  atomic_fetch_add(&runs, 1);
+  atomic_store(&scan_entered, true);
+  while (!opts->canceled(opts->cancel_ctx))
+    pause_ms(5);
+  return BRJ_SCAN_ERR_CANCELED;
+}
+
 typedef struct {
   fake_t fake;
   int held_port;
   brj_buttons_t *buttons;
   brj_buttons_cfg_t cfg;
   brj_buttons_conf_t conf;
-  atomic_bool busy_warn;
+  atomic_bool busy_warn, pages_logged;
 } fixture_t;
 
 static void logger(void *ctx, int level, const char *msg) {
   fixture_t *f = ctx;
   if (level == 2 && strstr(msg, "scanner busy"))
     atomic_store(&f->busy_warn, true);
+  if (level == 1 && strstr(msg, "1 page(s) saved"))
+    atomic_store(&f->pages_logged, true);
 }
 
 static bool setup(fixture_t *f, bool silent, bool occupied) {
@@ -239,6 +282,21 @@ static bool wait_requests(fixture_t *f, int count, int ms) {
     pause_ms(10);
   } while (now_ms() < deadline);
   return false;
+}
+
+static void empty_folder(const char *folder) {
+  DIR *dir = opendir(folder);
+  if (!dir)
+    return;
+  struct dirent *entry;
+  char path[1024];
+  while ((entry = readdir(dir))) {
+    if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))
+      continue;
+    snprintf(path, sizeof(path), "%s/%s", folder, entry->d_name);
+    unlink(path);
+  }
+  closedir(dir);
 }
 
 TEST(registers_on_start) {
@@ -429,11 +487,60 @@ TEST(port_in_use_keeps_running) {
   fixture_t f;
   ASSERT_TRUE(setup(&f, false, true));
   ASSERT_TRUE(start(&f));
-  bool listening = state(&f).listening;
+  brj_buttons_state_t s = state(&f);
   pause_ms(100);
   cleanup(&f);
-  ASSERT_TRUE(!listening);
+  ASSERT_TRUE(!s.listening);
+  ASSERT_TRUE(strstr(s.listen_error, "in use"));
   ASSERT_EQ_INT(0, atomic_load(&f.fake.count));
+}
+
+TEST(failed_scan_logs_kept_pages) {
+  fixture_t f;
+  ASSERT_TRUE(setup(&f, false, false));
+  f.cfg.run = run_one_page_then_fail;
+  ASSERT_TRUE(start(&f));
+  bool registered = wait_state(&f, BRJ_REG_OK, 2000);
+  int port = 0, fd = bind_local("127.0.0.1", &port);
+  bool sent = fd >= 0 && send_event(fd, f.cfg.event_port, "brjtest");
+  int64_t deadline = now_ms() + 3000;
+  brj_buttons_state_t s = state(&f);
+  while (sent && (s.scanning || s.last_result != BRJ_SCAN_ERR_IO) && now_ms() < deadline) {
+    pause_ms(10);
+    s = state(&f);
+  }
+  bool logged = atomic_load(&f.pages_logged);
+  if (fd >= 0)
+    close(fd);
+  empty_folder(f.conf.folder);
+  cleanup(&f);
+  ASSERT_TRUE(registered && sent);
+  ASSERT_EQ_INT(BRJ_SCAN_ERR_IO, s.last_result);
+  ASSERT_EQ_INT(1, s.last_pages);
+  ASSERT_TRUE(logged);
+}
+
+TEST(stop_cancels_running_scan) {
+  fixture_t f;
+  ASSERT_TRUE(setup(&f, false, false));
+  f.cfg.run = run_until_canceled;
+  ASSERT_TRUE(start(&f));
+  bool registered = wait_state(&f, BRJ_REG_OK, 2000);
+  int port = 0, fd = bind_local("127.0.0.1", &port);
+  bool sent = fd >= 0 && send_event(fd, f.cfg.event_port, "brjtest");
+  int64_t deadline = now_ms() + 2000;
+  while (sent && !atomic_load(&scan_entered) && now_ms() < deadline)
+    pause_ms(5);
+  bool entered = atomic_load(&scan_entered);
+  int64_t before = now_ms();
+  brj_buttons_stop(f.buttons);
+  int64_t elapsed = now_ms() - before;
+  f.buttons = NULL;
+  if (fd >= 0)
+    close(fd);
+  cleanup(&f);
+  ASSERT_TRUE(registered && sent && entered);
+  ASSERT_TRUE(elapsed < 1000);
 }
 
 TEST(stop_joins_cleanly) {

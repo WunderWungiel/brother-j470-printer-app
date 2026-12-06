@@ -135,13 +135,17 @@ static brj_reg_state_t register_device(brj_buttons_t *b, unsigned generation, in
   if (!len)
     return BRJ_REG_ERROR;
   for (int attempt = 0; attempt < 3; attempt++) {
+    int attempt_error = 0;
     pthread_mutex_lock(&b->mutex);
     bool current = current_round(b, generation);
-    if (current)
-      send(fd, packet, len, 0);
+    if (current && send(fd, packet, len, 0) < 0)
+      attempt_error = errno;
     pthread_mutex_unlock(&b->mutex);
     if (!current)
       break;
+    if (attempt_error && attempt == 0)
+      log_message(b, 2, "Unable to send scan-button registration: %s",
+                  strerror(attempt_error));
     if (wait_reply(b, generation, fd, id, status, now_ms() + b->cfg.reply_timeout_ms))
       return *status ? BRJ_REG_ERROR : BRJ_REG_OK;
   }
@@ -270,12 +274,15 @@ static void *scan_worker(void *ctx) {
   } else {
     if (!*err)
       snprintf(err, sizeof(err), "%s", brj_scan_result_str(result));
-    log_message(b, 1, "Button %s: %s", name, err);
+    if (pages > 0)
+      log_message(b, 1, "Button %s: %s (%d page(s) saved)", name, err, pages);
+    else
+      log_message(b, 1, "Button %s: %s", name, err);
   }
   pthread_mutex_lock(&b->mutex);
   b->state.last_result = result;
   b->state.last_pages = pages;
-  strcpy(b->state.last_error, err);
+  snprintf(b->state.last_error, sizeof(b->state.last_error), "%s", err);
   b->state.scanning = false;
   pthread_mutex_unlock(&b->mutex);
   return NULL;
@@ -349,8 +356,24 @@ static void *listener_main(void *ctx) {
     int ready = poll(fds, 2, 250);
     if (ready < 0 && errno == EINTR)
       continue;
-    if (ready < 0 || fds[1].revents || (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)))
+    if (ready < 0 || fds[1].revents)
       break;
+    if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+      int error = 0;
+      socklen_t error_len = sizeof(error);
+      if (getsockopt(b->event_fd, SOL_SOCKET, SO_ERROR, &error, &error_len))
+        error = errno;
+      const char *why = error ? strerror(error) : "socket closed";
+      pthread_mutex_lock(&b->mutex);
+      if (!b->stopping) {
+        b->state.listening = false;
+        snprintf(b->state.listen_error, sizeof(b->state.listen_error),
+                 "listener stopped: %s", why);
+      }
+      pthread_mutex_unlock(&b->mutex);
+      log_message(b, 3, "Scan-button listener stopped: %s", why);
+      break;
+    }
     if (fds[0].revents & POLLIN)
       handle_event(b);
   }
@@ -385,15 +408,25 @@ brj_buttons_t *brj_buttons_start(const brj_buttons_cfg_t *c, const brj_buttons_c
   b->state.reg = conf->enabled ? BRJ_REG_ERROR : BRJ_REG_OFF;
   b->event_fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
   struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(c->event_port)};
-  if (b->event_fd < 0 || bind(b->event_fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+  if (b->event_fd < 0) {
+    snprintf(b->state.listen_error, sizeof(b->state.listen_error),
+             "could not create listener socket: %s", strerror(errno));
+    log_message(b, 3, "Could not create scan-button UDP socket: %s", strerror(errno));
+    return b;
+  }
+  if (bind(b->event_fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+    int error = errno;
+    snprintf(b->state.listen_error, sizeof(b->state.listen_error),
+             "port %d is in use (is brscan-skey running?)", c->event_port);
     log_message(b, 3, "Could not bind scan-button UDP port %d (is brscan-skey running?): %s",
-                c->event_port, strerror(errno));
-    if (b->event_fd >= 0)
-      close(b->event_fd);
+                c->event_port, strerror(error));
+    close(b->event_fd);
     b->event_fd = -1;
     return b;
   }
   if (pipe2(b->wake, O_CLOEXEC) < 0) {
+    snprintf(b->state.listen_error, sizeof(b->state.listen_error),
+             "listener setup failed: %s", strerror(errno));
     log_message(b, 3, "Could not prepare scan-button listener: %s", strerror(errno));
     close(b->event_fd);
     b->event_fd = -1;
@@ -401,6 +434,8 @@ brj_buttons_t *brj_buttons_start(const brj_buttons_cfg_t *c, const brj_buttons_c
   }
   b->listener_started = pthread_create(&b->listener, NULL, listener_main, b) == 0;
   if (!b->listener_started) {
+    snprintf(b->state.listen_error, sizeof(b->state.listen_error),
+             "listener thread failed to start");
     log_message(b, 3, "Could not start scan-button listener");
     close(b->event_fd);
     b->event_fd = -1;
