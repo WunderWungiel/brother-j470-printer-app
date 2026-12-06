@@ -210,5 +210,19 @@ highlights get lighter and shadows denser.
 - End-to-end encoder check now matches the pre-compensated reference
   within 4 counts.
 
-A new native sheet is pending the owner's approval and comparison against
-job 18. The shipped default remains `printer`.
+A new native sheet was printed (job 20, 60 s, same PWG) and compared with
+job 18. Owner: "much closer I think? still slightly less vivid but okay."
+**PASS with caveat**: native is accepted for the Phase 2 criterion; the
+printer path is still marginally more vivid. The owner points out the
+original Windows driver is available if a later round wants to close that
+last gap. The shipped default remains `printer` until the Task 5 media and
+regression checks.
+
+### Jam during the retest
+
+Job 19 (the first native retest) hit a paper jam. The service logged the
+job as completed (`job-impressions-completed=1`) and did not resubmit;
+after the owner cleared the jam the device reported `state: idle` with
+only low-ink warnings. A fresh approved job 20 printed cleanly. No
+automatic resubmission occurred, which is the required behaviour when a
+submitted job's outcome is unknown; the jammed sheet was discarded.
