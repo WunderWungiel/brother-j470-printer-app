@@ -258,6 +258,9 @@ sane-airscan uses:
 - `NextDocument`
 - job `DELETE`
 
+The service serves eSCL on its own localhost listener. See the
+[Phase 4 eSCL design](2026-12-05-phase4-escl-design.md).
+
 Each request is translated into a `libbrj/scan` session. The service
 serialises device access, so only one scan at a time, and prints during a
 scan queue behind it. Output formats: JPEG (pass through when the device

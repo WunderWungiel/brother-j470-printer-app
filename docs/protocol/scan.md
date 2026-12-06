@@ -341,7 +341,8 @@ last about 30 s after that.
 | `D ADF` reply | `0x80` | ADF holds paper (observed) |
 | scanimage | "Document feeder out of documents" | local brscan4 status after the last ADF page; nothing on the wire |
 
-The live run (§6) saw no status byte beyond these. Not yet observed: a
+The live run (§6) saw no status byte beyond these, and neither did Phase 4's eSCL
+acceptance run (`docs/acceptance/phase4.md`, 2026-12-06). Not yet observed: a
 cover opened mid-scan, a paper jam and a non-zero lease status (Phase 6
 error handling); capture them with `tools/rig/scan/capture.sh <case> …`.
 

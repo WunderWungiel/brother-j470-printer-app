@@ -22,6 +22,7 @@ Ink levels are read from the printer every 30 s.
 
 - meson >= 1.3, a C17 compiler
 - PAPPL >= 1.4 and libcups 2.4 (Arch: `pacman -S pappl`)
+- libxml2 and the Avahi client library for eSCL
 - mDNS name resolution for `.local` hosts (Avahi + `nss-mdns`), because the
   service reaches the printer by its mDNS name, which keeps working when its
   DHCP address changes. Brother names it `BRW` followed by the printer's
@@ -95,6 +96,8 @@ Set these with `systemctl --user edit brother-j470` (`[Service]`
 | `BRJ_DEVICE_IPP_PORT` | `631` | printer IPP port |
 | `BRJ_DEVICE_RAW_PORT` | `9100` | printer raw port for native jobs (the host is always the device URI's) |
 | `BRJ_LISTEN_PORT` | `8631` | port the service listens on |
+| `BRJ_ESCL_PORT` | `8632` | eSCL scanner port on localhost |
+| `BRJ_ESCL` | `on` | set to `off` to disable eSCL and its scanner advertisement |
 | `BRJ_STATE_DIR` | see above | state directory |
 | `BRJ_SPOOL_DIR` | see above | spool directory |
 
@@ -264,8 +267,39 @@ width or height, or starts right of the glass.
 **Firewall:** nothing to open. `brj scan` only makes outbound TCP
 connections to port 54921.
 
-Desktop scanning apps (Simple Scan, GIMP, macOS/Windows "add scanner")
-come in Phase 4, through eSCL. Until then use `brj scan`.
+## Scanning from desktop apps
+
+Install `sane-airscan` and a SANE client such as Simple Scan (GNOME
+Document Scanner). Install `sane` for the `scanimage` command. On Arch,
+the packages are `sane-airscan`, `simple-scan`, and `sane`.
+
+With Avahi and `brother-j470` running, sane-airscan discovers the scanner
+automatically over loopback. Select the **MFC-J470DW** scanner in Simple
+Scan or run `scanimage -L` to find its `airscan:` device name.
+
+If automatic discovery is unavailable, add the scanner under `[devices]`
+in `/etc/sane.d/airscan.conf`. Use the same port as `BRJ_ESCL_PORT` if
+you changed it from 8632.
+
+```ini
+[devices]
+"Brother MFC-J470DW" = http://localhost:8632/eSCL, eSCL
+```
+
+The feeder ignores the selected scan area and returns whole pages.
+Remove paper from the feeder before scanning from the glass.
+sane-airscan 0.99.38 offers Color and Gray. For 1-bit line art, use
+`brj scan --mode lineart`.
+Simple Scan's Cancel takes effect only after the current page has been
+transferred, because the app waits for the whole page before it can stop.
+The scan head finishes that page first.
+If the scanner reports that it is busy during a print, try again after
+the print finishes. Print jobs sent through `brother-j470` wait for a
+running desktop scan.
+
+The scanner listens only on localhost, so desktop apps must run on the
+same machine as the service. There are no firewall ports to open.
+Set `BRJ_ESCL=off` to disable desktop scanning and scanner discovery.
 
 ## Current limitations
 
@@ -294,8 +328,8 @@ If you already had a driverless queue that prints straight to the printer
 can:
 
 - **keep it** — both queues work side by side; the native one is the one
-  with Brother-native printing, and it gains scanning and scan-button
-  support in later phases;
+  with Brother-native printing and local desktop scanning. Scan-button
+  support is planned for a later phase;
 - **remove it** — `lpadmin -x MFC-J470DW`.
 
 Check which queues exist with `lpstat -v`.
