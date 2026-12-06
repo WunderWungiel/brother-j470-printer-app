@@ -83,7 +83,7 @@ class Service:
                    BRJ_DEVICE_SCAN_PORT=str(self.fake_port),
                    BRJ_ESCL_PORT=str(self.port), BRJ_LISTEN_PORT=str(self.ipp_port),
                    BRJ_STATE_DIR=str(self.dir / "state"), BRJ_SPOOL_DIR=str(self.spool.parent),
-                   BRJ_ESCL="on")
+                   BRJ_ESCL="on", BRJ_BUTTONS="off")
         env.update(overrides)
         self.server = subprocess.Popen(
             [os.environ["BRJ_SERVICE"], "server", "-o", "log-level=debug",

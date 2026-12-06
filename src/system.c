@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "system.h"
 
+#include "buttons_web.h"
 #include "driver.h"
 #include "escl.h"
 #include "escl_dnssd.h"
@@ -22,6 +23,8 @@
 #define DEFAULT_RAW_PORT 9100
 #define DEFAULT_LISTEN_PORT 8631
 #define DEFAULT_ESCL_PORT 8632
+
+#define STATE_DIR_SIZE 900
 
 static char state_file[1024];
 
@@ -73,6 +76,10 @@ static void pick_dir(char *buf, size_t len, const char *override,
   else
     snprintf(buf, len, "%s/%s/brother-j470%s", env_or("HOME", "/tmp"),
              fallback, suffix);
+}
+
+static void pick_state_dir(char *buf, size_t len) {
+  pick_dir(buf, len, "BRJ_STATE_DIR", "XDG_STATE_HOME", ".local/state", "");
 }
 
 // Deletes spool files left by a killed service.
@@ -197,12 +204,52 @@ static scan_service_t *start_scanner(pappl_system_t *system, const char *spool_d
   return scan;
 }
 
+static brj_buttons_t *start_buttons(pappl_system_t *system, brj_buttons_web_t **web) {
+  if (!strcmp(env_or("BRJ_BUTTONS", "on"), "off"))
+    return NULL;
+
+  char state_dir[STATE_DIR_SIZE], path[1024], hostname[256] = "", error[256];
+  pick_state_dir(state_dir, sizeof(state_dir));
+  snprintf(path, sizeof(path), "%s/buttons.conf", state_dir);
+  if (gethostname(hostname, sizeof(hostname)))
+    hostname[0] = '\0';
+  hostname[sizeof(hostname) - 1] = '\0';
+  const char *home = env_or("HOME", "/tmp");
+  const char *pam_service = env_or("BRJ_AUTH_SERVICE", "login");
+  if (!strcmp(pam_service, "off"))
+    pam_service = NULL;
+
+  brj_buttons_cfg_t cfg;
+  brj_buttons_cfg_default(&cfg);
+  cfg.get_host = scan_host;
+  cfg.host_ctx = system;
+  cfg.log = scan_log;
+  cfg.log_ctx = system;
+  cfg.event_port = env_int("BRJ_BUTTON_PORT", cfg.event_port);
+  cfg.snmp_port = env_int("BRJ_DEVICE_SNMP_PORT", cfg.snmp_port);
+  cfg.scan_port = env_int("BRJ_DEVICE_SCAN_PORT", cfg.scan_port);
+  cfg.register_interval_s = env_int("BRJ_BUTTON_REGISTER_S", cfg.register_interval_s);
+
+  brj_buttons_conf_t conf;
+  if (!brj_buttons_conf_load(cfg.model, path, home, hostname, &conf, error, sizeof(error)))
+    papplLog(system, PAPPL_LOGLEVEL_WARN, "Unable to load scan-button settings: %s", error);
+  brj_buttons_t *buttons = brj_buttons_start(&cfg, &conf);
+  if (!buttons) {
+    papplLog(system, PAPPL_LOGLEVEL_ERROR, "Unable to initialize scan buttons.");
+    return NULL;
+  }
+  *web = brj_buttons_web_add(system, buttons, cfg.model, &conf, path, home,
+                             cfg.event_port, pam_service);
+  if (!*web)
+    papplLog(system, PAPPL_LOGLEVEL_ERROR, "Unable to initialize /buttons settings.");
+  return buttons;
+}
+
 pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
                               void *data) {
   (void)data;
-  char state_dir[900], spool_dir[900], jobs_dir[1024];
-  pick_dir(state_dir, sizeof(state_dir), "BRJ_STATE_DIR", "XDG_STATE_HOME",
-           ".local/state", "");
+  char state_dir[STATE_DIR_SIZE], spool_dir[900], jobs_dir[1024];
+  pick_state_dir(state_dir, sizeof(state_dir));
   pick_dir(spool_dir, sizeof(spool_dir), "BRJ_SPOOL_DIR", "XDG_CACHE_HOME",
            ".cache", "/spool");
   // PAPPL keeps its own job files apart from libbrj's spools.
@@ -227,6 +274,7 @@ pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
   int device_port = env_int("BRJ_DEVICE_IPP_PORT", DEFAULT_IPP_PORT);
   brj_raw_port = env_int("BRJ_DEVICE_RAW_PORT", DEFAULT_RAW_PORT);
 
+  // Global PAPPL authentication would also require credentials for Print-Job.
   pappl_system_t *system = papplSystemCreate(
     PAPPL_SOPTIONS_MULTI_QUEUE | PAPPL_SOPTIONS_WEB_INTERFACE,
     "Brother MFC-J470DW", port, "_print,_universal", jobs_dir,
@@ -361,9 +409,14 @@ int brj_server_cb(const char *base_name, int num_options, cups_option_t *options
   pick_dir(spool_dir, sizeof(spool_dir), "BRJ_SPOOL_DIR", "XDG_CACHE_HOME",
            ".cache", "/spool");
   scan_service_t *scan = start_scanner(system, spool_dir);
+  brj_buttons_web_t *web = NULL;
+  brj_buttons_t *buttons = start_buttons(system, &web);
   // PAPPL 1.4 returns from the run loop without emitting SYSTEM_STOPPED.
   papplSystemRun(system);
+  brj_buttons_web_detach(web);
+  brj_buttons_stop(buttons);
   stop_scanner(scan);
   papplSystemDelete(system);
+  brj_buttons_web_free(web);
   return 0;
 }

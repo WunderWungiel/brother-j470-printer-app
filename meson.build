@@ -38,6 +38,7 @@ libbrj_dep = declare_dependency(
 
 # The PAPPL service. PAPPL is needed only here, never by libbrj.
 pappl_dep = dependency('pappl', version: '>= 1.4')
+pam_dep = dependency('pam')
 avahi_dep = dependency('avahi-client')
 brother_j470 = executable('brother-j470',
   'src/main.c',
@@ -47,8 +48,13 @@ brother_j470 = executable('brother-j470',
   'src/escl_http.c',
   'src/escl_dnssd.c',
   'src/system.c',
+  'src/buttons.c',
+  'src/buttons_conf.c',
+  'src/button_action.c',
+  'src/buttons_web.c',
+  'src/webauth.c',
   c_args: ['-DVERSION="' + meson.project_version() + '"'],
-  dependencies: [libbrj_dep, pappl_dep, avahi_dep, threads_dep],
+  dependencies: [libbrj_dep, pappl_dep, pam_dep, avahi_dep, threads_dep],
   install: true)
 
 test_inc = include_directories('tests')
@@ -89,6 +95,10 @@ test('button_action', executable('test_button_action', 'tests/test_button_action
   'src/button_action.c', 'src/buttons_conf.c',
   include_directories: [test_inc, include_directories('src')],
   dependencies: [libbrj_dep, threads_dep]))
+
+test('webauth', executable('test_webauth', 'tests/test_webauth.c', 'src/webauth.c',
+  include_directories: [test_inc, include_directories('src')],
+  dependencies: [cups_dep, pam_dep]))
 
 test('devlock', executable('test_devlock', 'tests/test_devlock.c', 'src/devlock.c',
   include_directories: [test_inc, include_directories('src')],
