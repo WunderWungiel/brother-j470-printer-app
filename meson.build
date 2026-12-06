@@ -28,6 +28,7 @@ libbrj = static_library('brj',
   'libbrj/scan.c',
   'libbrj/scan_out.c',
   'libbrj/escl_xml.c',
+  'libbrj/skey.c',
   include_directories: libbrj_inc,
   dependencies: [cups_dep, m_dep, jpeg_dep, png_dep, xml_dep])
 libbrj_dep = declare_dependency(
@@ -52,7 +53,7 @@ brother_j470 = executable('brother-j470',
 
 test_inc = include_directories('tests')
 foreach t : ['model', 'status', 'raster_util', 'passthru', 'hbp_settings',
-           'color', 'halftone', 'scan_proto', 'scan_page', 'scan_out', 'escl_xml']
+           'color', 'halftone', 'scan_proto', 'scan_page', 'scan_out', 'escl_xml', 'skey']
   test(t, executable('test_' + t, 'tests/test_' + t + '.c',
     include_directories: test_inc,
     dependencies: libbrj_dep))
