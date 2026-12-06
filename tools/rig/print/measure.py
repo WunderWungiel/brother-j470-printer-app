@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Sample ink coverage from an offline HBP capture of a calibration page.
+
+usage: measure.py <capture.hbp> <out.json> [--layout calibration|solids]
+                  [--media stationery] [--size A4] [--inset 0.2]
+
+The capture is Brother's filter output from tools/rig/print/run-filter.sh.
+Decoded plain-mode rows carry drop levels 0..4 per plane; the mean level
+inside a patch interior divided by 4 is the reference ink fraction that
+libbrj's RGB→CMYK conversion is fitted against. Coordinates follow the
+A4 plain bordered layout in docs/protocol/hbp.md §7.1: raster pixel (0, 0)
+sits L=75, T=74 px (600 dpi) from the page's left and top edges, and raster
+row 0 sits at feed Y0=16720 (1/24000 in). Stdlib only.
+"""
+import argparse
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pages  # noqa: E402
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "..", ".."))
+import hbpdump  # noqa: E402
+
+PLANES = ("C", "M", "Y", "K")
+A4_BORDERED = {"W600": 4808, "H600": 6868, "L600": 75, "T600": 74,
+               "Y0": 16720, "rows_per_pass": 209}
+PIXELS_PER_INCH = 600
+PT_PER_INCH = 72
+FEED_PER_PIXEL600 = 40
+TOP_LEVEL = 4.0
+
+
+def x_pixel(page_x_pt, spec=A4_BORDERED):
+    """600-dpi raster pixel column for a point measured from the page's left."""
+    return page_x_pt * PIXELS_PER_INCH / PT_PER_INCH - spec["L600"]
+
+
+def feed_at(page_y_pt, page_h_pt, spec=A4_BORDERED):
+    """Feed position (1/24000 in) for a point `page_y_pt` above the page bottom."""
+    top_px = (page_h_pt - page_y_pt) * PIXELS_PER_INCH / PT_PER_INCH
+    return spec["Y0"] + FEED_PER_PIXEL600 * (top_px - spec["T600"])
+
+
+def nibble(row, x):
+    """Drop level at pixel x of a plain-mode 4-bpp row (high nibble first)."""
+    b = row[x >> 1]
+    return (b >> 4) if (x & 1) == 0 else (b & 0x0F)
+
+
+def sample(page, x0, x1, feed_top, feed_bottom, planes=PLANES):
+    """Mean level/top-level per plane over a rectangle of the decoded page.
+
+    Every nozzle row in range contributes, including blank rows (no Z/G
+    entry), so empty space counts as zero ink rather than being skipped."""
+    sums = dict.fromkeys(planes, 0)
+    counts = dict.fromkeys(planes, 0)
+    y = 0
+    for ps in page["passes"]:
+        y += ps["feed_before"]
+        filled = dict(ps["rows"])
+        for slot in range(ps["slots"]):
+            row_y = y + hbpdump.ROW_PITCH_UNITS * (slot // len(planes))
+            if not feed_top <= row_y <= feed_bottom:
+                continue
+            plane = planes[slot % len(planes)]
+            payload = filled.get(slot)
+            if payload is None:
+                counts[plane] += max(0, x1 - x0)
+                continue
+            row = hbpdump.unpack_row(payload)
+            width = len(row) * hbpdump.pixels_per_byte(page)
+            lo, hi = max(0, x0), min(width, x1)
+            for x in range(lo, hi):
+                sums[plane] += nibble(row, x)
+                counts[plane] += 1
+    return {pl: (sums[pl] / counts[pl] / TOP_LEVEL if counts[pl] else None)
+            for pl in planes}
+
+
+def sample_box(patch, page_h_pt, spec=A4_BORDERED, inset=0.2):
+    """(x0, x1, feed_top, feed_bottom) for a patch's interior."""
+    x0 = x_pixel(patch["x"] + patch["w"] * inset, spec)
+    x1 = x_pixel(patch["x"] + patch["w"] * (1.0 - inset), spec)
+    top_pt = patch["y"] + patch["h"] * (1.0 - inset)
+    bottom_pt = patch["y"] + patch["h"] * inset
+    return (round(x0), round(x1),
+            feed_at(top_pt, page_h_pt, spec),
+            feed_at(bottom_pt, page_h_pt, spec))
+
+
+def solid_boxes(w, h):
+    """The four 120 pt CMYK squares of the `cmyk-patches` page."""
+    s, gap = 120, 40
+    specs = [("C", 60, h - 60 - s), ("M", 60 + s + gap, h - 60 - s),
+             ("Y", 60, h - 60 - 2 * s - gap), ("K", 60 + s + gap, h - 60 - 2 * s - gap)]
+    return [{"plane": plane, "x": x, "y": y, "w": s, "h": s}
+            for plane, x, y in specs]
+
+
+def measure(path, layout="calibration", size="A4", inset=0.2):
+    d = open(path, "rb").read()
+    _, parsed = hbpdump.parse(d, keep_rows=True)
+    if len(parsed) != 1:
+        raise SystemExit(f"{path}: expected one page, found {len(parsed)}")
+    page = parsed[0]
+    if page["mode"] != "color" or page["I"] != 0x41:
+        raise SystemExit(f"{path}: plain colour expected, got I=0x{page['I']:02x}")
+    header = page["header"] or {}
+    if header.get("size_code") != 1 or hbpdump.border_class(header) != "bordered":
+        raise SystemExit(f"{path}: A4 plain bordered layout expected")
+    page_w, page_h = pages.SIZES_PT[size]
+    if layout == "solids":
+        patches = solid_boxes(page_w, page_h)
+    else:
+        patches = pages.calibration_layout(page_w, page_h)
+    out = []
+    for p in patches:
+        x0, x1, feed_top, feed_bottom = sample_box(p, page_h, A4_BORDERED, inset)
+        means = sample(page, x0, x1, feed_top, feed_bottom)
+        entry = {"planes": {k: None if v is None else round(v, 4)
+                            for k, v in means.items()}}
+        if "index" in p:
+            entry.update({"index": p["index"], "label": p["label"],
+                          "rgb": [round(v, 4) for v in p["rgb"]]})
+        else:
+            entry.update({"plane": p["plane"], "label": f"solid-{p['plane']}"})
+        out.append(entry)
+    return {"source": os.path.basename(path), "layout": layout, "size": size,
+            "inset": inset,
+            "page": {k: header.get(k) for k in
+                     ("media", "thickness", "margins", "P", "size_code")},
+            "patches": out}
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("capture")
+    ap.add_argument("out")
+    ap.add_argument("--layout", choices=("calibration", "solids"),
+                    default="calibration")
+    ap.add_argument("--media", default="stationery")
+    ap.add_argument("--size", default="A4")
+    ap.add_argument("--inset", type=float, default=0.2)
+    args = ap.parse_args(argv[1:])
+    result = measure(args.capture, args.layout, args.size, args.inset)
+    result["media"] = args.media
+    with open(args.out, "w") as f:
+        json.dump(result, f, indent=1)
+        f.write("\n")
+    print(f"{len(result['patches'])} patches -> {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

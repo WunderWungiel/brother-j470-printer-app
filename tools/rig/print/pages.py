@@ -6,6 +6,7 @@ usage: pages.py <name> <out.ps> [--size WxH_pt]
 
 All pages are written by us; nothing here comes from Brother.
 """
+import colorsys
 import sys
 
 SIZES_PT = {
@@ -123,11 +124,61 @@ def exit_chart(w, h):
     return [f"gsave 0 {h * 0.4:.0f} {w} {h * 0.6:.0f} rectclip\n{photo_like(w, h)[0]}\ngrestore\n{ramp}"]
 
 
+CALIBRATION_HUES = [("R", 0), ("Y", 60), ("G", 120), ("C", 180), ("B", 240), ("M", 300)]
+CALIBRATION_SATS = (0.05, 0.1, 0.25, 0.5, 0.75, 1.0)
+CALIBRATION_VALS = (0.3, 0.6, 1.0)
+
+
+def calibration_layout(w, h):
+    """Positions for the calibration patches, shared with the offline measurer.
+
+    Eleven neutral steps plus a 6-hue sweep over six saturation and three
+    value levels. Each entry carries the sRGB value, its printed label and
+    the patch rectangle in PostScript points (origin bottom-left)."""
+    colours = [(i / 10,) * 3 for i in range(11)]
+    for _name, hue in CALIBRATION_HUES:
+        for sat in CALIBRATION_SATS:
+            for val in CALIBRATION_VALS:
+                colours.append(colorsys.hsv_to_rgb(hue / 360.0, sat, val))
+    cols = 9
+    rows = (len(colours) + cols - 1) // cols
+    cell_w = (w - 60) / cols
+    cell_h = (h - 64) / rows
+    patch = min(40.0, cell_w - 6, cell_h - 12)
+    out = []
+    for i, rgb in enumerate(colours):
+        col, row = i % cols, i // cols
+        x = 30 + col * cell_w + (cell_w - patch) / 2
+        y = h - 40 - row * cell_h - patch
+        label = f"{i:03d} #%02X%02X%02X" % tuple(round(c * 255) for c in rgb)
+        out.append({"index": i, "rgb": rgb, "label": label,
+                    "x": x, "y": y, "w": patch, "h": patch})
+    return out
+
+
+def calibration_patches(w, h):
+    """Labelled sRGB patches for offline colour fitting: owned data only."""
+    lines = ["/Helvetica-Bold findfont 12 scalefont setfont",
+             f"30 {h - 24} moveto (Calibration patches - sRGB, 300 dpi) show",
+             "/Helvetica findfont 5 scalefont setfont",
+             f"30 {h - 36} moveto (Each swatch is labelled with its 8-bit sRGB hex value.) show"]
+    patches = calibration_layout(w, h)
+    for p in patches:
+        r, g, b = p["rgb"]
+        lines.append(f"{r:.3f} {g:.3f} {b:.3f} setrgbcolor "
+                     f"{p['x']:.2f} {p['y']:.2f} {p['w']:.2f} {p['h']:.2f} rectfill")
+    lines += ["0 setgray", "/Helvetica findfont 4.5 scalefont setfont"]
+    for p in patches:
+        width = 2.25 * len(p["label"])
+        lines.append(f"{p['x'] + (p['w'] - width) / 2:.2f} {p['y'] - 6:.2f} moveto ({p['label']}) show")
+    return ["\n".join(lines)]
+
+
 PAGES = {"white": white, "k100": k100, "cmyk-patches": cmyk_patches, "grey-ramp": grey_ramp,
          "rgb-ramp": rgb_ramp, "text-10pt": text_10pt, "photo-like": photo_like,
          "duplex-4p": duplex_4p, "edge-marks": edge_marks,
          "square-0in": _square_at(0), "square-1in": _square_at(1), "square-2in": _square_at(2),
-         "exit-chart": exit_chart}
+         "exit-chart": exit_chart, "calibration-patches": calibration_patches}
 
 
 def main(argv):

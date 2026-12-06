@@ -120,6 +120,11 @@ brj = executable('brj', 'src/brj.c', dependencies: libbrj_dep, install: true)
 
 # Our encoder against Brother's captures; skips without fixtures/private/hbp or gs.
 python3 = find_program('python3')
+test('pages', python3,
+  args: ['-I', meson.project_source_root() / 'tests' / 'tools' / 'test_pages.py'])
+test('measure', python3,
+  args: ['-I', meson.project_source_root() / 'tests' / 'tools' / 'test_measure.py'])
+
 test('hbp-encoder', python3,
   args: ['-I', meson.project_source_root() / 'tests' / 'tools' / 'test_hbp_encoder.py'],
   env: {'BRJ': brj.full_path()},
