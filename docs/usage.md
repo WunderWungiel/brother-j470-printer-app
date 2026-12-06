@@ -83,6 +83,7 @@ The service listens on `localhost` only.
 | What | Where |
 |---|---|
 | state (printer config, saved settings) | `$XDG_STATE_HOME/brother-j470/state.conf` (default `~/.local/state/brother-j470/`) |
+| scan-button settings (mode 0600) | `$XDG_STATE_HOME/brother-j470/buttons.conf` (default `~/.local/state/brother-j470/`) |
 | spool (deleted after each job) | `$XDG_CACHE_HOME/brother-j470/spool/` (default `~/.cache/brother-j470/spool/`) |
 
 ### Environment overrides
@@ -98,6 +99,9 @@ Set these with `systemctl --user edit brother-j470` (`[Service]`
 | `BRJ_LISTEN_PORT` | `8631` | port the service listens on |
 | `BRJ_ESCL_PORT` | `8632` | eSCL scanner port on localhost |
 | `BRJ_ESCL` | `on` | set to `off` to disable eSCL and its scanner advertisement |
+| `BRJ_BUTTONS` | `on` | set to `off` to disable scan-button registration, the UDP listener and the `/buttons` page |
+| `BRJ_BUTTON_PORT` | `54925` | UDP port the printer sends scan-button events to |
+| `BRJ_AUTH_SERVICE` | `login` | PAM service that checks the `/buttons` login; `off` disables the login |
 | `BRJ_STATE_DIR` | see above | state directory |
 | `BRJ_SPOOL_DIR` | see above | spool directory |
 
@@ -301,6 +305,87 @@ The scanner listens only on localhost, so desktop apps must run on the
 same machine as the service. There are no firewall ports to open.
 Set `BRJ_ESCL=off` to disable desktop scanning and scanner discovery.
 
+## Scan buttons
+
+The printer's panel can start a scan on this computer: **Scan → to PC →
+Image / OCR / E-mail / File → <LCD name> → Start**. The PC's name appears
+on the LCD while the service is running. The name, the output folder, and
+each button's scan settings and command are set on the **Scan buttons**
+page (<http://localhost:8631/buttons>); the panel only chooses which button
+was pressed.
+
+Each button has a source (automatic: the feeder if it holds paper, else the
+glass; glass; feeder), a mode (colour, grayscale or line art), a
+resolution, a format (JPEG or PNG) and an optional command. The defaults
+are:
+
+| button | mode | resolution | format |
+|---|---|---|---|
+| Image | colour | 300 dpi | JPEG |
+| OCR | grayscale | 300 dpi | PNG |
+| E-mail | colour | 200 dpi | JPEG |
+| File | colour | 300 dpi | JPEG |
+
+All four default to the automatic source.
+
+Saving the page asks for your Linux user name and password. The service
+checks them through PAM service `login`, and only the account it runs as
+may save; any other account gets 403. `BRJ_AUTH_SERVICE` selects another
+PAM service, and `off` disables the login. Printing and PAPPL's own
+settings pages are unchanged.
+
+The folder defaults to `~/Pictures/Scans` and is created with mode 0700.
+Each press writes `<button>-YYYY-MM-DD-HHMMSS-<page>.<ext>`: the button
+name, the local time of the press, and the page number from 1. If that
+stem is already used, `_2`, `_3`, … is inserted before the page number
+(`file-2026-12-06-170527_2-1.jpg`). Existing files are never overwritten.
+
+The command runs only after a scan that finished successfully, with the
+page files as arguments:
+
+```
+/bin/sh -c '<command>' brother-j470 <page-1> <page-2> …
+```
+
+so `"$@"` is every page and `"$1"` the first; `$0` is `brother-j470`.
+`BRJ_BUTTON` holds the button name (`image`, `ocr`, `email` or `file`), the
+working directory is the output folder, and stdout and stderr go to the
+journal (`journalctl --user -u brother-j470`). The service does not wait
+for the command. Stopping the service stops the command too, because
+systemd stops every process in the unit's cgroup.
+
+Examples:
+
+- OCR to a searchable PDF next to the scan:
+  `ocrmypdf --image-dpi 300 "$1" "${1%.png}.pdf"`. `"$1"` is the first
+  page; use `"$@"` to pass every page.
+- E-mail with the scan attached: `xdg-email --attach "$1"`. This needs a
+  desktop mail client that accepts `attach=`, such as Thunderbird. A
+  browser's mailto handler (for example Firefox opening Gmail) drops the
+  attachment, so the composer opens without it. If the service does not
+  have the session's display variables, import them once and restart:
+  `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY`.
+
+On the glass the LCD asks **"Next page?"** after each page. Yes keeps the
+same scan session open and the next page joins the same press: the files
+share one stem, and the command runs only after you answer No. Feeder scans
+do not ask; when the feeder is empty the LCD returns to the scan menu and
+the press ends.
+
+**Firewall:** the printer sends button events from its own address to UDP
+54925 on this computer, so that port must be reachable from the printer.
+Open UDP 54925 in the firewall if one is active. The service accepts only
+events whose source is the registered printer.
+
+**Only one listener can own UDP 54925.** Brother's `brscan-skey` uses the
+same port. Stop `brscan-skey` (and remove it from autostart) before using
+these buttons. If the port is taken, printing and eSCL keep working;
+`/buttons` says "Not listening", and the log names `brscan-skey`.
+
+`BRJ_BUTTONS=off` turns the registrar and the listener off and removes the
+page; `BRJ_BUTTON_PORT` moves the event port (the printer must be able to
+reach it). Both are in the environment table above.
+
 ## Current limitations
 
 - **Native colour is not calibrated** (Phase 6). Saturated colours and
@@ -328,8 +413,8 @@ If you already had a driverless queue that prints straight to the printer
 can:
 
 - **keep it** — both queues work side by side; the native one is the one
-  with Brother-native printing and local desktop scanning. Scan-button
-  support is planned for a later phase;
+  with Brother-native printing, local desktop scanning and the scan-button
+  service;
 - **remove it** — `lpadmin -x MFC-J470DW`.
 
 Check which queues exist with `lpstat -v`.

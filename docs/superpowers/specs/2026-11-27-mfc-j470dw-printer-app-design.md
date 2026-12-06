@@ -285,6 +285,15 @@ the web UI (for example `ocrmypdf`, `xdg-email`). Nothing is built in.
 Firewall: the UDP listener port must be reachable from the printer.
 Document this; don't change firewall rules automatically.
 
+**As implemented (Phase 5).** The button settings live in
+`<state_dir>/buttons.conf` (mode 0600), separate from PAPPL's state file.
+Saving the `/buttons` page requires the Unix password of the account the
+service runs as; the service checks it through PAM service `login` (or
+`BRJ_AUTH_SERVICE`), and any other user is refused. Each page is written
+as its own PNG or JPEG file, named
+`<button>-YYYY-MM-DD-HHMMSS[_N]-<page>.<ext>`; there is no PDF writer. The
+optional post-scan command receives every page file as an argument.
+
 ### 7.5 Status
 
 Poll the device's IPP `Get-Printer-Attributes`:

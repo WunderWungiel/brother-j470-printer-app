@@ -64,7 +64,9 @@ were all `0` in every capture.
   reproduces brscan-skey's packet byte for byte
   (`tests/tools/test_skey_probe.py::test_registration_matches_brscan_skey`).
 - Unregistering: we saw no explicit delete. The entry just ages out after
-  `DURATION`. Not tested: how long the name stays on the LCD after expiry.
+  `DURATION`. A PC that stops re-registering is still listed until the
+  lifetime of its last registration runs out (360 s there too), and then
+  the LCD says "check connection".
 
 ## 3. Button event (UDP 54925)
 
@@ -109,15 +111,32 @@ were all `0` in every capture.
   pressed.
 - LCD then shows **"Connecting to PC"**.
   - If the PC opens a TCP 54921 scan session (brscan-skey's script did so
-    about 1.6 s after the event), the scan runs normally. Afterwards the
-    LCD asks **"Next page?"** (1 Yes / 2 No). With No it returns to idle.
-    brscan-skey's sessions here were the plain `ESC Q` query plus an
-    `ESC I`/`ESC X` scan at 100 dpi CGRAY JPEG (see `scan.md`).
-  - If no session comes (the probe only listens), the LCD stays on
-    "Connecting to PC" for a while and then returns to the home screen by
-    itself. There is no error message. The timeout was not measured.
-- Not tested: what "Next page?" → Yes does on the wire (presumably another
-  scan session); and what the LCD shows with no registered PC.
+    about 1.6 s after the event), the scan runs normally. If no session
+    comes, the LCD stays on "Connecting to PC" for a while and then returns
+    to the home screen by itself. There is no error message. The timeout
+    was not measured.
+- After a glass page the LCD asks **"Next page?"** (1 Yes / 2 No).
+  - **No** ends the session and the LCD returns to idle.
+  - **Yes** keeps the same TCP session open: the LCD asks for the next page
+    and then OK, and the next page is scanned in that session. No second
+    UDP event and no second TCP session arrived. The pages of one press
+    share one output stem, and the PC's post-scan command runs only after
+    No.
+- With the feeder the device does not ask "Next page?". After the last
+  sheet it returns straight to the scan menu (observed with three pages).
+- During an eSCL scan started from the PC, the panel ignores Scan → to PC:
+  choosing any function did nothing and no button event was sent. The PC's
+  "scanner busy" path is therefore not reachable from the panel; it is
+  covered by the fake-device tests.
+- LCD name:
+  - A new name from a re-registration appears within about 0.4 s. For a
+    short while the LCD lists both the old and the new name; after a rename
+    the old name was gone 74 s later.
+  - With no registration (the PC disabled the buttons), the last entry ages
+    out at the end of its `DURATION` (360 s from the last successful
+    registration). The LCD then says **"check connection"** and no longer
+    lists the name. That was observed about 3 min after the disable,
+    because the last registration was already 2 min old.
 
 ## 5. Implications for Phase 5
 
