@@ -23,10 +23,16 @@ TMP=$(mktemp -d)
 FAKE_PID=
 RAW_PID=
 SVC_PID=
+SCAN_PID=
+DOCUMENT_PID=
+SCAN_PORT=54921
+ESCL_PORT=$(free_port)
 cleanup() {
   local rc=$?
   # A killed fake's wait returns 143; under set -e that would end cleanup.
   [[ -n $SVC_PID ]] && kill "$SVC_PID" 2>/dev/null && wait "$SVC_PID" 2>/dev/null || true
+  [[ -n $DOCUMENT_PID ]] && kill "$DOCUMENT_PID" 2>/dev/null && wait "$DOCUMENT_PID" 2>/dev/null || true
+  [[ -n $SCAN_PID ]] && kill "$SCAN_PID" 2>/dev/null && wait "$SCAN_PID" 2>/dev/null || true
   [[ -n $RAW_PID ]] && kill "$RAW_PID" 2>/dev/null && wait "$RAW_PID" 2>/dev/null || true
   [[ -n $FAKE_PID ]] && kill "$FAKE_PID" 2>/dev/null && wait "$FAKE_PID" 2>/dev/null || true
   rm -rf "$TMP"
@@ -38,6 +44,7 @@ fail() {
   echo "FAIL: $*"
   echo "--- service log"; cat "$TMP/service.log" 2>/dev/null || true
   echo "--- fake log"; tail -n 40 "$TMP/fake.log" 2>/dev/null || true
+  echo "--- fake scanner log"; cat "$TMP/scan.log" 2>/dev/null || true
   echo "--- fake 9100 log"; cat "$TMP/raw.log" 2>/dev/null || true
   exit 1
 }
@@ -96,6 +103,7 @@ rm -f "$TMP/raw-out/job-1.hbp"
 start_service() {
   PORT=$(free_port)
   BRJ_DEVICE_HOST=127.0.0.1 BRJ_DEVICE_IPP_PORT=$FAKE_PORT BRJ_DEVICE_RAW_PORT=$RAW_PORT \
+    BRJ_DEVICE_SCAN_PORT=$SCAN_PORT BRJ_ESCL_PORT=$ESCL_PORT BRJ_ESCL=on \
     BRJ_LISTEN_PORT=$PORT BRJ_STATE_DIR="$1" BRJ_SPOOL_DIR="$2" \
     "$SERVICE" server -o log-level=debug -o log-file="$TMP/service.log" &
   SVC_PID=$!
@@ -260,6 +268,62 @@ wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the upgraded
 # 7. The real device's mDNS name, when one is configured (warning only).
 if [[ -n "${BRJ_DEVICE_HOST:-}" ]] && ! getent hosts "$BRJ_DEVICE_HOST" >/dev/null; then
   echo "WARN: $BRJ_DEVICE_HOST not resolvable — install/enable nss-mdns"
+fi
+
+# 8. Native printing waits until the eSCL scanner releases the device.
+if command -v curl >/dev/null; then
+  stop_service
+  SCAN_PORT=$(free_port)
+  ESCL_PORT=$(free_port)
+  python3 -I "$HERE/fake54921.py" --port "$SCAN_PORT" synth --rows 300 --row-delay-ms 20 \
+    --last-row-marker "$TMP/scan-last-row" >"$TMP/scan.log" 2>&1 &
+  SCAN_PID=$!
+  wait_for 5 grep -q '^listening ' "$TMP/scan.log" || fail "fake scanner did not come up"
+  start_service "$TMP/state1" "$TMP/spool1"
+  set_rendering native
+
+  cat >"$TMP/scan.xml" <<'XML'
+<scan:ScanSettings
+    xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03"
+    xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm">
+  <pwg:InputSource>Platen</pwg:InputSource>
+  <scan:ColorMode>Grayscale8</scan:ColorMode>
+  <scan:XResolution>300</scan:XResolution>
+  <scan:YResolution>300</scan:YResolution>
+  <pwg:DocumentFormat>image/png</pwg:DocumentFormat>
+</scan:ScanSettings>
+XML
+  curl --noproxy '*' -fsS --max-time 30 -D "$TMP/scan.headers" -o /dev/null \
+    -H 'Content-Type: text/xml' --data-binary @"$TMP/scan.xml" \
+    "http://127.0.0.1:$ESCL_PORT/eSCL/ScanJobs" || fail "POST ScanJobs failed"
+  LOCATION=$(awk 'tolower($1) == "location:" { sub(/\r$/, "", $2); print $2 }' "$TMP/scan.headers")
+  [[ $LOCATION == "http://127.0.0.1:$ESCL_PORT/eSCL/ScanJobs/"* ]] ||
+    fail "POST ScanJobs did not return a local job Location"
+
+  (
+    curl --noproxy '*' -fsS --max-time 30 -o "$TMP/scan.png" "$LOCATION/NextDocument" &&
+      touch "$TMP/scan-returned"
+  ) &
+  DOCUMENT_PID=$!
+  ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
+    fail "Print-Job during a scan failed"
+  wait "$DOCUMENT_PID" || fail "NextDocument failed"
+  DOCUMENT_PID=
+  wait_for 20 has_raw 4 || fail "native print did not resume after the scan"
+  OUTPUT="$TMP/raw-out/job-5.hbp" # One readiness probe, then four real jobs.
+  [[ -s $TMP/scan.png && -e $TMP/scan-last-row ]] ||
+    fail "the fake did not finish sending the scan"
+  # Check both completions against the fake's last row. The HTTP client
+  # and raw print sink can finish in either order after the scan ends.
+  [[ ! $TMP/scan-last-row -nt $TMP/scan-returned ]] ||
+    fail "NextDocument returned before the last scan row"
+  [[ ! $TMP/scan-last-row -nt $OUTPUT ]] ||
+    fail "the print reached the raw device before the last scan row"
+  grep -q 'Waiting for the scanner\.' "$TMP/service.log" ||
+    fail "the print did not wait for the scanner"
+  check_hbp "$OUTPUT" 1
+else
+  echo "SKIP: print during scan requires curl"
 fi
 
 echo "PASS"

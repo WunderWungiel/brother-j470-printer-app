@@ -3,6 +3,7 @@ import contextlib
 import http.client
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -282,6 +283,31 @@ class EsclServiceTest(unittest.TestCase):
         self.start()
         self.assertEqual(self.s.request("POST", JOBS, b"x" * 65537)[0], 413)
         self.assertEqual(self.s.request("POST", JOBS, iter([b"x" * 65536, b"x"]))[0], 413)
+
+    def test_scanimage_airscan(self):
+        scanimage = shutil.which("scanimage")
+        if not scanimage:
+            self.skipTest("scanimage is unavailable")
+        self.start()
+        config = self.s.dir / "sane"
+        config.mkdir()
+        (config / "dll.conf").write_text("airscan\n")
+        (config / "airscan.conf").write_text(
+            f'[devices]\n"Test" = http://127.0.0.1:{self.s.port}/eSCL, eSCL\n'
+            "[options]\ndiscovery = disable\n")
+        env = dict(os.environ, SANE_CONFIG_DIR=str(config))
+        listing = subprocess.run([scanimage, "-L"], env=env, capture_output=True,
+                                 text=True, timeout=30)
+        device = "airscan:e0:Test"
+        if device not in listing.stdout:
+            self.skipTest("scanimage -L did not list the configured airscan device")
+        output = self.s.dir / "out.png"
+        result = subprocess.run(
+            [scanimage, "-d", device, "--mode", "Gray", "--resolution", "300",
+             "--format=png", "-o", str(output)], env=env, capture_output=True,
+            text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(output.read_bytes().startswith(PNG))
 
     def test_escl_off(self):
         self.s.start(scanner=False, BRJ_ESCL="off")

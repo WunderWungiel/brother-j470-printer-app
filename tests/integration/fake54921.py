@@ -5,6 +5,7 @@
     fake54921.py --port P synth [--busy] [--adf N] [--pages K] [--rows R]
                                 [--width W] [--drop-after-rows N]
                                 [--row-delay-ms N] [--greeting-delay-ms N]
+                                [--last-row-marker PATH]
 
 Listens on 127.0.0.1:P (P = 0 picks a free port) and prints
 `listening <port>` on stdout once bound.
@@ -26,6 +27,7 @@ synth: a scripted grey device that serves connections until killed.
   --drop-after-rows N  close the connection after N rows in all
   --row-delay-ms N     wait N ms before each row chunk (default 0)
   --greeting-delay-ms N  wait N ms after accept, before the greeting (default 0)
+  --last-row-marker PATH  touch PATH after the final row, before end-of-page
 Rows are raw (0x40) chunks holding a left-to-right gradient.
 """
 import argparse
@@ -155,6 +157,9 @@ def synth_scan(conn, args, x):
                 time.sleep(args.row_delay_ms / 1000)
             send(conn, row_chunk(page, row))
             sent += 1
+        if page == pages and args.last_row_marker:
+            with open(args.last_row_marker, "wb"):
+                pass
         send(conn, page_end(page))
     send(conn, b"\x80")
     return True
@@ -212,6 +217,7 @@ def main(argv):
     sp.add_argument("--drop-after-rows", type=int, default=None)
     sp.add_argument("--row-delay-ms", type=int, default=0)
     sp.add_argument("--greeting-delay-ms", type=int, default=0)
+    sp.add_argument("--last-row-marker")
     args = ap.parse_args(argv)
     if args.cmd == "synth" and (args.row_delay_ms < 0 or args.greeting_delay_ms < 0):
         sp.error("delays must be nonnegative")
