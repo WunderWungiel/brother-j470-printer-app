@@ -37,15 +37,17 @@ libbrj_dep = declare_dependency(
 
 # The PAPPL service. PAPPL is needed only here, never by libbrj.
 pappl_dep = dependency('pappl', version: '>= 1.4')
+avahi_dep = dependency('avahi-client')
 brother_j470 = executable('brother-j470',
   'src/main.c',
   'src/driver.c',
   'src/devlock.c',
   'src/escl.c',
   'src/escl_http.c',
+  'src/escl_dnssd.c',
   'src/system.c',
   c_args: ['-DVERSION="' + meson.project_version() + '"'],
-  dependencies: [libbrj_dep, pappl_dep, threads_dep],
+  dependencies: [libbrj_dep, pappl_dep, avahi_dep, threads_dep],
   install: true)
 
 test_inc = include_directories('tests')

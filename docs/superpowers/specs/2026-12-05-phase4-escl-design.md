@@ -212,10 +212,11 @@ src/escl_dnssd.c ── Avahi ── _uscan._tcp on lo
   writes responses.
 - **`src/escl_dnssd.{c,h}`**: registers `_uscan._tcp` on `lo` with an
   Avahi threaded poll, and withdraws it on shutdown.
-- **`src/system.c`** starts the eSCL part in `brj_system_cb`, after the
-  printer exists. It stops it from a system event callback on
-  `PAPPL_EVENT_SYSTEM_STOPPED` (`papplSystemSetEventCallback`). PAPPL
-  1.4 has no other shutdown hook for a `papplMainloop` application.
+- The **`server`** subcommand starts eSCL after creating the PAPPL system
+  and default printer. It withdraws the DNS-SD record, closes the HTTP
+  listener, and cancels any active scan after `papplSystemRun` returns,
+  before deleting the PAPPL system. PAPPL 1.4.13 returns from the run loop
+  without emitting `PAPPL_EVENT_SYSTEM_STOPPED`.
 - The scanner host is read per job from the default printer
   (`papplSystemGetDefaultPrinterID` → `papplSystemFindPrinter` →
   `papplPrinterGetDeviceURI`), through the URI splitter now private to
@@ -430,10 +431,10 @@ running:
 - Name collisions → Avahi's alternative name, logged.
 - If the Avahi daemon is missing, or the client fails, the service logs a
   warning and goes on. The `airscan.conf` fallback still works.
-- **Unknown, verified in the plan:** whether this Avahi (0.9-rc5)
-  publishes and resolves services on `lo`. PAPPL relies on it, but it was
-  never checked here. If it doesn't, the record is dropped from the
-  design, and the docs make the `airscan.conf` entry the way in:
+- Avahi 0.9-rc5 resolved both the fake-backed PAPPL printer and the
+  scanner on `lo`. PAPPL served the printer icon at
+  `/MFC-J470DW/icon-lg.png`. On systems without loopback discovery,
+  the manual `airscan.conf` entry is:
   ```
   [devices]
   "Brother MFC-J470DW" = http://localhost:8632/eSCL, eSCL

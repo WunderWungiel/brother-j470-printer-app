@@ -4,6 +4,7 @@
 
 #include "driver.h"
 #include "escl.h"
+#include "escl_dnssd.h"
 #include "escl_http.h"
 
 #include <dirent.h>
@@ -102,15 +103,19 @@ static pappl_loglevel_t parse_loglevel(const char *s) {
 typedef struct {
   brj_escl_t *core;
   brj_escl_http_t *http;
+  brj_escl_dnssd_t *dnssd;
   int spool_fd;
 } scan_service_t;
+
+static pappl_printer_t *default_printer(pappl_system_t *system) {
+  return papplSystemFindPrinter(system, NULL, papplSystemGetDefaultPrinterID(system), NULL);
+}
 
 static bool scan_host(void *ctx, char *host, size_t len) {
   pappl_system_t *system = ctx;
   int port;
   char resource[1024];
-  pappl_printer_t *printer =
-    papplSystemFindPrinter(system, NULL, papplSystemGetDefaultPrinterID(system), NULL);
+  pappl_printer_t *printer = default_printer(system);
   return printer && brj_device_split_uri(papplPrinterGetDeviceURI(printer), host, len,
                                          &port, resource, sizeof(resource));
 }
@@ -125,6 +130,7 @@ static void scan_log(void *ctx, int level, const char *message) {
 static void stop_scanner(scan_service_t *scan) {
   if (!scan)
     return;
+  brj_escl_dnssd_stop(scan->dnssd);
   brj_escl_http_stop(scan->http);
   brj_escl_free(scan->core);
   if (scan->spool_fd >= 0)
@@ -169,7 +175,8 @@ static scan_service_t *start_scanner(pappl_system_t *system, const char *spool_d
   config.unserved_timeout_ms = env_int("BRJ_ESCL_UNSERVED_TIMEOUT_MS", config.unserved_timeout_ms);
   config.finished_ttl_ms = env_int("BRJ_ESCL_FINISHED_TTL_MS", config.finished_ttl_ms);
   scan->core = brj_escl_new(&config);
-  char *caps = brj_escl_caps_xml(config.model, papplSystemGetUUID(system), admin);
+  const char *uuid = papplSystemGetUUID(system);
+  char *caps = brj_escl_caps_xml(config.model, uuid, admin);
   if (scan->core && caps)
     scan->http = brj_escl_http_start(scan->core, port, hostname, caps, scan_log, system);
   free(caps);
@@ -179,6 +186,13 @@ static scan_service_t *start_scanner(pappl_system_t *system, const char *spool_d
              "Unable to listen for eSCL on localhost:%d.", port);
     stop_scanner(scan);
     return NULL;
+  }
+  pappl_printer_t *printer = default_printer(system);
+  char name[256], icon_path[256];
+  if (printer && papplPrinterGetDNSSDName(printer, name, sizeof(name)) &&
+      papplPrinterGetPath(printer, "icon-lg.png", icon_path, sizeof(icon_path))) {
+    scan->dnssd = brj_escl_dnssd_start(name, port, uuid, papplSystemGetHostPort(system),
+                                      icon_path, scan_log, system);
   }
   return scan;
 }
