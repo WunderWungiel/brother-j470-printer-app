@@ -101,7 +101,8 @@ def solid_boxes(w, h):
 
 
 def measure(path, layout="calibration", size="A4", inset=0.2):
-    d = open(path, "rb").read()
+    with open(path, "rb") as f:
+        d = f.read()
     _, parsed = hbpdump.parse(d, keep_rows=True)
     if len(parsed) != 1:
         raise SystemExit(f"{path}: expected one page, found {len(parsed)}")
@@ -114,6 +115,8 @@ def measure(path, layout="calibration", size="A4", inset=0.2):
     page_w, page_h = pages.SIZES_PT[size]
     if layout == "solids":
         patches = solid_boxes(page_w, page_h)
+    elif layout == "calibration-dark":
+        patches = pages.calibration_dark_layout(page_w, page_h)
     else:
         patches = pages.calibration_layout(page_w, page_h)
     out = []
@@ -139,7 +142,7 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("capture")
     ap.add_argument("out")
-    ap.add_argument("--layout", choices=("calibration", "solids"),
+    ap.add_argument("--layout", choices=("calibration", "calibration-dark", "solids"),
                     default="calibration")
     ap.add_argument("--media", default="stationery")
     ap.add_argument("--size", default="A4")

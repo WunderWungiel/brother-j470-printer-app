@@ -403,6 +403,44 @@ class TestEncoderVsBrother(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
 
 
+CALIBRATION_JSON = os.path.join(ROOT, "docs", "calibration", "phase6-stationery.json")
+CALIBRATION_INK = {"C": 0.570, "M": 0.572, "Y": 0.587, "K": 0.940}
+
+
+@unittest.skipUnless(os.path.exists(CALIBRATION_JSON), "calibration measurements absent")
+@unittest.skipUnless(os.environ.get("BRJ"), "BRJ unset (run through meson test)")
+@unittest.skipUnless(GS, "gs (Ghostscript) not installed")
+class TestCalibrationCoverage(unittest.TestCase):
+    def test_encoded_patches_match_the_brother_reference(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools", "rig", "print"))
+        import measure
+        import pages
+
+        with tempfile.TemporaryDirectory(prefix="brj-cal-") as tmp:
+            ps = os.path.join(tmp, "calibration.ps")
+            pwg = os.path.join(tmp, "calibration.pwg")
+            hbp = os.path.join(tmp, "calibration.hbp")
+            pages.main(["pages.py", "calibration-patches", ps])
+            _run([GS, "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pwgraster",
+                  "-r300", "-dcupsColorSpace=19", "-dcupsBitsPerColor=8",
+                  "-sOutputFile=" + pwg, ps])
+            _run([os.environ["BRJ"], "hbp", pwg, hbp,
+                  "-o", "media=iso_a4_210x297mm", "-o", "media-type=stationery",
+                  "-o", "print-color-mode=color", "-o", "print-quality=normal"])
+            ours = measure.measure(hbp, "calibration")
+        with open(CALIBRATION_JSON) as f:
+            ref = json.load(f)["patches"]
+        self.assertEqual(len(ours["patches"]), len(ref))
+        for got, want in zip(ours["patches"], ref):
+            for plane in "CMYK":
+                # Normalised at conversion time, so the printed maximum is
+                # the media ink limit; the reference magenta patch is above it.
+                target = min(want["planes"][plane], CALIBRATION_INK[plane])
+                self.assertLessEqual(abs(got["planes"][plane] - target) * 255, 3.0,
+                                     f"{got['label']} {plane}: "
+                                     f"{got['planes'][plane]:.3f} vs {target:.3f}")
+
+
 class TestRequestMap(unittest.TestCase):
     def test_borderless_suffix(self):
         self.assertIn("borderless=true", request_for({"case": "x", "options": {"pt": "BrA4_B"}}))

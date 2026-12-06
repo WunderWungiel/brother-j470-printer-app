@@ -541,6 +541,14 @@ the limit depends only on the media.
 - `libbrj` scales each plane by its limit, then scales all planes down
   together if their sum passes the cap (`brj_media_type_t.ink_max`,
   `ink_total`). Tone curves under the limit are Phase 6.
+- **Phase 6 stationery calibration.** The measured RGB patches of
+  `calibration-patches` give slightly different solid levels from the
+  `cmyk-patches` squares: RGB magenta reaches M 0.595, above the 0.572
+  media limit, while RGB cyan is 0.554 and RGB yellow 0.586. The
+  conversion stores normalised ink fractions and clamps each plane at the
+  media limit, so plain magenta prints about 6/255 below that measurement.
+  The measured conversion and its validation are in
+  `docs/acceptance/phase6.md`.
 
 Phase 2 v1 had no limits and filled solids at 0.94–1.0 on every media. The
 first live page (plain A4 `cmyk-patches`) cockled under the cyan patch and

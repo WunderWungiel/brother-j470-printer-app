@@ -56,5 +56,30 @@ class CalibrationPatchesTest(unittest.TestCase):
                                  f"patches overlap: {a} {b}")
 
 
+class CalibrationDarkTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.body = "\n".join(pages.PAGES["calibration-dark"](W, H))
+        cls.fills = [(tuple(float(v) for v in m.group(1, 2, 3)),
+                      tuple(float(v) for v in m.group(4, 5, 6, 7)))
+                     for m in RECT.finditer(cls.body)]
+
+    def test_draws_dark_hue_and_saturation_sweep(self):
+        self.assertEqual(len(self.fills), 72)
+        for rgb, _ in self.fills:
+            self.assertLessEqual(max(rgb), 0.201)
+        drawn = {tuple(round(v, 3) for v in rgb) for rgb, _ in self.fills}
+        # At value 0.1 and full saturation each hue keeps two channels at 0.
+        self.assertIn((0.1, 0.0, 0.0), drawn)
+        self.assertIn((0.0, 0.1, 0.0), drawn)
+        self.assertIn((0.0, 0.0, 0.1), drawn)
+
+    def test_labels_match_the_drawn_colours(self):
+        labels = set(re.findall(r"#([0-9A-F]{6})", self.body))
+        drawn = {"%02X%02X%02X" % tuple(round(v * 255) for v in rgb)
+                 for rgb, _ in self.fills}
+        self.assertEqual(labels, drawn)
+
+
 if __name__ == "__main__":
     unittest.main()

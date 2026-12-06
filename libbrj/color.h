@@ -1,6 +1,8 @@
-// Colour pipeline v1: PAPPL lines (sRGB_8 / sGray_8 at in_dpi) -> device rows
-// of 8-bit ink amounts per plane, on the settings' device grid, cropped to the
-// layout's imageable area (Phase 2 plan Task 5). No calibration yet.
+// Colour pipeline: plain colour uses the Phase 6 measured sRGB -> CMYK
+// conversion (libbrj/color_calibration.h); HQ keeps the Phase 2 composite
+// path. PAPPL lines (sRGB_8 / sGray_8 at in_dpi) become device rows of 8-bit
+// ink amounts per plane, on the settings' device grid, cropped to the
+// layout's imageable area.
 #ifndef BRJ_COLOR_H
 #define BRJ_COLOR_H
 

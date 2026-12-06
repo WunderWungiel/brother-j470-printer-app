@@ -127,19 +127,10 @@ def exit_chart(w, h):
 CALIBRATION_HUES = [("R", 0), ("Y", 60), ("G", 120), ("C", 180), ("B", 240), ("M", 300)]
 CALIBRATION_SATS = (0.05, 0.1, 0.25, 0.5, 0.75, 1.0)
 CALIBRATION_VALS = (0.3, 0.6, 1.0)
+CALIBRATION_DARK_VALS = (0.1, 0.2)
 
 
-def calibration_layout(w, h):
-    """Positions for the calibration patches, shared with the offline measurer.
-
-    Eleven neutral steps plus a 6-hue sweep over six saturation and three
-    value levels. Each entry carries the sRGB value, its printed label and
-    the patch rectangle in PostScript points (origin bottom-left)."""
-    colours = [(i / 10,) * 3 for i in range(11)]
-    for _name, hue in CALIBRATION_HUES:
-        for sat in CALIBRATION_SATS:
-            for val in CALIBRATION_VALS:
-                colours.append(colorsys.hsv_to_rgb(hue / 360.0, sat, val))
+def _calibration_positions(w, h, colours):
     cols = 9
     rows = (len(colours) + cols - 1) // cols
     cell_w = (w - 60) / cols
@@ -156,13 +147,35 @@ def calibration_layout(w, h):
     return out
 
 
-def calibration_patches(w, h):
-    """Labelled sRGB patches for offline colour fitting: owned data only."""
+def calibration_layout(w, h):
+    """Positions for the calibration patches, shared with the offline measurer.
+
+    Eleven neutral steps plus a 6-hue sweep over six saturation and three
+    value levels. Each entry carries the sRGB value, its printed label and
+    the patch rectangle in PostScript points (origin bottom-left)."""
+    colours = [(i / 10,) * 3 for i in range(11)]
+    for _name, hue in CALIBRATION_HUES:
+        for sat in CALIBRATION_SATS:
+            for val in CALIBRATION_VALS:
+                colours.append(colorsys.hsv_to_rgb(hue / 360.0, sat, val))
+    return _calibration_positions(w, h, colours)
+
+
+def calibration_dark_layout(w, h):
+    """Dark end of the hue/saturation sweep (values 0.1 and 0.2)."""
+    colours = []
+    for _name, hue in CALIBRATION_HUES:
+        for sat in CALIBRATION_SATS:
+            for val in CALIBRATION_DARK_VALS:
+                colours.append(colorsys.hsv_to_rgb(hue / 360.0, sat, val))
+    return _calibration_positions(w, h, colours)
+
+
+def _calibration_body(w, h, title, patches):
     lines = ["/Helvetica-Bold findfont 12 scalefont setfont",
-             f"30 {h - 24} moveto (Calibration patches - sRGB, 300 dpi) show",
+             f"30 {h - 24} moveto ({title}) show",
              "/Helvetica findfont 5 scalefont setfont",
              f"30 {h - 36} moveto (Each swatch is labelled with its 8-bit sRGB hex value.) show"]
-    patches = calibration_layout(w, h)
     for p in patches:
         r, g, b = p["rgb"]
         lines.append(f"{r:.3f} {g:.3f} {b:.3f} setrgbcolor "
@@ -174,11 +187,24 @@ def calibration_patches(w, h):
     return ["\n".join(lines)]
 
 
+def calibration_patches(w, h):
+    """Labelled sRGB patches for offline colour fitting: owned data only."""
+    return _calibration_body(w, h, "Calibration patches - sRGB, 300 dpi",
+                             calibration_layout(w, h))
+
+
+def calibration_dark(w, h):
+    """Dark chromatic patches so shadows do not extrapolate from value 0.3."""
+    return _calibration_body(w, h, "Calibration patches (dark) - sRGB, 300 dpi",
+                             calibration_dark_layout(w, h))
+
+
 PAGES = {"white": white, "k100": k100, "cmyk-patches": cmyk_patches, "grey-ramp": grey_ramp,
          "rgb-ramp": rgb_ramp, "text-10pt": text_10pt, "photo-like": photo_like,
          "duplex-4p": duplex_4p, "edge-marks": edge_marks,
          "square-0in": _square_at(0), "square-1in": _square_at(1), "square-2in": _square_at(2),
-         "exit-chart": exit_chart, "calibration-patches": calibration_patches}
+         "exit-chart": exit_chart, "calibration-patches": calibration_patches,
+         "calibration-dark": calibration_dark}
 
 
 def main(argv):

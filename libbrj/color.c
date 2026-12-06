@@ -1,6 +1,11 @@
-// Colour pipeline v1 (Phase 2 plan Task 5): naive sRGB -> CMYK with 100 %
-// grey-component replacement, ink scale, and integer resampling onto the
-// device grid. Calibration comes in Phase 6.
+// Colour pipeline: Phase 2 v1 (naive sRGB -> CMYK) for HQ composite output,
+// and the Phase 6 measured conversion for plain colour. Plain mode uses
+// Brother's own filter as a reference: per-plane ink fractions measured on
+// the stationery calibration patches (tools/rig/print/measure.py), stored in
+// color_calibration.h. The table is interpolated in HSV; the neutral axis
+// uses its own 11-step table so greys do not pick up a colour cast. Media
+// ink limits, then quality/ink-save scaling, are still applied after
+// conversion. Mono is unchanged.
 //
 // Geometry is worked out in page units of 1/1200 in across and 1/2400 in
 // down, which every input and device resolution divides:
@@ -10,6 +15,8 @@
 // When the input is finer than the device rows (600 in, plain 300 down) a
 // device row averages the n = in_dpi/y_dpi input lines it covers.
 #include "color.h"
+
+#include "color_calibration.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +57,97 @@ static void limit(const brj_hbp_settings_t *s, float v[4]) {
       v[i] *= cap / sum;
 }
 
+// Knots of the measured table (gen-color-table.py). Hue knots are 60 degrees
+// apart; the table stores them from red, in order.
+static const float cal_sat[6] = {0.05f, 0.1f, 0.25f, 0.5f, 0.75f, 1.0f};
+static const float cal_val[5] = {0.1f, 0.2f, 0.3f, 0.6f, 1.0f};
+
+static void bracket(const float *knots, int n, float x, int *i, float *t) {
+  if (x <= knots[0]) {
+    *i = 0;
+    *t = 0.0f;
+  } else if (x >= knots[n - 1]) {
+    *i = n - 1;
+    *t = 0.0f;
+  } else {
+    int j = 0;
+    while (j < n - 2 && x >= knots[j + 1])
+      j++;
+    *i = j;
+    *t = (x - knots[j]) / (knots[j + 1] - knots[j]);
+  }
+}
+
+// sRGB (8-bit) -> normalised C,M,Y,K ink fractions for plain colour.
+// The chromatic grid is interpolated in HSV; below the first saturation knot
+// it blends smoothly into the neutral table, so light tints stay near grey.
+static void calibrated(const uint8_t r, const uint8_t g, const uint8_t b,
+                       float out[4]) {
+  int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+  int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+  float val = mx / 255.0f;
+  float chroma = (mx - mn) / 255.0f;
+  float sat = val > 0.0f ? chroma / val : 0.0f;
+  float hue = 0.0f;
+  if (chroma > 0.0f) {
+    float d = (float)(mx - mn);
+    if (mx == r) {
+      hue = 60.0f * (float)(g - b) / d;
+      if (hue < 0.0f)
+        hue += 360.0f;
+    } else if (mx == g) {
+      hue = 60.0f * ((float)(b - r) / d + 2.0f);
+    } else {
+      hue = 60.0f * ((float)(r - g) / d + 4.0f);
+    }
+  }
+
+  int hi = (int)(hue / 60.0f);
+  if (hi > 5)
+    hi = 5;
+  float ht = hue / 60.0f - hi;
+  int h1 = (hi + 1) % 6;
+  int si, vi;
+  float st, vt;
+  bracket(cal_sat, 6, sat, &si, &st);
+  bracket(cal_val, 5, val, &vi, &vt);
+  int sj = st == 0.0f ? si : si + 1;
+  int vj = vt == 0.0f ? vi : vi + 1;
+
+  float c[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  for (int h = 0; h < 2; h++) {
+    int hn = h ? h1 : hi;
+    float hw = h ? ht : 1.0f - ht;
+    for (int s = 0; s < 2; s++) {
+      int sn = s ? sj : si;
+      float sw = s ? st : 1.0f - st;
+      for (int v = 0; v < 2; v++) {
+        int vn = v ? vj : vi;
+        float vw = v ? vt : 1.0f - vt;
+        float w = hw * sw * vw;
+        for (int p = 0; p < 4; p++)
+          c[p] += w * brj_color_chroma[hn][sn][vn][p];
+      }
+    }
+  }
+
+  if (sat >= cal_sat[0]) {
+    memcpy(out, c, sizeof c);
+    return;
+  }
+  float x = val * 10.0f;
+  int ni = (int)x;
+  if (ni > 9)
+    ni = 9;
+  float nt = x - ni;
+  float w = sat / cal_sat[0];
+  for (int p = 0; p < 4; p++) {
+    float n = brj_color_neutral[ni][p] * (1.0f - nt) +
+              brj_color_neutral[ni + 1][p] * nt;
+    out[p] = n * (1.0f - w) + c[p] * w;
+  }
+}
+
 void brj_color_rgb_to_cmyk(const brj_hbp_settings_t *s, uint8_t r, uint8_t g,
                            uint8_t b, uint8_t out[4]) {
   if (!s->color) {
@@ -60,13 +158,18 @@ void brj_color_rgb_to_cmyk(const brj_hbp_settings_t *s, uint8_t r, uint8_t g,
     out[3] = ink(s, v[3]);
     return;
   }
-  int c = 255 - r, m = 255 - g, y = 255 - b, k = 0;
+  float v[4];
   if (s->use_k) {
-    k = c < m ? c : m;
-    k = k < y ? k : y;
-    c -= k, m -= k, y -= k;
+    calibrated(r, g, b, v);
+    for (int i = 0; i < 4; i++)
+      v[i] *= 255.0f;
+  } else {
+    // HQ stays on the Phase 2 composite path; its pass layout is separate.
+    v[0] = (float)(255 - r);
+    v[1] = (float)(255 - g);
+    v[2] = (float)(255 - b);
+    v[3] = 0.0f;
   }
-  float v[4] = {(float)c, (float)m, (float)y, (float)k};
   limit(s, v);
   for (int i = 0; i < 4; i++)
     out[i] = ink(s, v[i]);
