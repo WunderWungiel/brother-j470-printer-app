@@ -102,7 +102,8 @@ rm -f "$TMP/raw-out/job-1.hbp"
 # start_service <state dir> <spool dir>: runs the service, sets SVC_PID/URI.
 start_service() {
   PORT=$(free_port)
-  BRJ_DEVICE_HOST=127.0.0.1 BRJ_DEVICE_IPP_PORT=$FAKE_PORT BRJ_DEVICE_RAW_PORT=$RAW_PORT \
+  TMPDIR="$TMP" SNAP_COMMON="$TMP" \
+    BRJ_DEVICE_HOST=127.0.0.1 BRJ_DEVICE_IPP_PORT=$FAKE_PORT BRJ_DEVICE_RAW_PORT=$RAW_PORT \
     BRJ_DEVICE_SCAN_PORT=$SCAN_PORT BRJ_ESCL_PORT=$ESCL_PORT BRJ_ESCL=on BRJ_BUTTONS=off \
     BRJ_LISTEN_PORT=$PORT BRJ_STATE_DIR="$1" BRJ_SPOOL_DIR="$2" \
     "$SERVICE" server -o log-level=debug -o log-file="$TMP/service.log" &

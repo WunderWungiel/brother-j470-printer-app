@@ -416,7 +416,8 @@ int brj_server_cb(const char *base_name, int num_options, cups_option_t *options
   brj_buttons_web_detach(web);
   brj_buttons_stop(buttons);
   stop_scanner(scan);
-  papplSystemDelete(system);
-  brj_buttons_web_free(web);
+  // PAPPL 1.4 leaves detached HTTP threads running when the run loop
+  // returns. They may still use the system and resource callback data.
+  // Leave both alive until the dedicated server process exits.
   return 0;
 }

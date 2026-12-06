@@ -12,6 +12,5 @@ brj_buttons_web_t *brj_buttons_web_add(pappl_system_t *system, brj_buttons_t *bu
     const char *home, int event_port, const char *pam_service);
 // Disconnect callbacks from the button worker before stopping it.
 void brj_buttons_web_detach(brj_buttons_web_t *web);
-void brj_buttons_web_free(brj_buttons_web_t *web);
 
 #endif

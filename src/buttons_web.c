@@ -232,6 +232,15 @@ static bool buttons_page(pappl_client_t *client, void *data) {
   return true;
 }
 
+static void free_web(brj_buttons_web_t *web) {
+  pthread_mutex_destroy(&web->mutex);
+  free(web->path);
+  free(web->home);
+  free(web->pam_service);
+  free(web->owner);
+  free(web);
+}
+
 brj_buttons_web_t *brj_buttons_web_add(pappl_system_t *system, brj_buttons_t *buttons,
     const brj_model_t *model, const brj_buttons_conf_t *conf, const char *conf_path,
     const char *home, int event_port, const char *pam_service) {
@@ -256,7 +265,7 @@ brj_buttons_web_t *brj_buttons_web_add(pappl_system_t *system, brj_buttons_t *bu
       web->owner = strdup(owner->pw_name);
   }
   if (!web->path || !web->home || (pam_service && (!web->pam_service || !web->owner))) {
-    brj_buttons_web_free(web);
+    free_web(web);
     return NULL;
   }
   papplSystemAddResourceCallback(system, path, "text/html", buttons_page, web);
@@ -269,16 +278,5 @@ void brj_buttons_web_detach(brj_buttons_web_t *web) {
     pthread_mutex_lock(&web->mutex);
     web->buttons = NULL;
     pthread_mutex_unlock(&web->mutex);
-  }
-}
-
-void brj_buttons_web_free(brj_buttons_web_t *web) {
-  if (web) {
-    pthread_mutex_destroy(&web->mutex);
-    free(web->path);
-    free(web->home);
-    free(web->pam_service);
-    free(web->owner);
-    free(web);
   }
 }

@@ -139,6 +139,14 @@ test('escl-service', python3,
   depends: brother_j470,
   timeout: 300)
 
+test('buttons-service', python3,
+  args: ['-IB', meson.project_source_root() / 'tests/integration/test_buttons.py'],
+  env: {'BRJ_SERVICE': brother_j470.full_path(),
+        'BRJ_SCAN_FAKE': meson.project_source_root() / 'tests/integration/fake54921.py',
+        'BRJ_SKEY_FAKE': meson.project_source_root() / 'tests/integration/fakeskey.py'},
+  depends: brother_j470,
+  timeout: 300)
+
 mkpwg = executable('mkpwg', 'tests/integration/mkpwg.c',
   dependencies: cups_dep)
 test('service-smoke', find_program('tests/integration/service-smoke.sh'),

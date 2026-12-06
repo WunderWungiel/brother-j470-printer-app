@@ -78,7 +78,8 @@ class Service:
         wait_for(lambda: "listening " in self.fake_log.read_text(), 5)
 
     def start(self, scanner=True, **overrides):
-        env = dict(os.environ, BRJ_DEVICE_HOST="127.0.0.1",
+        env = dict(os.environ, TMPDIR=str(self.dir), SNAP_COMMON=str(self.dir),
+                   BRJ_DEVICE_HOST="127.0.0.1",
                    BRJ_DEVICE_IPP_PORT=str(self.device_ipp_port),
                    BRJ_DEVICE_SCAN_PORT=str(self.fake_port),
                    BRJ_ESCL_PORT=str(self.port), BRJ_LISTEN_PORT=str(self.ipp_port),
