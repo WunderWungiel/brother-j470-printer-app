@@ -16,6 +16,8 @@ typedef struct brj_passthru_cfg_s {
   const char *spool_dir;                              // created if missing
   int max_attempts;                                   // 3
   int retry_delay_ms;                                 // 10000 (tests pass 0)
+  bool (*canceled)(void *ctx);                        // checked between retries
+  void *cancel_ctx;
 } brj_passthru_cfg_t;
 
 typedef struct brj_passthru_job_s {

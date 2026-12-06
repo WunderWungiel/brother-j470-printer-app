@@ -6,8 +6,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -104,6 +107,82 @@ static bool find_file(const char *dir, const char *suffix, char *out, size_t len
 static void sleep_ms(long ms) {
   struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
   nanosleep(&ts, NULL);
+}
+
+static long long now_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+// --- bare IPP-over-HTTP fake: accepts a Print-Job body, then drops the link
+// before sending any response, so the caller cannot know whether it printed.
+typedef struct {
+  int lfd, port;
+  pthread_t th;
+  atomic_int connections;
+  long body_bytes;
+} fake_http_t;
+
+static void *fake_http_main(void *arg) {
+  fake_http_t *f = arg;
+  int c = accept(f->lfd, NULL, NULL);
+  if (c < 0)
+    return NULL;
+  atomic_fetch_add(&f->connections, 1);
+  char hdr[8192];
+  size_t n = 0;
+  while (n < sizeof hdr - 1) {
+    ssize_t r = recv(c, hdr + n, 1, 0);
+    if (r <= 0)
+      break;
+    n++;
+    if (n >= 4 && !memcmp(hdr + n - 4, "\r\n\r\n", 4))
+      break;
+  }
+  hdr[n] = '\0';
+  long content = -1;
+  char *p = strstr(hdr, "Content-Length:");
+  if (p)
+    content = atol(p + 15);
+  static const char cont[] = "HTTP/1.1 100 Continue\r\n\r\n";
+  send(c, cont, sizeof cont - 1, MSG_NOSIGNAL);
+  char buf[65536];
+  long got = 0;
+  while (content < 0 || got < content) {
+    ssize_t r = recv(c, buf, sizeof buf, 0);
+    if (r <= 0)
+      break;
+    got += r;
+  }
+  f->body_bytes = got;
+  struct linger lg = {1, 0}; // reset instead of a clean half-close
+  setsockopt(c, SOL_SOCKET, SO_LINGER, &lg, sizeof lg);
+  close(c);
+  return NULL;
+}
+
+static bool fake_http_start(fake_http_t *f) {
+  memset(f, 0, sizeof *f);
+  f->lfd = socket(AF_INET, SOCK_STREAM, 0);
+  struct sockaddr_in a = {.sin_family = AF_INET,
+                          .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  socklen_t len = sizeof a;
+  if (f->lfd < 0 || bind(f->lfd, (struct sockaddr *)&a, sizeof a) != 0 ||
+      listen(f->lfd, 4) != 0 ||
+      getsockname(f->lfd, (struct sockaddr *)&a, &len) != 0)
+    return false;
+  f->port = ntohs(a.sin_port);
+  return pthread_create(&f->th, NULL, fake_http_main, f) == 0;
+}
+
+static void fake_http_stop(fake_http_t *f) {
+  pthread_join(f->th, NULL);
+  close(f->lfd);
+}
+
+static bool cancel_after_deadline(void *ctx) {
+  return now_ms() >= *(const long long *)ctx;
 }
 
 static brj_passthru_job_t default_job(const char *sides) {
@@ -434,6 +513,59 @@ TEST(passthru_parity_ignores_caller_page_number) {
   ASSERT_EQ_INT(r.pages, 2);
   expect_first(r.first[0], 1, false);
   expect_first(r.first[1], 2, true);
+}
+
+TEST(passthru_lost_response_after_body) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  fake_http_t f;
+  ASSERT_TRUE(fake_http_start(&f));
+  brj_passthru_cfg_t cfg = {.host = "127.0.0.1", .port = f.port,
+                            .resource = "/ipp/print", .spool_dir = spool,
+                            .max_attempts = 3, .retry_delay_ms = 0};
+  brj_passthru_job_t job = default_job("one-sided");
+  brj_passthru_t *p = brj_passthru_begin(&cfg, &job);
+  ASSERT_TRUE(p);
+  cups_page_header2_t h = small_header("one-sided");
+  ASSERT_TRUE(brj_passthru_start_page(p, &h, 1));
+  unsigned char line[24] = {0};
+  for (unsigned y = 0; y < 8; y++)
+    ASSERT_TRUE(brj_passthru_write_line(p, y, line));
+  ASSERT_TRUE(brj_passthru_end_page(p));
+  char err[256] = "";
+  bool ok = brj_passthru_finish(p, err, sizeof err);
+  fake_http_stop(&f);
+  ASSERT_TRUE(!ok);
+  ASSERT_TRUE(f.body_bytes > 0);
+  ASSERT_EQ_INT(atomic_load(&f.connections), 1); // never risk a reprint
+  ASSERT_TRUE(strstr(err, "check the printout") != NULL);
+  ASSERT_EQ_INT(count_entries(spool), 0);
+  rm_rf(spool);
+}
+
+TEST(passthru_cancel_during_retry_wait) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  long long cancel_at = now_ms() + 250;
+  brj_passthru_cfg_t cfg = {.host = "127.0.0.1", .port = free_port(),
+                            .resource = "/ipp/print", .spool_dir = spool,
+                            .max_attempts = 3, .retry_delay_ms = 2000,
+                            .canceled = cancel_after_deadline,
+                            .cancel_ctx = &cancel_at};
+  brj_passthru_job_t job = default_job("one-sided");
+  brj_passthru_t *p = brj_passthru_begin(&cfg, &job);
+  ASSERT_TRUE(p);
+  cups_page_header2_t h = small_header("one-sided");
+  ASSERT_TRUE(brj_passthru_start_page(p, &h, 1));
+  unsigned char line[24] = {0};
+  for (unsigned y = 0; y < 8; y++)
+    ASSERT_TRUE(brj_passthru_write_line(p, y, line));
+  ASSERT_TRUE(brj_passthru_end_page(p));
+  long long t0 = now_ms();
+  ASSERT_TRUE(brj_passthru_finish(p, NULL, 0)); // a cancel, not an error
+  ASSERT_TRUE(now_ms() - t0 < 1200);
+  ASSERT_EQ_INT(count_entries(spool), 0);
+  rm_rf(spool);
 }
 
 RUN_TESTS()

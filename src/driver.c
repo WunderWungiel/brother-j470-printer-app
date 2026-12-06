@@ -303,6 +303,7 @@ static bool start_passthru(pappl_job_t *job, pappl_pr_options_t *o,
     .host = host, .port = port, .resource = resource,
     .spool_dir = brj_passthru_spool_dir,
     .max_attempts = 3, .retry_delay_ms = 10000,
+    .canceled = job_canceled, .cancel_ctx = job,
   };
   brj_passthru_job_t pj = {
     .job_name = papplJobGetName(job),

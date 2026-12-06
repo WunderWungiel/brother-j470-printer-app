@@ -74,13 +74,14 @@ static void *listener_main(void *arg) {
   return NULL;
 }
 
-static void listener_start(listener_t *l, size_t close_after) {
+static void listener_start_on(listener_t *l, int port, size_t close_after) {
   memset(l, 0, sizeof *l);
   l->close_after = close_after;
   l->lfd = socket(AF_INET, SOCK_STREAM, 0);
   struct sockaddr_in a = {0};
   a.sin_family = AF_INET;
   a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  a.sin_port = htons((uint16_t)port);
   socklen_t len = sizeof a;
   if (l->lfd < 0 || bind(l->lfd, (struct sockaddr *)&a, sizeof a) != 0 ||
       listen(l->lfd, 4) != 0 ||
@@ -88,6 +89,45 @@ static void listener_start(listener_t *l, size_t close_after) {
     abort();
   l->port = ntohs(a.sin_port);
   pthread_create(&l->th, NULL, listener_main, l);
+}
+
+static void listener_start(listener_t *l, size_t close_after) {
+  listener_start_on(l, 0, close_after);
+}
+
+// Starts a listener on an already-chosen port after a delay, to model a
+// printer that is temporarily off the network.
+typedef struct {
+  listener_t *l;
+  int port, delay_ms;
+} delayed_start_t;
+
+static void *delayed_start_main(void *arg) {
+  delayed_start_t *d = arg;
+  struct timespec ts = {d->delay_ms / 1000, (d->delay_ms % 1000) * 1000000L};
+  nanosleep(&ts, NULL);
+  listener_start_on(d->l, d->port, 0);
+  return NULL;
+}
+
+// Clears the stall flag after a delay, so a blocked send resumes.
+typedef struct {
+  listener_t *l;
+  int delay_ms;
+} unstall_t;
+
+static void *unstall_main(void *arg) {
+  unstall_t *u = arg;
+  struct timespec ts = {u->delay_ms / 1000, (u->delay_ms % 1000) * 1000000L};
+  nanosleep(&ts, NULL);
+  atomic_store(&u->l->stall, false);
+  return NULL;
+}
+
+static long long now_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 static void listener_stop(listener_t *l) {
@@ -418,6 +458,60 @@ static brj_hbp_job_t *big_job(const brj_hbp_cfg_t *c,
   return j;
 }
 
+TEST(hbp_retry_after_temporary_outage) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  int port = closed_port();
+  brj_hbp_settings_t s = settings(NULL);
+  brj_hbp_cfg_t c = cfg_for(spool, port);
+  c.retry_delay_ms = 600, c.connect_timeout_ms = 100;
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  ASSERT_TRUE(j);
+  ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
+
+  listener_t l;
+  delayed_start_t d = {&l, port, 200};
+  pthread_t th;
+  ASSERT_EQ_INT(pthread_create(&th, NULL, delayed_start_main, &d), 0);
+  char err[256] = "";
+  bool ok = brj_hbp_finish(j, err, sizeof err);
+  pthread_join(th, NULL);
+  listener_stop(&l);
+  ASSERT_TRUE(ok);
+  ASSERT_EQ_INT(atomic_load(&l.connections), 1);
+  ASSERT_EQ_INT(count_entries(spool), 0);
+  free(l.d);
+  rm_dir(spool);
+}
+
+TEST(hbp_stalled_send_resumes) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  listener_t l;
+  listener_start(&l, 0);
+  atomic_store(&l.stall, true);
+  brj_hbp_settings_t s = settings(NULL);
+  brj_hbp_cfg_t c = cfg_for(spool, l.port);
+  brj_hbp_job_t *j = big_job(&c, &s);
+  ASSERT_TRUE(j);
+
+  unstall_t u = {&l, 300};
+  pthread_t th;
+  ASSERT_EQ_INT(pthread_create(&th, NULL, unstall_main, &u), 0);
+  long long t0 = now_ms();
+  char err[256] = "";
+  bool ok = brj_hbp_finish(j, err, sizeof err);
+  long long elapsed = now_ms() - t0;
+  pthread_join(th, NULL);
+  listener_stop(&l);
+  ASSERT_TRUE(ok);
+  ASSERT_TRUE(elapsed < 5000);
+  ASSERT_EQ_INT(atomic_load(&l.connections), 1);
+  ASSERT_EQ_INT(count_entries(spool), 0);
+  free(l.d);
+  rm_dir(spool);
+}
+
 TEST(hbp_no_retry_after_partial_send) {
   char spool[512];
   make_tmpdir(spool, sizeof spool);
@@ -479,6 +573,25 @@ static long long mono_ms(void) {
 
 static bool canceled_after_deadline(void *ctx) {
   return mono_ms() >= *(const long long *)ctx;
+}
+
+TEST(hbp_cancel_during_retry_wait) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  brj_hbp_settings_t s = settings(NULL);
+  brj_hbp_cfg_t c = cfg_for(spool, closed_port());
+  c.retry_delay_ms = 2000, c.connect_timeout_ms = 100;
+  long long cancel_at = now_ms() + 250;
+  c.canceled = canceled_after_deadline;
+  c.cancel_ctx = &cancel_at;
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  ASSERT_TRUE(j);
+  ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
+  long long t0 = now_ms();
+  ASSERT_TRUE(brj_hbp_finish(j, NULL, 0)); // a cancel, not an error
+  ASSERT_TRUE(now_ms() - t0 < 1200);
+  ASSERT_EQ_INT(count_entries(spool), 0);
+  rm_dir(spool);
 }
 
 // The device stops reading (no paper); the owner cancels. The cancel must

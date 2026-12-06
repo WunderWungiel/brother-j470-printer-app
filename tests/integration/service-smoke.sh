@@ -276,7 +276,7 @@ if command -v curl >/dev/null; then
   stop_service
   SCAN_PORT=$(free_port)
   ESCL_PORT=$(free_port)
-  python3 -I "$HERE/fake54921.py" --port "$SCAN_PORT" synth --rows 300 --row-delay-ms 20 \
+  python3 -I "$HERE/fake54921.py" --port "$SCAN_PORT" synth --rows 400 --row-delay-ms 50 \
     --last-row-marker "$TMP/scan-last-row" >"$TMP/scan.log" 2>&1 &
   SCAN_PID=$!
   wait_for 5 grep -q '^listening ' "$TMP/scan.log" || fail "fake scanner did not come up"
@@ -302,10 +302,14 @@ XML
     fail "POST ScanJobs did not return a local job Location"
 
   (
-    curl --noproxy '*' -fsS --max-time 30 -o "$TMP/scan.png" "$LOCATION/NextDocument" &&
+    curl --noproxy '*' -fsS --max-time 60 -o "$TMP/scan.png" "$LOCATION/NextDocument" &&
       touch "$TMP/scan-returned"
   ) &
   DOCUMENT_PID=$!
+  # Let the scan reach the device before the print, so the wait is the
+  # thing under test rather than a race with job start-up.
+  wait_for 10 grep -q 'received X' "$TMP/scan.log" ||
+    fail "the scan did not start before the print"
   ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
     fail "Print-Job during a scan failed"
   wait "$DOCUMENT_PID" || fail "NextDocument failed"
@@ -323,6 +327,48 @@ XML
   grep -q 'Waiting for the scanner\.' "$TMP/service.log" ||
     fail "the print did not wait for the scanner"
   check_hbp "$OUTPUT" 1
+
+  # 8b. After a print failure the scanner still starts, and a fresh print
+  # works once the raw link returns. Kill the 9100 fake so the native job
+  # cannot connect; its three attempts fail over about 20 s.
+  kill "$RAW_PID" 2>/dev/null && wait "$RAW_PID" 2>/dev/null || true
+  RAW_PID=
+  ipptool -q -T 120 -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
+    fail "Print-Job with the raw link down was not accepted"
+  wait_for 40 grep -q 'job not printed after 3 attempts' "$TMP/service.log" ||
+    fail "native job did not report failure after the raw link went down"
+  wait_for 10 spool_empty "$TMP/spool1" || fail "spool not empty after the failed native job"
+
+  # The scanner must still work after that print failure: restart its fake
+  # and run one complete eSCL job.
+  kill "$SCAN_PID" 2>/dev/null && wait "$SCAN_PID" 2>/dev/null || true
+  SCAN_PID=
+  python3 -I "$HERE/fake54921.py" --port "$SCAN_PORT" synth --rows 30 --row-delay-ms 5 \
+    >"$TMP/scan.log" 2>&1 &
+  SCAN_PID=$!
+  wait_for 5 grep -q '^listening ' "$TMP/scan.log" || fail "fake scanner did not restart"
+  curl --noproxy '*' -fsS --max-time 30 -D "$TMP/scan2.headers" -o /dev/null \
+    -H 'Content-Type: text/xml' --data-binary @"$TMP/scan.xml" \
+    "http://127.0.0.1:$ESCL_PORT/eSCL/ScanJobs" || fail "scan after print failure failed"
+  LOCATION2=$(awk 'tolower($1) == "location:" { sub(/\r$/, "", $2); print $2 }' "$TMP/scan2.headers")
+  curl --noproxy '*' -fsS --max-time 30 -o "$TMP/scan2.png" "$LOCATION2/NextDocument" ||
+    fail "NextDocument after print failure failed"
+  [[ -s $TMP/scan2.png ]] || fail "scan after print failure produced no page"
+
+  # Connectivity returns on the same raw port: a fresh native job succeeds.
+  mkdir -p "$TMP/raw-out2"
+  python3 -I "$HERE/fake9100.py" "$RAW_PORT" "$TMP/raw-out2" >"$TMP/raw2.log" 2>&1 &
+  RAW_PID=$!
+  wait_for 10 python3 -c "import socket; socket.create_connection(('127.0.0.1', $RAW_PORT)).close()" ||
+    fail "fake 9100 did not come back"
+  wait_for 5 test -e "$TMP/raw-out2/job-1.hbp" || fail "restarted 9100 did not record the probe"
+  rm -f "$TMP/raw-out2/job-1.hbp"
+  ipptool -q -T 120 -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
+    fail "fresh Print-Job after reconnection failed"
+  wait_for 20 test -e "$TMP/raw-out2/job-2.hbp" ||
+    fail "fresh native job did not reach the restarted 9100"
+  check_hbp "$TMP/raw-out2/job-2.hbp" 1
+  wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the recovered native job"
 else
   echo "SKIP: print during scan requires curl"
 fi

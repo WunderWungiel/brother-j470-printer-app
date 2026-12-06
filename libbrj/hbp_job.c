@@ -385,6 +385,17 @@ static bool is_canceled(const brj_hbp_job_t *j) {
   return j->canceled && j->canceled(j->cancel_ctx);
 }
 
+// Retry waits must not outlive a cancel. Sleeps in short slices and reports
+// whether the job was canceled meanwhile.
+static bool sleep_cancelable(const brj_hbp_job_t *j, int ms) {
+  for (int left = ms; left > 0; left -= 50) {
+    if (is_canceled(j))
+      return true;
+    sleep_ms(left < 50 ? left : 50);
+  }
+  return is_canceled(j);
+}
+
 static bool sink_canceled(void *ctx) { return ctx && is_canceled(ctx); }
 
 typedef enum {
@@ -553,11 +564,10 @@ bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
       snprintf(err, sizeof err, "cannot connect to %s:%d: %s", j->host,
                j->port, strerror(errno));
       if (attempt < j->max_attempts) {
-        if (is_canceled(j)) {
+        if (sleep_cancelable(j, j->retry_delay_ms)) {
           ok = true;
           break;
         }
-        sleep_ms(j->retry_delay_ms);
       }
       continue;
     }

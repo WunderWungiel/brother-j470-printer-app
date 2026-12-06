@@ -19,6 +19,8 @@ struct brj_passthru_s {
   // Copies of the configuration and job attributes.
   char *host, *resource;
   int port, max_attempts, retry_delay_ms;
+  bool (*canceled)(void *ctx);
+  void *cancel_ctx;
   char *job_name, *user, *media, *media_type, *sides, *color_mode;
   ipp_quality_t quality;
   int copies;
@@ -94,6 +96,20 @@ static void sleep_ms(int ms) {
     ;
 }
 
+static bool is_canceled(const brj_passthru_t *p) {
+  return p->canceled && p->canceled(p->cancel_ctx);
+}
+
+// Retry waits must not outlive a cancel; slice the sleep and check.
+static bool sleep_cancelable(const brj_passthru_t *p, int ms) {
+  for (int left = ms; left > 0; left -= 50) {
+    if (is_canceled(p))
+      return true;
+    sleep_ms(left < 50 ? left : 50);
+  }
+  return is_canceled(p);
+}
+
 static void destroy(brj_passthru_t *p) {
   if (!p)
     return;
@@ -134,6 +150,8 @@ brj_passthru_t *brj_passthru_begin(const brj_passthru_cfg_t *cfg,
   p->port = cfg->port;
   p->max_attempts = cfg->max_attempts > 0 ? cfg->max_attempts : 1;
   p->retry_delay_ms = cfg->retry_delay_ms;
+  p->canceled = cfg->canceled;
+  p->cancel_ctx = cfg->cancel_ctx;
   p->job_name = dup_or_null(job->job_name);
   p->user = dup_or_null(job->user);
   p->media = dup_or_null(job->media);
@@ -358,14 +376,21 @@ static send_result_t send_once(brj_passthru_t *p, off_t size, char *err,
 
   ipp_t *resp = cupsGetResponse(http, p->resource);
   ipp_status_t st = cupsLastError();
-  ippDelete(resp);
   httpClose(http);
-  if (resp && st <= IPP_STATUS_OK_EVENTS_COMPLETE)
+  if (!resp) {
+    // The document may have arrived and printed; never resend it.
+    snprintf(err, errlen,
+             "document sent but no IPP response; check the printout "
+             "(not retried): %s",
+             cupsLastErrorString());
+    return SEND_FATAL;
+  }
+  ippDelete(resp);
+  if (st <= IPP_STATUS_OK_EVENTS_COMPLETE)
     return SEND_OK;
   snprintf(err, errlen, "%s (%s)", ippErrorString(st), cupsLastErrorString());
-  // A missing response after the document went out may still have printed:
-  // do not risk a duplicate.
-  return resp && brj_passthru_should_retry(st) ? SEND_RETRY : SEND_FATAL;
+  // A retryable refusal means the printer did not take the document.
+  return brj_passthru_should_retry(st) ? SEND_RETRY : SEND_FATAL;
 }
 
 bool brj_passthru_finish(brj_passthru_t *p, char *errbuf, size_t errlen) {
@@ -400,6 +425,10 @@ bool brj_passthru_finish(brj_passthru_t *p, char *errbuf, size_t errlen) {
   bool ok = false;
   int attempt;
   for (attempt = 1; attempt <= p->max_attempts; attempt++) {
+    if (is_canceled(p)) {
+      ok = true;
+      break;
+    }
     send_result_t r = send_once(p, st.st_size, err, sizeof(err));
     if (r == SEND_OK) {
       ok = true;
@@ -409,8 +438,10 @@ bool brj_passthru_finish(brj_passthru_t *p, char *errbuf, size_t errlen) {
       snprintf(errbuf, errlen, "printer did not accept the job: %s", err);
       break;
     }
-    if (attempt < p->max_attempts)
-      sleep_ms(p->retry_delay_ms);
+    if (attempt < p->max_attempts && sleep_cancelable(p, p->retry_delay_ms)) {
+      ok = true; // canceled while waiting to retry
+      break;
+    }
   }
   if (!ok && attempt > p->max_attempts)
     snprintf(errbuf, errlen, "job not printed after %d attempts: %s",

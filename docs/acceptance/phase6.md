@@ -226,3 +226,49 @@ after the owner cleared the jam the device reported `state: idle` with
 only low-ink warnings. A fresh approved job 20 printed cleanly. No
 automatic resubmission occurred, which is the required behaviour when a
 submitted job's outcome is unknown; the jammed sheet was discarded.
+
+## Task 3 — print recovery (2026-12-06)
+
+### Offline recovery tests
+
+- `hbp_job`: a temporary pre-submit outage now retries and delivers one
+  stream; a stalled raw write that resumes completes over one connection;
+  cancel during the retry wait returns in under 1.2 s (the retry sleep is
+  now sliced and checks cancellation). The existing partial-send no-retry,
+  cancel-during-send and cancel-while-stalled tests stay.
+- `passthru`: a new bare HTTP fake receives the Print-Job body and drops
+  the link before replying. The job is not retried and reports "document
+  sent but no IPP response; check the printout (not retried)". Pass-through
+  retry waits now take a cancel callback (`brj_passthru_cfg_t.canceled`),
+  sleep in slices, and return as a cancel; `driver.c` passes
+  `job_canceled`.
+- `service-smoke`: with the raw 9100 fake down, a native job fails after
+  its three attempts; the scanner still accepts a complete eSCL job
+  afterwards; restarting the 9100 fake on the same port lets a fresh
+  native job print and strictly decode. The scan-wait case is now
+  deterministic (wait for the scan to reach the device; 400 fake rows at
+  50 ms).
+- `meson test -C build net status hbp_job passthru service-smoke`: **5/5
+  passed** (service-smoke 134 s).
+
+### Live paper-out recovery: PASS
+
+Job 21 was submitted native with the paper tray removed (no sheet moving
+when the tray was touched). The service stayed in `processing` and did not
+report completion. The tray was reinserted and Start pressed when the LCD
+prompted; the job then completed exactly once
+(`job-impressions-completed=1`), printed one clean sheet, and the device
+returned to `idle` with only low-ink reasons. No automatic resubmission.
+
+### Live jam (observed during the colour retest)
+
+Job 19 jammed; the service logged it completed and did not resubmit. After
+the owner cleared the jam the device reported `idle`; the approved job 20
+printed cleanly. The jammed sheet was discarded.
+
+### Live mid-send cancel: deferred
+
+The owner deferred the live cancel test for the next session: a truncated
+HBP stream can leave the device waiting and may need a power cycle. The
+fake tests cover cancel during send, during a stall and during the retry
+wait; the live panel behaviour and follow-up job still need a check.
