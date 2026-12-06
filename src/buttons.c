@@ -416,10 +416,13 @@ brj_buttons_t *brj_buttons_start(const brj_buttons_cfg_t *c, const brj_buttons_c
   }
   if (bind(b->event_fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
     int error = errno;
-    snprintf(b->state.listen_error, sizeof(b->state.listen_error),
-             "port %d is in use (is brscan-skey running?)", c->event_port);
-    log_message(b, 3, "Could not bind scan-button UDP port %d (is brscan-skey running?): %s",
-                c->event_port, strerror(error));
+    if (error == EADDRINUSE)
+      snprintf(b->state.listen_error, sizeof(b->state.listen_error),
+               "port %d is in use (is brscan-skey running?)", c->event_port);
+    else
+      snprintf(b->state.listen_error, sizeof(b->state.listen_error),
+               "could not bind UDP port %d: %s", c->event_port, strerror(error));
+    log_message(b, 3, "Scan-button listener: %s", b->state.listen_error);
     close(b->event_fd);
     b->event_fd = -1;
     return b;

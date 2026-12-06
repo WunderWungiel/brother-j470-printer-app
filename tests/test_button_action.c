@@ -2,7 +2,9 @@
 #include "button_action.h"
 #include "test.h"
 
+#include <fcntl.h>
 #include <stdlib.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -63,6 +65,14 @@ static brj_scan_result_t press(brj_skey_func_t f) {
                         &when, &pages, err, sizeof(err));
 }
 
+static int remove_scan_folder(const char *folder) {
+  char staging[160];
+  snprintf(staging, sizeof(staging), "%s/.brother-j470-staging", folder);
+  if (rmdir(staging))
+    return -1;
+  return rmdir(folder);
+}
+
 static bool wait_for_file(const char *path, int ticks) {
   struct timespec delay = {.tv_nsec = 10000000};
   for (int i = 0; i < ticks; i++) {
@@ -88,7 +98,7 @@ TEST(scan_writes_numbered_files) {
     ASSERT_EQ_INT(n, 8);
     ASSERT_TRUE(!memcmp(sig, "\x89PNG\r\n\x1a\n", 8));
   }
-  ASSERT_EQ_INT(rmdir(root), 0);
+  ASSERT_EQ_INT(remove_scan_folder(root), 0);
 }
 
 TEST(request_follows_action) {
@@ -105,7 +115,7 @@ TEST(request_follows_action) {
   ASSERT_EQ_INT(scan.request.contrast, 50);
   const brj_scan_area_t whole_source = {0};
   ASSERT_TRUE(!memcmp(&scan.request.area, &whole_source, sizeof(whole_source)));
-  ASSERT_EQ_INT(rmdir(root), 0);
+  ASSERT_EQ_INT(remove_scan_folder(root), 0);
 }
 
 TEST(stem_avoids_existing_file) {
@@ -153,23 +163,57 @@ TEST(later_page_collision_picks_new_stem) {
     ASSERT_TRUE(access(expected, F_OK) == 0);
     ASSERT_EQ_INT(unlink(expected), 0);
   }
+  ASSERT_EQ_INT(remove_scan_folder(root), 0);
+}
+
+TEST(interrupted_page_writes_are_cleaned_up) {
+  ASSERT_TRUE(setup());
+  char dir[160], path[200];
+  snprintf(dir, sizeof(dir), "%s/.brother-j470-staging", root);
+  ASSERT_EQ_INT(mkdir(dir, 0700), 0);
+  const char *names[] = {"page", "page.part"};
+  for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++) {
+    snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
+    FILE *fp = fopen(path, "w");
+    ASSERT_TRUE(fp);
+    ASSERT_TRUE(fputs("interrupted page", fp) >= 0);
+    ASSERT_EQ_INT(fclose(fp), 0);
+  }
+  scan.pages = 0;
+  ASSERT_EQ_INT(press(BRJ_SKEY_FILE), BRJ_SCAN_OK);
+  ASSERT_EQ_INT(rmdir(dir), 0);
   ASSERT_EQ_INT(rmdir(root), 0);
 }
 
-TEST(stale_staging_directory_is_removed) {
+TEST(staging_cleanup_leaves_other_directories_alone) {
   ASSERT_TRUE(setup());
-  scan.pages = 0;
-  char dir[160], path[200];
-  snprintf(dir, sizeof(dir), "%s/.brj-scan-old", root);
+  char dir[160];
+  snprintf(dir, sizeof(dir), "%s/.brj-scan-unrelated", root);
   ASSERT_EQ_INT(mkdir(dir, 0700), 0);
-  snprintf(path, sizeof(path), "%s/page", dir);
+  scan.pages = 0;
+  ASSERT_EQ_INT(press(BRJ_SKEY_FILE), BRJ_SCAN_OK);
+  ASSERT_EQ_INT(rmdir(dir), 0);
+  ASSERT_EQ_INT(remove_scan_folder(root), 0);
+}
+
+TEST(active_staging_is_left_alone) {
+  ASSERT_TRUE(setup());
+  char dir[160], path[200];
+  snprintf(dir, sizeof(dir), "%s/.brother-j470-staging", root);
+  ASSERT_EQ_INT(mkdir(dir, 0700), 0);
+  int fd = open(dir, O_RDONLY | O_DIRECTORY);
+  ASSERT_TRUE(fd >= 0);
+  ASSERT_EQ_INT(flock(fd, LOCK_EX | LOCK_NB), 0);
+  snprintf(path, sizeof(path), "%s/page.part", dir);
   FILE *fp = fopen(path, "w");
   ASSERT_TRUE(fp);
-  ASSERT_TRUE(fputs("half a page", fp) >= 0);
   ASSERT_EQ_INT(fclose(fp), 0);
-  ASSERT_EQ_INT(press(BRJ_SKEY_FILE), BRJ_SCAN_OK);
-  ASSERT_TRUE(access(dir, F_OK) != 0);
-  ASSERT_EQ_INT(rmdir(root), 0);
+  brj_scan_result_t result = press(BRJ_SKEY_FILE);
+  close(fd);
+  ASSERT_EQ_INT(result, BRJ_SCAN_ERR_SINK);
+  ASSERT_EQ_INT(scan.calls, 0);
+  ASSERT_EQ_INT(unlink(path), 0);
+  ASSERT_EQ_INT(remove_scan_folder(root), 0);
 }
 
 TEST(rejects_bad_arguments) {
@@ -197,7 +241,7 @@ TEST(folder_created) {
   struct stat st;
   ASSERT_EQ_INT(stat(conf.folder, &st), 0);
   ASSERT_EQ_INT(st.st_mode & 0777, 0700);
-  ASSERT_EQ_INT(rmdir(conf.folder), 0);
+  ASSERT_EQ_INT(remove_scan_folder(conf.folder), 0);
   snprintf(conf.folder, sizeof(conf.folder), "%s/a", root);
   ASSERT_EQ_INT(rmdir(conf.folder), 0);
   ASSERT_EQ_INT(rmdir(root), 0);
@@ -224,7 +268,7 @@ TEST(command_gets_files_as_args) {
   ASSERT_EQ_INT(fgetc(fp), EOF);
   fclose(fp);
   unlink(path);
-  ASSERT_EQ_INT(rmdir(root), 0);
+  ASSERT_EQ_INT(remove_scan_folder(root), 0);
 }
 
 TEST(no_command_on_failure) {
@@ -239,7 +283,7 @@ TEST(no_command_on_failure) {
   ASSERT_TRUE(!wait_for_file(path, 100));
   snprintf(path, sizeof(path), "%s/ocr-2026-12-06-143005-1.png", root);
   ASSERT_EQ_INT(unlink(path), 0);
-  ASSERT_EQ_INT(rmdir(root), 0);
+  ASSERT_EQ_INT(remove_scan_folder(root), 0);
 }
 
 TEST(empty_command_spawns_nothing) {
@@ -250,7 +294,7 @@ TEST(empty_command_spawns_nothing) {
   char path[128];
   snprintf(path, sizeof(path), "%s/file-2026-12-06-143005-1.png", root);
   ASSERT_EQ_INT(unlink(path), 0);
-  ASSERT_EQ_INT(rmdir(root), 0);
+  ASSERT_EQ_INT(remove_scan_folder(root), 0);
 }
 
 TEST(unwritable_folder_fails_cleanly) {
