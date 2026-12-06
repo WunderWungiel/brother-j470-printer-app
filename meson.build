@@ -75,6 +75,11 @@ foreach t : ['net', 'hbp_job', 'scan']
     dependencies: [libbrj_dep, threads_dep]), timeout: 120)
 endforeach
 
+test('buttons_conf', executable('test_buttons_conf', 'tests/test_buttons_conf.c',
+  'src/buttons_conf.c',
+  include_directories: [test_inc, include_directories('src')],
+  dependencies: libbrj_dep))
+
 test('devlock', executable('test_devlock', 'tests/test_devlock.c', 'src/devlock.c',
   include_directories: [test_inc, include_directories('src')],
   dependencies: threads_dep))
