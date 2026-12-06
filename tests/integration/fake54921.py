@@ -178,6 +178,7 @@ def synth_conn(conn, args):
         elif req.type == "D":
             send(conn, bytes([0x80 if args.adf else 0xC2]))
         elif req.type == "X":
+            print("received X", file=sys.stderr, flush=True)
             if not synth_scan(conn, args, req):
                 return
         elif req.type == "R":
@@ -188,6 +189,7 @@ def synth_conn(conn, args):
 def run_synth(srv, args):
     while True:
         conn, _ = srv.accept()
+        print("accepted scan connection", file=sys.stderr, flush=True)
         with conn:
             try:
                 synth_conn(conn, args)

@@ -42,6 +42,7 @@ brother_j470 = executable('brother-j470',
   'src/driver.c',
   'src/devlock.c',
   'src/escl.c',
+  'src/escl_http.c',
   'src/system.c',
   c_args: ['-DVERSION="' + meson.project_version() + '"'],
   dependencies: [libbrj_dep, pappl_dep, threads_dep],
@@ -80,6 +81,11 @@ test('escl_core', executable('test_escl_core', 'tests/test_escl_core.c',
   include_directories: [test_inc, include_directories('src')],
   dependencies: [libbrj_dep, threads_dep]))
 
+test('escl_http_host', executable('test_escl_http_host', 'tests/test_escl_http_host.c',
+  'src/escl_http.c', 'src/escl.c', 'src/devlock.c',
+  include_directories: [test_inc, include_directories('src')],
+  dependencies: [libbrj_dep, threads_dep]))
+
 brj = executable('brj', 'src/brj.c', dependencies: libbrj_dep, install: true)
 
 # Our encoder against Brother's captures; skips without fixtures/private/hbp or gs.
@@ -97,6 +103,13 @@ test('scan-cli', python3,
   env: {'BRJ': brj.full_path()},
   depends: brj,
   timeout: 900)
+
+test('escl-service', python3,
+  args: ['-I', meson.project_source_root() / 'tests/integration/test_escl.py'],
+  env: {'BRJ_SERVICE': brother_j470.full_path(),
+        'BRJ_SCAN_FAKE': meson.project_source_root() / 'tests/integration/fake54921.py'},
+  depends: brother_j470,
+  timeout: 300)
 
 mkpwg = executable('mkpwg', 'tests/integration/mkpwg.c',
   dependencies: cups_dep)
