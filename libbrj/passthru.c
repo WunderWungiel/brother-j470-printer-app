@@ -226,6 +226,10 @@ bool brj_passthru_start_page(brj_passthru_t *p, const cups_page_header2_t *hdr,
                     hdr->cupsColorSpace == CUPS_CSPACE_DEVICE4;
   memset(p->buf, zero_white ? 0x00 : 0xFF, len);
   p->hdr = *hdr;
+  // The device trusts the PWG raster header's duplex fields. PAPPL's page
+  // header does not carry the job's sides, so stamp them from the job.
+  p->hdr.Duplex = p->sides && strcmp(p->sides, "one-sided") != 0;
+  p->hdr.Tumble = p->sides && strcmp(p->sides, "two-sided-short-edge") == 0;
   p->in_page = true;
   return true;
 }

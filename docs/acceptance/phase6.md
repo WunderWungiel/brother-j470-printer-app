@@ -364,10 +364,23 @@ before retrying. This is recorded in `docs/protocol/scan.md` §7.
   with one impression after the scan finished
   ([`phase4.md`](phase4.md), item 11). No new ordinary pass-through job
   was needed.
-- **Pass-through duplex after the Phase 1 duplex correction:** no live
-  result is recorded, so this is **deferred** to an owner-approved job.
-  The native duplex long/short-edge checks in Phase 2 do not substitute
-  for the pass-through path.
+- **Pass-through duplex after the Phase 1 duplex correction: FAIL then
+  PASS after a fix.** Job 22 (4-page `duplex-4p`, `sides=two-sided-long-edge`,
+  `brother-rendering=printer`, 0.3 mm margins) completed with four
+  impressions but printed four single-sided sheets. A direct device job
+  (device job 1589, `media` + `sides=two-sided-long-edge`) also printed
+  single-sided and the device's own `Get-Job-Attributes` reported
+  `sides=one-sided`. The IPP request from the service did carry
+  `sides=two-sided-long-edge` (verified against a fake IPP), so the cause
+  was the PWG raster header: PAPPL's page header carries `Duplex=0`, and
+  the device trusts the document header over the IPP attribute.
+  `libbrj/passthru.c` now stamps `Duplex` and `Tumble` from the job's
+  sides in `brj_passthru_start_page`. The `passthru` tests were made RED
+  first by feeding a one-sided header into the two-sided job and asserting
+  the saved PWG header, then passed after the fix. Live retries job 23
+  and job 24 each printed as **one sheet with page 1 on the front and
+  page 2 on the back, both upright** (owner-confirmed). Native duplex
+  long/short-edge from Phase 2 remains the native-path evidence.
 
 ### Native media streams (offline preparation)
 

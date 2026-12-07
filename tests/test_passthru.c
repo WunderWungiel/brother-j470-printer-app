@@ -351,6 +351,7 @@ typedef struct {
   char err[256];
   unsigned pages, w2, h2;
   unsigned char first[2][3];
+  unsigned duplex[2], tumble[2];
   int spool_left;
 } fake_result_t;
 
@@ -391,10 +392,11 @@ static bool run_fake_job(const char *sides, unsigned page_arg, fake_result_t *r,
                               .max_attempts = 3, .retry_delay_ms = 0};
     brj_passthru_job_t job = default_job(sides);
     brj_passthru_t *p = brj_passthru_begin(&cfg, &job);
-    // Pixel content always encodes the real page (1, 2).
+    // Pixel content always encodes the real page (1, 2). PAPPL's page header
+    // does not carry the job's sides, so the pass-through layer must stamp it.
     r->ok = p;
     for (unsigned pg = 1; r->ok && pg <= 2; pg++) {
-      cups_page_header2_t h = small_header(sides);
+      cups_page_header2_t h = small_header("one-sided");
       r->ok = brj_passthru_start_page(p, &h, page_arg ? page_arg : pg);
       unsigned char line[24];
       for (unsigned y = 0; r->ok && y < 8; y++) {
@@ -424,6 +426,10 @@ static bool run_fake_job(const char *sides, unsigned page_arg, fake_result_t *r,
     unsigned char line[24];
     while (ras && cupsRasterReadHeader2(ras, &h)) {
       r->pages++;
+      if (r->pages <= 2) {
+        r->duplex[r->pages - 1] = h.Duplex;
+        r->tumble[r->pages - 1] = h.Tumble;
+      }
       for (unsigned y = 0; y < h.cupsHeight; y++) {
         if (cupsRasterReadPixels(ras, line, h.cupsBytesPerLine) == 0)
           break;
@@ -474,6 +480,11 @@ TEST(passthru_to_fake_long_edge) {
   ASSERT_EQ_INT(r.pages, 2);
   ASSERT_EQ_INT(r.w2, 8);
   ASSERT_EQ_INT(r.h2, 8);
+  // The PWG header itself must say duplex: the device trusts it over sides.
+  ASSERT_EQ_INT(r.duplex[0], 1);
+  ASSERT_EQ_INT(r.duplex[1], 1);
+  ASSERT_EQ_INT(r.tumble[0], 0);
+  ASSERT_EQ_INT(r.tumble[1], 0);
   // PWG sheet-back=Rotated: long-edge back sides are rotated, fronts not.
   expect_first(r.first[0], 1, false);
   expect_first(r.first[1], 2, true);
@@ -492,6 +503,10 @@ TEST(passthru_to_fake_short_edge) {
   if (!r.ok)
     TEST_FAIL_("job failed: %s", r.err);
   ASSERT_EQ_INT(r.pages, 2);
+  ASSERT_EQ_INT(r.duplex[0], 1);
+  ASSERT_EQ_INT(r.duplex[1], 1);
+  ASSERT_EQ_INT(r.tumble[0], 1);
+  ASSERT_EQ_INT(r.tumble[1], 1);
   // Short edge (tumble) with sheet-back=Rotated: nothing is rotated.
   expect_first(r.first[0], 1, false);
   expect_first(r.first[1], 2, false);
@@ -511,6 +526,8 @@ TEST(passthru_parity_ignores_caller_page_number) {
   if (!r.ok)
     TEST_FAIL_("job failed: %s", r.err);
   ASSERT_EQ_INT(r.pages, 2);
+  ASSERT_EQ_INT(r.duplex[0], 1);
+  ASSERT_EQ_INT(r.duplex[1], 1);
   expect_first(r.first[0], 1, false);
   expect_first(r.first[1], 2, true);
 }

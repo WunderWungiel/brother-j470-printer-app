@@ -149,11 +149,12 @@ three Brother options below.
 
 Set the default in the web UI (Printing Defaults → brother-rendering), or
 per job with the IPP job attribute `brother-rendering` (for example from
-`ipptool`). The other options below only take effect
-on native jobs. A job also falls back to `printer` if its raster is not
-8-bit sRGB/grey at 300 or 600 dpi, or its size has no native layout. The
-log says which path each job took (`Native HBP to …` or `Passing through
-to …`).
+`ipptool`). The Brother-specific options below only take effect on native
+jobs; media size, borderless and `sides` are also passed through to the
+device's own renderer. A job also falls back to `printer` if its raster is
+not 8-bit sRGB/grey at 300 or 600 dpi, or its size has no native layout.
+The log says which path each job took (`Native HBP to …` or `Passing
+through to …`).
 
 The default is still `printer`. Phase 6 calibrated native plain colour on
 plain paper and the owner accepted the result, but the remaining media
@@ -194,7 +195,7 @@ live verdict is in [`docs/acceptance/phase6.md`](acceptance/phase6.md).
 | `print-quality` | `draft`, `normal`, `high` | see the table below |
 | `media-type` | `stationery`, `stationery-heavyweight`, `stationery-inkjet`, `photographic-matte`, `photographic-glossy`, `photographic-high-gloss`, `transparency` | Brother media setting, print mode and ink limits |
 | `printer-resolution` | 300, 600 dpi | input resolution; 600 dpi is sharper for text |
-| `sides` | one-sided, two-sided long/short edge | duplex |
+| `sides` | one-sided, two-sided long/short edge | duplex (native or pass-through) |
 | borderless | media with all margins 0 | sizes listed below |
 | `brother-quality` | `standard`, `photographic` | no effect on the output today: Brother's driver sends byte-identical streams for its Normal, Photo and Best settings on photo/inkjet media, and HQ mode comes from the media type. Kept for compatibility; on plain paper it logs a warning |
 | `brother-ink-save` | `off`, `on` | less ink |

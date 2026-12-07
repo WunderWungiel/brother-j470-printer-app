@@ -132,5 +132,11 @@ This section updates the Phase 2 results without changing them.
 - **Deferred media jobs 4 and 7.** Still deferred for supplies. Phase 6
   prepared and strictly decoded the 4×6 glossy borderless and DL envelope
   streams; see [`phase6.md`](phase6.md) Task 5.
+- **Pass-through duplex: PASS after a fix.** Job 22 exposed that the
+  device trusts the PWG raster header's `Duplex` field over the IPP
+  `sides` attribute, so pass-through duplex printed single-sided. Phase 6
+  now stamps `Duplex`/`Tumble` from the job's sides; retries job 23/24
+  printed one sheet, pages 1/2 upright. See [`phase6.md`](phase6.md)
+  Task 5.
 - **Pass-through borderless and media mapping.** Still not printed on
   paper; the attributes are sent as described above. See Phase 6 Task 5.
