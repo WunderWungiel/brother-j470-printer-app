@@ -2,6 +2,8 @@
 """Coordinate and sampling math for the offline calibration measurements."""
 import os
 import sys
+import tempfile
+from unittest.mock import patch
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,6 +30,16 @@ class MappingTest(unittest.TestCase):
         row = bytes([0x12, 0x34])
         self.assertEqual([measure.nibble(row, i) for i in range(4)],
                          [1, 2, 3, 4])
+
+    def test_rejects_non_a4_patch_coordinates_for_a4_capture(self):
+        page = {"mode": "color", "I": 0x41, "header": {"size_code": 1}}
+        with tempfile.TemporaryFile() as capture:
+            with patch("builtins.open", return_value=capture), \
+                    patch.object(measure.hbpdump, "parse", return_value=({}, [page])), \
+                    patch.object(measure.hbpdump, "border_class", return_value="bordered"), \
+                    patch.object(measure, "sample", return_value=dict.fromkeys("CMYK", 0.0)):
+                with self.assertRaisesRegex(SystemExit, "only A4"):
+                    measure.measure("capture.hbp", size="Letter")
 
 
 class SampleTest(unittest.TestCase):

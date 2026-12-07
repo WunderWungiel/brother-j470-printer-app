@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sample ink coverage from an offline HBP capture of a calibration page.
 
-usage: measure.py <capture.hbp> <out.json> [--layout calibration|solids]
+usage: measure.py <capture.hbp> <out.json> [--layout calibration|calibration-dark|solids]
                   [--media stationery] [--size A4] [--inset 0.2]
 
 The capture is Brother's filter output from tools/rig/print/run-filter.sh.
@@ -101,6 +101,8 @@ def solid_boxes(w, h):
 
 
 def measure(path, layout="calibration", size="A4", inset=0.2):
+    if size != "A4":
+        raise SystemExit("only A4 plain bordered calibration coordinates are supported")
     with open(path, "rb") as f:
         d = f.read()
     _, parsed = hbpdump.parse(d, keep_rows=True)
@@ -145,7 +147,7 @@ def main(argv):
     ap.add_argument("--layout", choices=("calibration", "calibration-dark", "solids"),
                     default="calibration")
     ap.add_argument("--media", default="stationery")
-    ap.add_argument("--size", default="A4")
+    ap.add_argument("--size", choices=("A4",), default="A4")
     ap.add_argument("--inset", type=float, default=0.2)
     args = ap.parse_args(argv[1:])
     result = measure(args.capture, args.layout, args.size, args.inset)
