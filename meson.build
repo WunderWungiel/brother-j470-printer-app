@@ -30,11 +30,11 @@ libbrj = static_library('brj',
   'libbrj/escl_xml.c',
   'libbrj/skey.c',
   include_directories: libbrj_inc,
-  dependencies: [cups_dep, m_dep, jpeg_dep, png_dep, xml_dep])
+  dependencies: [cups_dep, m_dep, jpeg_dep, png_dep, xml_dep, threads_dep])
 libbrj_dep = declare_dependency(
   link_with: libbrj,
   include_directories: libbrj_inc,
-  dependencies: [cups_dep, m_dep, jpeg_dep, png_dep, xml_dep])
+  dependencies: [cups_dep, m_dep, jpeg_dep, png_dep, xml_dep, threads_dep])
 
 # The PAPPL service. PAPPL is needed only here, never by libbrj.
 pappl_dep = dependency('pappl', version: '>= 1.4')
@@ -159,7 +159,7 @@ mkpwg = executable('mkpwg', 'tests/integration/mkpwg.c',
 test('service-smoke', find_program('tests/integration/service-smoke.sh'),
   args: [brother_j470, mkpwg],
   depends: [brother_j470, mkpwg],
-  timeout: 180)
+  timeout: 220)
 
 if get_option('manual')
   executable('status_live', 'tests/manual/status_live.c',

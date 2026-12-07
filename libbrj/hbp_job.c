@@ -540,8 +540,13 @@ static void report_send(send_result_t r, const sink_t *k, char *errbuf,
                         size_t errlen) {
   if (r == SEND_LOST)
     snprintf(errbuf, errlen,
-             "connection lost after %zu bytes; not retried (would reprint): %s",
+             "connection lost after %zu bytes; check the printout "
+             "(not retried): %s",
              k->sent, strerror(k->err));
+  else if (r == SEND_CANCELED && k->socket)
+    snprintf(errbuf, errlen,
+             "canceled during transfer; check the printer for partial output "
+             "before resubmitting");
   else if (r == SEND_SPOOL)
     snprintf(errbuf, errlen, "cannot read the spool file after %zu bytes: %s",
              k->sent, strerror(k->err));
@@ -566,8 +571,13 @@ bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
   char err[192] = "";
   int attempt;
   for (attempt = 1; attempt <= j->max_attempts; attempt++) {
-    int fd = brj_net_connect(j->host, j->port, j->connect_timeout_ms);
+    int fd = brj_net_connect_cancelable(j->host, j->port, j->connect_timeout_ms,
+                                        j->canceled, j->cancel_ctx);
     if (fd < 0) {
+      if (errno == ECANCELED) {
+        ok = true;
+        break;
+      }
       snprintf(err, sizeof err, "cannot connect to %s:%d: %s", j->host,
                j->port, strerror(errno));
       if (attempt < j->max_attempts) {

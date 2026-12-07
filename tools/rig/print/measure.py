@@ -50,7 +50,7 @@ def nibble(row, x):
     return (b >> 4) if (x & 1) == 0 else (b & 0x0F)
 
 
-def sample(page, x0, x1, feed_top, feed_bottom, planes=PLANES):
+def sample(page, x0, x1, feed_top, feed_bottom, planes=PLANES, expected_width=None):
     """Mean level/top-level per plane over a rectangle of the decoded page.
 
     Every nozzle row in range contributes, including blank rows (no Z/G
@@ -72,8 +72,11 @@ def sample(page, x0, x1, feed_top, feed_bottom, planes=PLANES):
                 continue
             row = hbpdump.unpack_row(payload)
             width = len(row) * hbpdump.pixels_per_byte(page)
-            lo, hi = max(0, x0), min(width, x1)
-            for x in range(lo, hi):
+            if expected_width is not None and width != expected_width:
+                raise hbpdump.HbpError(f"decoded row is {width} pixels, expected {expected_width}")
+            if not 0 <= x0 < x1 <= width:
+                raise hbpdump.HbpError(f"sample box [{x0}, {x1}) exceeds row width {width}")
+            for x in range(x0, x1):
                 sums[plane] += nibble(row, x)
                 counts[plane] += 1
     return {pl: (sums[pl] / counts[pl] / TOP_LEVEL if counts[pl] else None)
@@ -103,16 +106,24 @@ def solid_boxes(w, h):
 def measure(path, layout="calibration", size="A4", inset=0.2):
     if size != "A4":
         raise SystemExit("only A4 plain bordered calibration coordinates are supported")
+    if not 0 <= inset < 0.5:
+        raise SystemExit("inset must be at least 0 and less than 0.5")
     with open(path, "rb") as f:
         d = f.read()
-    _, parsed = hbpdump.parse(d, keep_rows=True)
+    try:
+        commands, parsed = hbpdump.parse(d, keep_rows=True)
+    except (hbpdump.HbpError, IndexError) as error:
+        raise SystemExit(f"{path}: invalid HBP capture: {error}") from None
     if len(parsed) != 1:
         raise SystemExit(f"{path}: expected one page, found {len(parsed)}")
+    if not any(command.name == "FF" for command in commands):
+        raise SystemExit(f"{path}: incomplete page (missing form feed)")
     page = parsed[0]
-    if page["mode"] != "color" or page["I"] != 0x41:
-        raise SystemExit(f"{path}: plain colour expected, got I=0x{page['I']:02x}")
+    if page["mode"] != "color" or page.get("I") != 0x41:
+        raise SystemExit(f"{path}: plain colour expected (I=0x41)")
     header = page["header"] or {}
-    if header.get("size_code") != 1 or hbpdump.border_class(header) != "bordered":
+    if (header.get("size_code") != 1 or header.get("margins") != [63, 74, 70, 11]
+            or header.get("P") != [128, 1, A4_BORDERED["rows_per_pass"]]):
         raise SystemExit(f"{path}: A4 plain bordered layout expected")
     page_w, page_h = pages.SIZES_PT[size]
     if layout == "solids":
@@ -123,15 +134,23 @@ def measure(path, layout="calibration", size="A4", inset=0.2):
         patches = pages.calibration_layout(page_w, page_h)
     out = []
     for p in patches:
+        label = p.get("label") or f"solid-{p['plane']}"
         x0, x1, feed_top, feed_bottom = sample_box(p, page_h, A4_BORDERED, inset)
-        means = sample(page, x0, x1, feed_top, feed_bottom)
-        entry = {"planes": {k: None if v is None else round(v, 4)
-                            for k, v in means.items()}}
+        if not (0 <= x0 < x1 <= A4_BORDERED["W600"] and feed_top <= feed_bottom):
+            raise SystemExit(f"{path}: {label}: invalid sample box")
+        try:
+            means = sample(page, x0, x1, feed_top, feed_bottom,
+                           expected_width=A4_BORDERED["W600"])
+        except hbpdump.HbpError as error:
+            raise SystemExit(f"{path}: {label}: {error}") from None
+        if any(v is None or not 0 <= v <= 1 for v in means.values()):
+            raise SystemExit(f"{path}: {label}: no valid samples for one or more planes")
+        entry = {"planes": {k: round(v, 4) for k, v in means.items()}}
         if "index" in p:
-            entry.update({"index": p["index"], "label": p["label"],
+            entry.update({"index": p["index"], "label": label,
                           "rgb": [round(v, 4) for v in p["rgb"]]})
         else:
-            entry.update({"plane": p["plane"], "label": f"solid-{p['plane']}"})
+            entry.update({"plane": p["plane"], "label": label})
         out.append(entry)
     return {"source": os.path.basename(path), "layout": layout, "size": size,
             "inset": inset,

@@ -41,6 +41,32 @@ class MappingTest(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "only A4"):
                     measure.measure("capture.hbp", size="Letter")
 
+    def test_rejects_invalid_patch_inset(self):
+        for inset in (-0.1, 0.5, float("nan")):
+            with self.subTest(inset=inset):
+                with self.assertRaisesRegex(SystemExit, "inset"):
+                    measure.measure("unused.hbp", inset=inset)
+
+
+class CaptureTest(unittest.TestCase):
+    def assert_rejected(self, commands, reason):
+        page = {"mode": "color", "I": 0x41,
+                "header": {"size_code": 1, "margins": [63, 74, 70, 11],
+                           "P": [128, 1, 209]},
+                "passes": []}
+        with tempfile.TemporaryFile() as capture:
+            with patch("builtins.open", return_value=capture), \
+                    patch.object(measure.hbpdump, "parse", return_value=(commands, [page])):
+                with self.assertRaisesRegex(SystemExit, reason):
+                    measure.measure("capture.hbp")
+
+    def test_rejects_page_without_form_feed(self):
+        self.assert_rejected([measure.hbpdump.Cmd(0, "R")], "incomplete page")
+
+    def test_rejects_completed_page_with_missing_patch_samples(self):
+        self.assert_rejected([measure.hbpdump.Cmd(0, "R"),
+                              measure.hbpdump.Cmd(1, "FF")], "no valid samples")
+
 
 class SampleTest(unittest.TestCase):
     def _page(self, rows):
@@ -63,6 +89,11 @@ class SampleTest(unittest.TestCase):
                            (4, bytes([0x40, 0x11, 0x11]))])
         means = measure.sample(page, 0, 2, 16800, 16800)
         self.assertAlmostEqual(means["C"], 1 / 4)
+
+    def test_rejects_short_decoded_rows(self):
+        page = self._page([(0, bytes([0x21, 0x44]))])
+        with self.assertRaisesRegex(measure.hbpdump.HbpError, "expected 8"):
+            measure.sample(page, 0, 4, 16720, 16720, expected_width=8)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "blocked_connect.h"
 #include "test.h"
 #include "passthru.h"
 
@@ -616,6 +617,36 @@ TEST(passthru_cancel_during_retry_wait) {
   ASSERT_TRUE(now_ms() - t0 < 1200);
   ASSERT_EQ_INT(count_entries(spool), 0);
   rm_rf(spool);
+}
+
+TEST(passthru_cancel_during_connect) {
+  int filler, port;
+  int listener = blocked_connect_listener(&filler, &port);
+  ASSERT_TRUE(listener >= 0);
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  long long cancel_at = 0;
+  brj_passthru_cfg_t cfg = {.host = "127.0.0.1", .port = port,
+                            .resource = "/ipp/print", .spool_dir = spool,
+                            .max_attempts = 3, .canceled = cancel_after_deadline,
+                            .cancel_ctx = &cancel_at};
+  brj_passthru_job_t job = default_job("one-sided");
+  brj_passthru_t *p = brj_passthru_begin(&cfg, &job);
+  ASSERT_TRUE(p);
+  ASSERT_TRUE(write_small_page(p, "one-sided", 1));
+  char err[256] = "";
+  long long start = now_ms();
+  cancel_at = start + 200;
+  bool ok = brj_passthru_finish(p, err, sizeof err);
+  long long elapsed = now_ms() - start;
+  int remaining = count_entries(spool);
+  close(filler);
+  close(listener);
+  rm_rf(spool);
+  ASSERT_TRUE(ok);
+  ASSERT_TRUE(elapsed < 1200);
+  ASSERT_EQ_STR(err, "");
+  ASSERT_EQ_INT(remaining, 0);
 }
 
 RUN_TESTS()

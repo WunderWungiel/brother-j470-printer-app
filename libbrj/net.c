@@ -5,7 +5,10 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -89,6 +92,156 @@ int brj_net_connect(const char *host, int port, int timeout_ms) {
   if (fd < 0)
     errno = err;
   return fd;
+}
+
+typedef struct {
+  int fd, error;
+  http_t *http;
+} connection_t;
+
+typedef struct {
+  pthread_mutex_t lock;
+  pthread_cond_t ready;
+  char *host;
+  int port, timeout_ms;
+  bool ipp, done, abandoned;
+  connection_t result;
+} connect_attempt_t;
+
+static connection_t connect_to(const char *host, int port, int timeout_ms,
+                                bool ipp) {
+  connection_t c = {.fd = -1};
+  errno = 0;
+  if (ipp)
+    c.http = httpConnect2(host, port, NULL, AF_UNSPEC,
+                          HTTP_ENCRYPTION_IF_REQUESTED, 1, timeout_ms, NULL);
+  else
+    c.fd = brj_net_connect(host, port, timeout_ms);
+  if (c.fd < 0 && !c.http)
+    c.error = errno ? errno : EHOSTUNREACH;
+  return c;
+}
+
+static void connect_attempt_free(connect_attempt_t *a) {
+  pthread_cond_destroy(&a->ready);
+  pthread_mutex_destroy(&a->lock);
+  free(a->host);
+  free(a);
+}
+
+static connection_t discard_connection(connection_t c) {
+  if (c.http)
+    httpClose(c.http);
+  if (c.fd >= 0)
+    close(c.fd);
+  return (connection_t){.fd = -1, .error = ECANCELED};
+}
+
+static void *connect_worker(void *arg) {
+  connect_attempt_t *a = arg;
+  connection_t c = connect_to(a->host, a->port, a->timeout_ms, a->ipp);
+  pthread_mutex_lock(&a->lock);
+  bool abandoned = a->abandoned;
+  if (!abandoned) {
+    a->result = c;
+    a->done = true;
+    pthread_cond_signal(&a->ready);
+  }
+  pthread_mutex_unlock(&a->lock);
+  if (abandoned) {
+    discard_connection(c);
+    connect_attempt_free(a);
+  }
+  return NULL;
+}
+
+static connect_attempt_t *start_connect(const char *host, int port, int timeout_ms,
+                                        bool ipp, int *error) {
+  connect_attempt_t *a = calloc(1, sizeof *a);
+  *error = ENOMEM;
+  if (!a)
+    return NULL;
+  a->host = strdup(host);
+  if (!a->host)
+    goto free_attempt;
+  a->port = port;
+  a->timeout_ms = timeout_ms;
+  a->ipp = ipp;
+  if ((*error = pthread_mutex_init(&a->lock, NULL)) != 0)
+    goto free_attempt;
+  pthread_condattr_t attr;
+  if ((*error = pthread_condattr_init(&attr)) != 0)
+    goto destroy_lock;
+  *error = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+  if (*error == 0)
+    *error = pthread_cond_init(&a->ready, &attr);
+  pthread_condattr_destroy(&attr);
+  if (*error != 0)
+    goto destroy_lock;
+  pthread_t thread;
+  if ((*error = pthread_create(&thread, NULL, connect_worker, a)) == 0) {
+    pthread_detach(thread);
+    return a;
+  }
+  pthread_cond_destroy(&a->ready);
+destroy_lock:
+  pthread_mutex_destroy(&a->lock);
+free_attempt:
+  free(a->host);
+  free(a);
+  return NULL;
+}
+
+static connection_t connect_cancelable(const char *host, int port, int timeout_ms,
+                                         bool ipp, bool (*canceled)(void *),
+                                         void *ctx) {
+  if (!host)
+    return (connection_t){.fd = -1, .error = EINVAL};
+  if (!canceled)
+    return connect_to(host, port, timeout_ms, ipp);
+  if (canceled(ctx))
+    return (connection_t){.fd = -1, .error = ECANCELED};
+
+  // Neither getaddrinfo nor libcups accepts our cancellation callback.
+  // Keep the worker independent of the job and hand off only its result.
+  connection_t c = {.fd = -1};
+  connect_attempt_t *a = start_connect(host, port, timeout_ms, ipp, &c.error);
+  if (!a)
+    return c;
+  pthread_mutex_lock(&a->lock);
+  while (!a->done && !canceled(ctx)) {
+    struct timespec deadline;
+    clock_gettime(CLOCK_MONOTONIC, &deadline);
+    deadline.tv_nsec += WAIT_SLICE_MS * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+      deadline.tv_sec++;
+      deadline.tv_nsec -= 1000000000L;
+    }
+    pthread_cond_timedwait(&a->ready, &a->lock, &deadline);
+  }
+  if (!a->done) {
+    a->abandoned = true;
+    pthread_mutex_unlock(&a->lock);
+    return (connection_t){.fd = -1, .error = ECANCELED};
+  }
+  c = a->result;
+  pthread_mutex_unlock(&a->lock);
+  connect_attempt_free(a);
+  return canceled(ctx) ? discard_connection(c) : c;
+}
+
+int brj_net_connect_cancelable(const char *host, int port, int timeout_ms,
+                               bool (*canceled)(void *), void *ctx) {
+  connection_t c = connect_cancelable(host, port, timeout_ms, false, canceled, ctx);
+  errno = c.error;
+  return c.fd;
+}
+
+http_t *brj_net_connect_ipp(const char *host, int port, int timeout_ms,
+                            bool (*canceled)(void *), void *ctx) {
+  connection_t c = connect_cancelable(host, port, timeout_ms, true, canceled, ctx);
+  errno = c.error;
+  return c.http;
 }
 
 bool brj_net_write_all(int fd, const void *buf, size_t len, int timeout_ms,

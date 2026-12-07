@@ -208,36 +208,42 @@ wait_for 20 has_outputs 1 || fail "fresh default job did not reach the IPP fake"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the fresh default job"
 (( $(num_raw) == 0 )) || fail "fresh default job reached the fake 9100"
 
-# Switching the default to native routes jobs to the raw port.
-set_rendering native
-ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
-  fail "Print-Job to the service failed"
+# An explicit native job overrides the fresh queue's printer default.
+PRINT_TEST="$(dirname "$(command -v ipptool)")/../share/cups/ipptool/print-job.test"
+sed '/ATTR integer copies 1/a\    ATTR keyword brother-rendering native' \
+  "$PRINT_TEST" >"$TMP/native.test"
+RESULT=$(ipptool -tv -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" "$TMP/native.test") ||
+  fail "explicit native Print-Job failed: $RESULT"
+grep -q 'Sent to the printer. Check the device for physical completion.' <<<"$RESULT" ||
+  fail "native delivery message missing: $RESULT"
 wait_for 20 has_raw 1 || fail "no HBP job reached the fake 9100 within 20 s"
 check_hbp "$TMP/raw-out/job-2.hbp" 1
 (($(num_output) == 1)) || fail "the native job also reached the IPP fake"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the native job"
 
 # 5. PAPPL does not repeat PWG raster pages per copy; the HBP job must.
+set_rendering native
 "$MKPWG" "$TMP/two.pwg" 2
 sed 's/ATTR integer copies 1/ATTR integer copies 2/' \
-  "$(dirname "$(command -v ipptool)")/../share/cups/ipptool/print-job.test" >"$TMP/copies2.test"
+  "$PRINT_TEST" >"$TMP/copies2.test"
 ipptool -q -f "$TMP/two.pwg" -d filetype=image/pwg-raster "$URI" "$TMP/copies2.test" ||
   fail "Print-Job copies=2 to the service failed"
 wait_for 20 has_raw 2 || fail "copies=2 job did not reach the fake 9100 within 20 s"
 check_hbp "$TMP/raw-out/job-3.hbp" 4
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the copies job"
 
-# 6. brother-rendering=printer switches to pass-through; copies reach the
-# device's IPP.
-set_rendering printer
-ipptool -q -f "$TMP/two.pwg" -d filetype=image/pwg-raster "$URI" "$TMP/copies2.test" ||
-  fail "pass-through Print-Job to the service failed"
+# 6. An explicit printer job overrides the native default and forwards copies.
+sed '/ATTR integer copies 2/a\    ATTR keyword brother-rendering printer' \
+  "$TMP/copies2.test" >"$TMP/printer.test"
+ipptool -q -f "$TMP/two.pwg" -d filetype=image/pwg-raster "$URI" "$TMP/printer.test" ||
+  fail "explicit pass-through Print-Job failed"
 wait_for 20 has_outputs 2 || fail "pass-through job did not reach the IPP fake within 20 s"
 grep -q '^ *copies (integer) 2$' "$TMP/fake.log" ||
   fail "copies=2 was not passed to the device"
 (($(num_raw) == 2)) || fail "the pass-through job also reached the fake 9100"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the pass-through job"
 # The device takes 300 dpi PWG only; a 600 dpi job is passed on halved.
+set_rendering printer
 "$MKPWG" "$TMP/page600.pwg" 1 600
 ipptool -q -f "$TMP/page600.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
   fail "600 dpi pass-through Print-Job to the service failed"
@@ -379,6 +385,40 @@ XML
     fail "fresh native job did not reach the restarted 9100"
   check_hbp "$TMP/raw-out2/job-2.hbp" 1
   wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the recovered native job"
+
+  # 8c. A complete raw stream with no prompt peer close has an uncertain
+  # outcome. Verify the queue exposes the warning and sends only one stream.
+  kill "$RAW_PID" 2>/dev/null && wait "$RAW_PID" 2>/dev/null || true
+  RAW_PID=
+  python3 -I "$HERE/fake9100.py" "$RAW_PORT" "$TMP/raw-unconfirmed" 12 \
+    >"$TMP/raw-unconfirmed.log" 2>&1 &
+  RAW_PID=$!
+  wait_for 5 grep -q '^listening ' "$TMP/raw-unconfirmed.log" ||
+    fail "slow-close fake did not start"
+  RESULT=$(ipptool -tv -T 40 -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" "$TMP/native.test") ||
+    fail "uncertain Print-Job request failed: $RESULT"
+  JOB_ID=$(awk '/job-id \(integer\) = / {print $NF; exit}' <<<"$RESULT")
+  [[ $JOB_ID =~ ^[0-9]+$ ]] || fail "missing job ID: $RESULT"
+  cat >"$TMP/get-job.test" <<'TEST'
+{
+  OPERATION Get-Job-Attributes
+  GROUP operation-attributes-tag
+  ATTR charset attributes-charset utf-8
+  ATTR language attributes-natural-language en
+  ATTR uri printer-uri $uri
+  ATTR integer job-id $job_id
+  STATUS successful-ok
+  EXPECT job-state WITH-VALUE 8
+  EXPECT job-state-message WITH-VALUE "/delivery is unconfirmed; check the printout/"
+}
+TEST
+  ipptool -tv -d job_id="$JOB_ID" "$URI" "$TMP/get-job.test" ||
+    fail "the IPP job did not report uncertain delivery"
+  wait_for 10 test -e "$TMP/raw-unconfirmed/job-1.hbp" || fail "the fake did not receive the job"
+  check_hbp "$TMP/raw-unconfirmed/job-1.hbp" 1
+  (( $(num_files "$TMP/raw-unconfirmed" 'job-*.hbp') == 1 )) ||
+    fail "uncertain job was retried"
+  wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after uncertain delivery"
 else
   echo "SKIP: print during scan requires curl"
 fi

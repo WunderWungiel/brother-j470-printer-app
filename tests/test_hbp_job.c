@@ -1,5 +1,6 @@
 // HBP job API: spool, copies, duplex, raw-socket send (Phase 2 plan Task 6).
 #define _GNU_SOURCE
+#include "blocked_connect.h"
 #include "brj.h"
 #include "hbp_decode.h"
 #include "hbp_job.h"
@@ -27,6 +28,7 @@ typedef struct {
   size_t close_after; // 0: read to EOF; else reset the connection after this many bytes
   atomic_bool stall;  // accept, then never read (a device waiting for paper)
   atomic_bool stop;
+  atomic_bool saw_data;
   atomic_int connections;
   unsigned char *d;
   size_t n, cap;
@@ -63,6 +65,7 @@ static void *listener_main(void *arg) {
       if (r <= 0)
         break;
       l->n += (size_t)r;
+      atomic_store(&l->saw_data, true);
       if (l->close_after && l->n >= l->close_after) {
         struct linger lg = {1, 0}; // RST, as a dropped connection would
         setsockopt(c, SOL_SOCKET, SO_LINGER, &lg, sizeof lg);
@@ -270,9 +273,9 @@ static bool parse(const listener_t *l, hbpd_job_t *out) {
   return true;
 }
 
-static bool canceled_after_first(void *ctx) {
-  int *polls = ctx;
-  return ++*polls > 1;
+static bool canceled_after_first_bytes(void *ctx) {
+  listener_t *listener = ctx;
+  return atomic_load(&listener->saw_data);
 }
 
 // --- tests -----------------------------------------------------------------
@@ -573,17 +576,16 @@ TEST(hbp_cancel_during_send) {
 
   listener_t l;
   listener_start(&l, 0);
-  int polls = 0;
   c = cfg_for(spool, l.port);
-  c.canceled = canceled_after_first;
-  c.cancel_ctx = &polls;
+  c.canceled = canceled_after_first_bytes;
+  c.cancel_ctx = &l;
   j = big_job(&c, &s);
   ASSERT_TRUE(j);
   char err[256] = "";
   ASSERT_TRUE(brj_hbp_finish(j, err, sizeof err));
   listener_stop(&l);
-  ASSERT_TRUE(polls >= 2);
   ASSERT_TRUE(l.n > 0 && l.n < full.n);
+  ASSERT_TRUE(strstr(err, "partial output") != NULL);
   ASSERT_EQ_INT(count_entries(spool), 0);
   free(full.d);
   free(l.d);
@@ -598,6 +600,36 @@ static long long mono_ms(void) {
 
 static bool canceled_after_deadline(void *ctx) {
   return mono_ms() >= *(const long long *)ctx;
+}
+
+TEST(hbp_cancel_during_connect) {
+  int filler, port;
+  int listener = blocked_connect_listener(&filler, &port);
+  ASSERT_TRUE(listener >= 0);
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  brj_hbp_cfg_t cfg = cfg_for(spool, port);
+  cfg.connect_timeout_ms = 2500;
+  long long cancel_at = 0;
+  cfg.canceled = canceled_after_deadline;
+  cfg.cancel_ctx = &cancel_at;
+  brj_hbp_settings_t s = settings(NULL);
+  brj_hbp_job_t *j = brj_hbp_begin(&cfg, &s, 1);
+  ASSERT_TRUE(j);
+  ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
+  char err[256] = "";
+  long long start = mono_ms();
+  cancel_at = start + 200;
+  bool ok = brj_hbp_finish(j, err, sizeof err);
+  long long elapsed = mono_ms() - start;
+  int remaining = count_entries(spool);
+  close(filler);
+  close(listener);
+  rm_dir(spool);
+  ASSERT_TRUE(ok);
+  ASSERT_TRUE(elapsed < 1200);
+  ASSERT_EQ_STR(err, "");
+  ASSERT_EQ_INT(remaining, 0);
 }
 
 TEST(hbp_cancel_during_retry_wait) {

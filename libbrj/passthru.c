@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "passthru.h"
+#include "net.h"
 #include "raster_util.h"
 
 #include <errno.h>
@@ -354,18 +355,19 @@ static ipp_t *build_request(const brj_passthru_t *p) {
   return req;
 }
 
-typedef enum { SEND_OK, SEND_RETRY, SEND_FATAL } send_result_t;
+typedef enum { SEND_OK, SEND_RETRY, SEND_FATAL, SEND_CANCELED } send_result_t;
 
 // One Print-Job attempt. Retries only what cannot have printed anything:
 // a failed connect, a refused request, or a retryable IPP status.
 static send_result_t send_once(brj_passthru_t *p, off_t size, char *err,
                                size_t errlen) {
-  http_t *http = httpConnect2(p->host, p->port, NULL, AF_UNSPEC,
-                              HTTP_ENCRYPTION_IF_REQUESTED, 1,
-                              BRJ_CONNECT_TIMEOUT_MS, NULL);
+  http_t *http = brj_net_connect_ipp(p->host, p->port, BRJ_CONNECT_TIMEOUT_MS,
+                                    p->canceled, p->cancel_ctx);
   if (!http) {
+    if (errno == ECANCELED)
+      return SEND_CANCELED;
     snprintf(err, errlen, "cannot connect to %s:%d: %s", p->host, p->port,
-             cupsLastErrorString());
+             strerror(errno));
     return SEND_RETRY;
   }
 
@@ -380,7 +382,7 @@ static send_result_t send_once(brj_passthru_t *p, off_t size, char *err,
     snprintf(err, errlen, "%s:%d did not start receiving the document: %s",
              p->host, p->port, wait.error ? strerror(wait.error) : httpStatus(hs));
     httpClose(http);
-    return SEND_RETRY;
+    return is_canceled(p) ? SEND_CANCELED : SEND_RETRY;
   }
 
   unsigned char chunk[65536];
@@ -397,8 +399,13 @@ static send_result_t send_once(brj_passthru_t *p, off_t size, char *err,
     if (n == 0)
       break;
     wait.deadline = mono_ms() + BRJ_IPP_IO_TIMEOUT_MS;
-    if (!continue_io(http, &wait))
+    if (!continue_io(http, &wait)) {
+      if (wait.error == ECANCELED && written == 0) {
+        httpClose(http);
+        return SEND_CANCELED;
+      }
       break;
+    }
     hs = cupsWriteRequestData(http, (const char *)chunk, (size_t)n);
     if (hs == HTTP_STATUS_CONTINUE)
       written += (size_t)n;
@@ -470,7 +477,7 @@ bool brj_passthru_finish(brj_passthru_t *p, char *errbuf, size_t errlen) {
       break;
     }
     send_result_t r = send_once(p, st.st_size, err, sizeof(err));
-    if (r == SEND_OK) {
+    if (r == SEND_OK || r == SEND_CANCELED) {
       ok = true;
       break;
     }

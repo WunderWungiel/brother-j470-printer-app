@@ -178,9 +178,8 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
   static const struct { const char *name, *dflt, *values[2]; } vendor[] = {
     { "brother-quality", "standard", { "standard", "photographic" } },
     { "brother-ink-save", "off", { "off", "on" } },
-    // Default "printer": native colour v1 looked much worse than the
-    // device's own rendering in the Phase 2 exit check (washed-out colour,
-    // docs/acceptance/phase2.md). Back to "native" after Phase 6 calibration.
+    // Keep "printer" until the live text, duplex and media checks for
+    // native default promotion pass (docs/acceptance/phase6.md).
     { "brother-rendering", "printer", { "native", "printer" } },
   };
   if (!*driver_attrs)
@@ -528,8 +527,12 @@ static bool rendjob(pappl_job_t *job, pappl_pr_options_t *o,
   } else {
     brj_passthru_abort(bj->pt);
   }
-  if (!ok)
-    papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "%s", err);
+  if (err[0]) {
+    papplJobSetMessage(job, "%s", err);
+    papplLogJob(job, ok ? PAPPL_LOGLEVEL_WARN : PAPPL_LOGLEVEL_ERROR, "%s", err);
+  } else if (locked && bj->hbp && !job_canceled(job)) {
+    papplJobSetMessage(job, "Sent to the printer. Check the device for physical completion.");
+  }
   job_free(bj);
   request_query(papplJobGetPrinter(job), true);
   return ok;

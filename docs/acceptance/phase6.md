@@ -470,10 +470,10 @@ window opened without the attachment. Re-run when a handler that accepts
 - `git diff --check`: clean.
 - **Default decision: keep `printer`.** The smoke test checks the fresh
   queue's advertised 600 dpi default, default pass-through routing for
-  fresh and Phase 1 state, explicit native routing, and the saved native
-  preference after restart. The live text and duplex regression and
-  media checks for default promotion remain open. Native remains
-  selectable per job and as the saved default.
+  fresh and Phase 1 state, per-job overrides in both directions, and the
+  saved native preference after restart. The live text and duplex
+  regression and media checks for default promotion remain open. Native
+  remains selectable per job and as the saved default.
 - **Phase 6 status: awaiting owner review of the deferrals.** The colour
   comparison is accepted, the recovery suites pass, and duplex with the
   fix is live-verified. The remaining live items are the mid-send
@@ -481,3 +481,27 @@ window opened without the attachment. Re-run when a handler that accepts
   and media mapping, and Scan to E-mail. The standby-print check and the
   service's paper-empty and jam reason transitions also lack a live
   record. The loaded-ADF/panel File scan is now PASS (2026-12-07).
+
+### Second review follow-up (2026-12-07)
+
+- Blocked TCP connection tests cover both native HBP and IPP pass-through.
+  The original native implementation waited out the test's 2.5-second
+  connection deadline. The original pass-through implementation outlasted
+  the 30-second test timeout. Both revised paths return on cancellation
+  within the tests' 1.2-second limit and remove their spools. The connection
+  worker owns only the address and socket and cleans up an abandoned
+  attempt when it returns.
+- The service publishes the transport result in the queue's
+  `job-state-message` when delivery is uncertain. A native cancel during
+  transfer warns of possible partial output. A clean native handoff tells
+  the client to check the device for physical completion. These messages
+  do not change PAPPL's accounting of raster impressions.
+- The service smoke test queries `Get-Job-Attributes` after a raw peer
+  delays its close. It checks the aborted job's delivery warning, one
+  complete HBP stream and an empty spool.
+- The calibration measurer rejects a missing page terminator, unsupported
+  geometry, invalid sample boxes and empty or invalid patch measurements
+  before writing JSON. The fixture measurements and runtime table remain
+  the sources used for the accepted plain-colour calibration.
+- The clean build passed all 31 Meson suites, including the private HBP
+  encoder comparison and the new service smoke checks.

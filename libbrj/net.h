@@ -2,6 +2,7 @@
 #ifndef BRJ_NET_H
 #define BRJ_NET_H
 
+#include <cups/http.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <sys/types.h>
@@ -10,6 +11,14 @@
 // within timeout_ms. Returns a connected, non-blocking socket, or -1 with
 // errno set (EHOSTUNREACH when the name does not resolve).
 int brj_net_connect(const char *host, int port, int timeout_ms);
+
+// Print connections can stop waiting during DNS or TCP setup. Any outstanding
+// attempt owns its address and closes its socket when it finishes. Returns
+// -1/NULL with errno=ECANCELED on cancel. The caller owns a returned connection.
+int brj_net_connect_cancelable(const char *host, int port, int timeout_ms,
+                               bool (*canceled)(void *ctx), void *ctx);
+http_t *brj_net_connect_ipp(const char *host, int port, int timeout_ms,
+                            bool (*canceled)(void *ctx), void *ctx);
 
 // Writes all len bytes. Fails with ETIMEDOUT when no byte could be written
 // for timeout_ms. While the socket is not writable, canceled(ctx) (may be

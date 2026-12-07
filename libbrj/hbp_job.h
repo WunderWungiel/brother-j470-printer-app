@@ -18,9 +18,7 @@ typedef struct brj_hbp_cfg_s {
   int max_attempts, retry_delay_ms;    // 3, 10000 (tests: delay 0)
   int connect_timeout_ms;              // per address; 0: 60000
   int io_timeout_ms;                   // fail when the device reads nothing this long; 0: 60000
-  bool (*canceled)(void *ctx); void *cancel_ctx;   // polled between 64 KiB writes and
-                                                   // every 250 ms while a write is blocked;
-                                                   // may be NULL
+  bool (*canceled)(void *ctx); void *cancel_ctx; // checked during connect, send and retry
 } brj_hbp_cfg_t;
 
 // Starts a job: copies cfg and s, creates the spool file. copies < 1 is 1.
@@ -37,9 +35,10 @@ bool brj_hbp_write_line(brj_hbp_job_t *j, unsigned y, const unsigned char *line)
 bool brj_hbp_end_page(brj_hbp_job_t *j);
 // Sends prologue, the spooled pages `copies` times (collated; odd-page
 // duplex copies get a blank back), epilogue. Only failed connects are
-// retried. A cancel before or during a write returns true. After the last
-// write, a lost connection, cancel, or close timeout leaves delivery
-// unconfirmed and returns false. Always frees j and unlinks the spool.
+// retried. A cancel before or during a write returns true, with a warning
+// in errbuf if transfer started. After the last write, a lost connection,
+// cancel, or close timeout leaves delivery unconfirmed and returns false.
+// Always frees j and unlinks the spool.
 bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen);
 // Same output as brj_hbp_finish, written to an open fd (a file or pipe)
 // instead of the raw port; no connect, no retries, fd is not closed.
