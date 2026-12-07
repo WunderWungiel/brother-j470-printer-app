@@ -118,6 +118,18 @@ TEST(cmyk_calibrated_patches) {
     check_patch(&s, &patches[i]);
 }
 
+TEST(cmyk_dark_blue_ramp_starts_at_black) {
+  brj_hbp_settings_t s = settings("stationery", true);
+  uint8_t black[4], first[4], later[4];
+  brj_color_rgb_to_cmyk(&s, 0, 0, 0, black);
+  brj_color_rgb_to_cmyk(&s, 0, 0, 1, first);
+  brj_color_rgb_to_cmyk(&s, 0, 0, 20, later);
+  for (int p = 0; p < 4; p++)
+    ASSERT_TRUE(abs((int)first[p] - black[p]) <= 3);
+  ASSERT_TRUE(later[0] > first[0]);
+  ASSERT_TRUE(later[3] < first[3]);
+}
+
 TEST(cmyk_neutral_ramp_monotonic) {
   // From white to black K only increases; composite CMY rises once as the
   // neutral leaves white and falls once as K takes over.

@@ -131,6 +131,13 @@ static void calibrated(const uint8_t r, const uint8_t g, const uint8_t b,
     }
   }
 
+  // All hues converge to the same black at value zero.
+  if (val < cal_val[0]) {
+    float t = val / cal_val[0];
+    for (int p = 0; p < 4; p++)
+      c[p] = brj_color_neutral[0][p] * (1.0f - t) + c[p] * t;
+  }
+
   if (sat >= cal_sat[0]) {
     memcpy(out, c, sizeof c);
     return;
