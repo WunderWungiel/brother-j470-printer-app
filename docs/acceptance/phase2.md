@@ -107,3 +107,30 @@ Not yet checked on the real printer. Each needs the owner's permission:
 - **Paper-out during a native job:** the service now waits up to 30 minutes
   for the device to resume reading. Not yet seen live.
 - Deferred jobs 4 and 7 above.
+
+## Phase 6 follow-up (2026-12-06/07)
+
+This section updates the Phase 2 results without changing them.
+
+- **Colour exit criterion (Step 4): now PASS with caveat.** Phase 6 measured
+  Brother's own filter output and replaced the naive sRGB→CMYK conversion
+  with a measured plain-colour table for `stationery`, plus a 1.18
+  contrast pre-compensation. Job 17 (native) failed against job 18
+  (printer): "printer is more vivid with better detail". After the
+  pre-compensation, job 20 (native) was accepted: "much closer I think?
+  still slightly less vivid but okay." Native is accepted for the Phase 2
+  criterion; the `printer` path remains marginally more vivid. Details and
+  measurements: [`phase6.md`](phase6.md) Task 2.
+- **Default.** Still `printer`. Task 2's promotion check was deferred to
+  Phase 6 Task 5 as the ledger's pre-flight ruling required; the media
+  checks and default-job regression have not closed.
+- **Paper-out and jam recovery.** Live paper-out passed in Phase 6 job 21
+  (held, resumed once, one impression). Job 19 jammed; the service logged
+  it completed and did not resubmit, and job 20 printed cleanly after the
+  jam was cleared. This closes the basic recovery observations from the
+  Phase 2 review; the live mid-send cancel remains deferred.
+- **Deferred media jobs 4 and 7.** Still deferred for supplies. Phase 6
+  prepared and strictly decoded the 4×6 glossy borderless and DL envelope
+  streams; see [`phase6.md`](phase6.md) Task 5.
+- **Pass-through borderless and media mapping.** Still not printed on
+  paper; the attributes are sent as described above. See Phase 6 Task 5.

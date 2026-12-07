@@ -4,17 +4,18 @@
 as your user and presents the printer to CUPS (and anything else that speaks
 IPP) as an IPP Everywhere printer on `localhost:8631`.
 
-Phase 2 status: the service can print two ways, chosen per job by
-`brother-rendering` (see [Rendering](#rendering-native-or-printer)):
+The service can print two ways, chosen per job by `brother-rendering`
+(see [Rendering](#rendering-native-or-printer)):
 
 - **`printer`** (the default): the job goes to the printer's own IPP endpoint
   as PWG raster, with the same print quality as a direct driverless queue.
 - **`native`**: the service renders the page itself and sends Brother's raster
   format (HBP) to the printer's raw port 9100. That unlocks 600 dpi input,
   draft and high quality, every Brother media type, borderless on the sizes
-  that allow it, duplex and ink-save. Its colour is not calibrated yet
-  (Phase 6), so photos and saturated colour look washed out. Text, grey
-  and business graphics print well.
+  that allow it, duplex and ink-save. Plain colour on plain paper is now
+  calibrated from Brother's filter output. It is still marginally less vivid
+  than the `printer` path, but the owner accepted it in Phase 6. HQ composite
+  colour and plain mono keep the Phase 2 path.
 
 Ink levels are read from the printer every 30 s.
 
@@ -144,7 +145,7 @@ three Brother options below.
 | value | path | when to use |
 |---|---|---|
 | `printer` (default) | PWG raster to the printer's IPP (`ipp://<host>:631/ipp/print`) | photos and colour; the printer's own colour tables |
-| `native` | HBP rendered by the service, sent to `<host>:9100` | 600 dpi text, draft, high, ink-save, Brother media types, borderless, envelopes |
+| `native` | HBP rendered by the service, sent to `<host>:9100` | 600 dpi text, draft, high, ink-save, Brother media types, borderless, envelopes; plain colour on plain paper is calibrated |
 
 Set the default in the web UI (Printing Defaults → brother-rendering), or
 per job with the IPP job attribute `brother-rendering` (for example from
@@ -154,13 +155,37 @@ on native jobs. A job also falls back to `printer` if its raster is not
 log says which path each job took (`Native HBP to …` or `Passing through
 to …`).
 
-The default is `printer` because the native colour pipeline is not
-calibrated yet. In the Phase 2 acceptance test its colour was much paler
-than the printer's own (docs/acceptance/phase2.md). It will switch back to
-`native` once calibration (Phase 6) passes the same test.
+The default is still `printer`. Phase 6 calibrated native plain colour on
+plain paper and the owner accepted the result, but the remaining media
+checks (borderless 4×6 glossy and DL envelopes) and the default-job
+regression are not closed, so the shipped default stays on the printer's
+own rendering for now. Native is one switch away, per job or as the
+default; see [Colour calibration](#colour-calibration) for what is
+measured.
 
 **Firewall:** nothing to open. The service connects *out* to the printer's
 port 9100 (and 631); nothing connects in except on `localhost:8631`.
+
+## Colour calibration
+
+Phase 6 calibrated native **plain colour on plain paper** from Brother's own
+filter output, not from a Brother file. The inputs, method and limits are
+in [`docs/protocol/hbp.md` §7.6](protocol/hbp.md#76-ink-limits-per-media);
+the numeric measurements are committed under `docs/calibration/` and the
+live verdict is in [`docs/acceptance/phase6.md`](acceptance/phase6.md).
+
+- **Scope.** Only plain colour (`stationery`, normal quality) uses the
+  measured table. HQ composite colour and plain mono keep the Phase 2
+  path. Other plain media reuse the same conversion under their own ink
+  limits; they were not separately measured.
+- **Result.** The owner compared matched native and printer sheets. The
+  first round was still too pale; after a contrast pre-compensation the
+  second round was accepted as "much closer … still slightly less vivid
+  but okay". Native is accepted for the Phase 2 criterion.
+- **Default.** The shipped default stays `printer` until the remaining
+  media checks and the default-job regression close. Select native per
+  job, or as the default, when you want the calibrated plain-colour path
+  and the native features.
 
 ## Native printing options
 
@@ -203,6 +228,36 @@ printer can do. The job log gets a warning saying what changed:
 | a photo or inkjet media type on an envelope | plain paper |
 | an unknown media type | plain paper |
 
+## If a print fails
+
+The service never resubmits a job once printing may have started: a second
+copy is worse than a missing one. Check the job log (`journalctl --user -u
+brother-j470`) and the printout before sending a replacement.
+
+- **Network outage before the device accepts the job.** Native jobs retry
+  the connection (three attempts); pass-through retries a known refusal.
+  Nothing has printed, so the retry is safe.
+- **Connection lost after the document was sent, or no IPP reply.** The
+  job log reports that the document was sent but the outcome is unknown.
+  The job is not retried. Look for a partial or complete printout before
+  resubmitting.
+- **Paper out.** The native job waits in `processing` (up to the
+  30-minute I/O timeout) and resumes exactly once after paper is loaded
+  and Start is pressed. It is not resubmitted. If the device stays busy
+  after a long wait, clear the state at the panel and send a fresh job.
+- **Paper jam.** Clear the jam at the panel. The service may already have
+  logged the job as completed and will not resend it. Discard the jammed
+  sheet and submit a new, approved job.
+- **Cancel during a native send.** A cancel can cut the HBP stream
+  mid-page, and the device may keep waiting for the rest. Check the
+  panel, power-cycle if it is stuck, and only then send the follow-up
+  job. The live mid-send cancel behaviour has not been verified on this
+  model; the offline tests cover cancel during send, during a stall and
+  during the retry wait.
+
+A print job sent through `brother-j470` waits for a running desktop scan
+to finish.
+
 ## Scanning from the command line
 
 `brj scan` talks to the scanner directly (TCP port 54921), with no Brother
@@ -243,6 +298,12 @@ appears only once its page is complete. An existing file of the same name
 is replaced without asking, and a shorter batch leaves the higher-numbered
 files of an earlier one in place: use a fresh name or folder per batch.
 
+**Recovery after a feeder fault.** If the connection drops mid-batch,
+pages already written stay; the page in progress is discarded and later
+pages are not written. The scan is never restarted automatically, because
+it may already have moved paper or emitted a page. Check the panel for a
+jam or an open cover, clear it, and start a fresh `brj scan`.
+
 **Feeder pages are cropped to the paper.** The scanner does not know how
 long a page in the feeder is, so it reads up to legal length and stops
 shortly after the paper ends. `brj scan` keeps exactly the rows the
@@ -263,6 +324,7 @@ grey or legal-length tail. Glass scans always have the requested size.
 | `canceled` | you pressed Ctrl-C; the scanner is told to stop, and the page in progress is not saved |
 | `invalid request` | an area below the bottom of the glass, or an area with the feeder (the feeder takes whole pages only) |
 | `device error` | the scanner refused or ended the scan without pages; check the panel and retry |
+| `device reported status 0xNN` | an unrecognised device status, for example after a jam or an open cover; check the panel, clear it, then retry |
 
 Exit code 2 means the command line was wrong, and nothing was sent to the
 scanner: an unknown option or format, a resolution the scanner doesn't have,
@@ -365,6 +427,13 @@ journal (`journalctl --user -u brother-j470`). The service does not wait
 for the command. Stopping the service stops the command too, because
 systemd stops every process in the unit's cgroup.
 
+**Partial batches.** If the feeder drops mid-batch, the pages that
+completed are saved, the press is reported as failed, and the command
+does **not** run: it belongs to the whole press. The staging area is
+cleaned for the next press and the device lock is released, so a new
+press starts normally. The scan is never restarted automatically; check
+the panel for a jam or an open cover first.
+
 Examples:
 
 - OCR to a searchable PDF next to the scan:
@@ -399,8 +468,12 @@ reach it). Both are in the environment table above.
 
 ## Current limitations
 
-- **Native colour is not calibrated** (Phase 6). Saturated colours and
-  photos print washed out; that is why `printer` is the default.
+- **Native colour is calibrated for plain colour on plain paper only.**
+  Stationery plain colour was measured from Brother's filter output and
+  accepted in Phase 6; it remains marginally less vivid than `printer`.
+  HQ composite colour and plain mono keep the Phase 2 path, and other
+  plain media reuse the conversion without their own measurements.
+  `printer` remains the default until the remaining media checks close.
 - **What `printer` rendering can't do.** The printer's own IPP knows only
   three media types, so the others are sent as the nearest one:
   heavyweight → plain, matte and transparency → inkjet, high-gloss →
@@ -413,7 +486,10 @@ reach it). Both are in the environment table above.
   envelope layout is used. That path is not yet checked on a real
   envelope.
 - **Not yet printed on paper:** native borderless photo (glossy 4×6) and the
-  DL envelope. Their streams match Brother's.
+  DL envelope. Their streams strict-decode with the expected size, media,
+  borderless and envelope headers; the live checks wait for supplies and
+  the owner. Pass-through borderless and media mapping are also unverified
+  on paper.
 - **CUPS queues made before Phase 2** don't offer the new options. Delete and
   re-add the queue (see above).
 

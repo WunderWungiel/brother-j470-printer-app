@@ -549,6 +549,28 @@ the limit depends only on the media.
   media limit, so plain magenta prints about 6/255 below that measurement.
   The measured conversion and its validation are in
   `docs/acceptance/phase6.md`.
+  - **Inputs.** `tools/rig/print/run-filter.sh` encoded the
+    `calibration-precomp` and `calibration-dark-precomp` pages through
+    Brother's filter, and `tools/rig/print/measure.py` sampled the patch
+    interiors. The committed numeric tables are
+    `docs/calibration/phase6-stationery.json` (119 patches) and
+    `phase6-stationery-dark.json` (72). The capture and reference HBP stay
+    private/gitignored.
+  - **Fit.** Trilinear interpolation in HSV: 11 neutral steps plus 6 hues
+    × 6 saturations × 5 values. Values below saturation 0.05 blend into
+    the neutral axis; values outside 0.1–1.0 clamp to the nearest measured
+    level. The 1.18 per-channel contrast of the printer path is folded
+    into the measured table (the pages print contrast-expanded colour and
+    the table is indexed by the original colour). `gen-color-table.py`
+    emits `libbrj/color_calibration.h`; no Brother file is shipped.
+  - **Scope.** Plain colour (`stationery`, normal quality) only. HQ
+    composite colour and plain mono keep the Phase 2 path. Other plain
+    media use the same conversion under their own limits, unmeasured.
+  - **Result.** Against Brother's reference the encoded calibration page
+    has RMS 0.5/0.8/0.5/0.7 counts for C/M/Y/K (maximum 5.8 at the capped
+    magenta patch). Live round 2 was accepted with the caveat that native
+    remains slightly less vivid than the printer path. The default stays
+    `printer` until the remaining media checks close.
 
 Phase 2 v1 had no limits and filled solids at 0.94–1.0 on every media. The
 first live page (plain A4 `cmyk-patches`) cockled under the cyan patch and

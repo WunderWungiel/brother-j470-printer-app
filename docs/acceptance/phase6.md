@@ -345,3 +345,95 @@ before retrying. This is recorded in `docs/protocol/scan.md` §7.
   page, while `scanimage`/sane-airscan retries a busy POST until the
   device is free. The panel copy holds the scanner through the device
   lock in all cases.
+
+## Task 5 — media checks and usage guide (2026-12-07)
+
+### Phase 1 evidence
+
+- **Four ink markers on the desktop queue: PASS.** Querying the CUPS
+  queue that points at the service,
+  `ipptool -tv ipp://localhost:631/printers/MFC-J470DW-native
+  /usr/share/cups/ipptool/get-printer-attributes.test`, returned
+  `marker-colors = #FF00FF,#00FFFF,#FFFF00,#000000`,
+  `marker-levels = 44,21,25,13`,
+  `marker-names = Magenta Ink,Cyan Ink,Yellow Ink,Black Ink` and
+  `marker-types = ink,ink,ink,ink`. That is all four markers, not the
+  Phase 1 "marker levels are not reported" state.
+- **Ordinary pass-through print:** the Phase 4 CUPS PDF job is the
+  recorded evidence: a `lp -d MFC-J470DW-native test.pdf` job completed
+  with one impression after the scan finished
+  ([`phase4.md`](phase4.md), item 11). No new ordinary pass-through job
+  was needed.
+- **Pass-through duplex after the Phase 1 duplex correction:** no live
+  result is recorded, so this is **deferred** to an owner-approved job.
+  The native duplex long/short-edge checks in Phase 2 do not substitute
+  for the pass-through path.
+
+### Native media streams (offline preparation)
+
+Both charts were prepared and strict-decoded; printing waits for the
+media and the owner.
+
+- **4×6 glossy photographic borderless.** `pages.py photo-like --size
+  4x6`, 300 dpi PWG, then `brj hbp -o media=na_index-4x6_4x6in -o
+  media-type=photographic-glossy -o print-color-mode=color -o
+  print-quality=normal -o borderless=true`. Strict summary: 84 passes,
+  812 slots per pass, 17 052 rows per plane, `feed_total` 159 320, size
+  code 20, media 6, margins `[-12, -95, 12, -95]`, `P [128, 0, 202]`
+  (HQ borderless), `US 00010053`, `R 0306`. These match the Phase 2
+  `blp-4x6-glossy` / `bl-4x6-glossy` expectations and the model's
+  borderless 4×6 layout.
+- **DL envelope.** `pages.py cmyk-patches --size DL`, 300 dpi PWG, then
+  `brj hbp -o media=iso_dl_110x220mm -o media-type=stationery -o
+  print-color-mode=color -o print-quality=normal`. Strict summary: 6
+  passes, 840 slots, 1260 rows per plane, `feed_total` 166 720, size code
+  10, media 0, thickness 4, margins `[505, 517, 70, 11]`, `P [128, 0,
+  209]`, `US 02010051`, `R 0201`. These match the `sz-dl` expectations
+  in `hbp.md` §7.1/§7.2 and the model's DL envelope layout.
+- **Live print of both charts: deferred.** No glossy 4×6 stock or DL
+  envelope was confirmed on hand, and every print needs the owner's
+  approval. Edge coverage, finish/feed and envelope orientation/margins
+  therefore remain unverified on paper.
+- **Pass-through borderless and media mapping: deferred on paper.** The
+  mapping itself is guarded by `passthru_media_type_map` (all seven
+  media types, including glossy → `photographic-glossy` and
+  high-gloss → glossy) and the pass-through request builds zero margins
+  for a borderless-capable size, but no live sheet has confirmed that the
+  device reaches the edge or prints on the selected stock.
+
+### Scan to E-mail
+
+**Deferred:** this desktop's `mailto` handler is `firefox.desktop`, and
+no attachment-capable client (`thunderbird`, `evolution`, `geary`) is
+installed. The Phase 5 historical result stands: the browser compose
+window opened without the attachment. Re-run when a handler that accepts
+`--attach`/`attach=` is available. The other-user 403 remains covered by
+`test_buttons_post_forbids_other_user`.
+
+### Documentation
+
+- `docs/usage.md` now states the actual default (`printer`), the
+  calibrated native plain-colour scope, per-job native selection, print
+  recovery (pre-submit retry, lost response, paper-out, jam, cancel and
+  checking for partial output), feeder recovery, the panel check for an
+  unknown scan status, partial button batches and the mail attachment
+  requirement.
+- `docs/protocol/hbp.md` §7.6 records the calibration inputs, fit,
+  scope and result; `docs/acceptance/phase2.md` links its historical
+  results to the Phase 6 verdict without rewriting them.
+
+### Closing checks
+
+- `meson test -C build --print-errorlogs` at `faeb725` plus these docs:
+  **31/31 suites passed**, 0 failed (`hbp-encoder` 300 s,
+  `service-smoke` 135 s, `buttons-service` 130 s).
+- `git diff --check`: clean.
+- **Default decision: keep `printer`.** Native plain colour was accepted,
+  but Task 2's promotion conditions include the media checks and the
+  default-job regression; both are open. Native remains selectable per
+  job and as the saved default.
+- **Phase 6 status: awaiting owner review of the deferrals.** The colour
+  comparison is accepted, the recovery suites pass, and the remaining
+  live items are the mid-send cancel, loaded-ADF/panel File scan,
+  panel-copy busy, native 4×6/DL prints, pass-through borderless/duplex
+  and Scan to E-mail.
