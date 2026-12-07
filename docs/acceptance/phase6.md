@@ -66,7 +66,7 @@ baseline options from `capture-matrix.sh` (`pt=A4`):
 ```sh
 tools/rig/print/run-filter.sh "$work/calibration.ps" "$work/calibration-ref.hbp" pt=A4
 python3 tools/rig/print/measure.py "$work/calibration-ref.hbp" \
-  docs/calibration/phase6-stationery.json --layout calibration --media stationery
+  "$work/calibration-measurements.json" --layout calibration --media stationery
 ```
 
 The capture is plain colour A4 bordered (`I 0x41`, `R 02 01`, media 0,
@@ -128,7 +128,8 @@ spec §7.8). No Brother file is loaded or shipped.
 - Interpolation is trilinear in HSV (hue periodic at 60° nodes). The
   neutral axis uses its own 11-step table; below saturation 0.05 the
   result blends linearly into it, so near-neutral tints stay neutral.
-  Values outside 0.1–1.0 clamp to the nearest measured level.
+  At the initial live comparison, chromatic values below 0.1 clamped
+  to the darkest measured level.
 - Measured coverages are normalised by the plain-media limits from
   `hbp.md` §7.6 and clamped at 1.0. RGB magenta measures M .595, above
   the .572 limit, so it prints about 6/255 lower; the anti-cockling limit
@@ -154,8 +155,9 @@ service) and the limits/quality scaling still run afterwards.
 - The exit chart re-encodes with identical geometry to the Task 1
   baseline: 13 passes, 2404-byte rows, `feed_total` 291 440, margins
   `[63, 74, 70, 11]`, same plane order. Only ink coverage changed.
-- Our encoded `calibration-patches` page was decoded with the same
-  measurer and compared to Brother's reference: RMS error 0.5/0.8/0.5/0.7
+- Before contrast pre-compensation, our encoded `calibration-patches` page
+  was decoded with the same measurer and compared to Brother's reference.
+  RMS error was 0.5/0.8/0.5/0.7
   counts for C/M/Y/K, maximum 1.9/5.8/2.2/1.9. The single 5.8 is the
   magenta patch held at the media limit; every other patch is within 2.2
   counts of the reference.
@@ -210,6 +212,12 @@ highlights get lighter and shadows denser.
 - End-to-end encoder check now matches the pre-compensated reference
   within 4 counts.
 
+The review follow-up interpolates from the common measured black point
+below HSV value 0.1. On the rebuilt 119-patch chart, RMS error against
+the uncapped reference was 0.58/0.92/0.71/0.67 counts for C/M/Y/K.
+The maximum was 6.04 at the ink-limited magenta patch, and 3.44 against
+the capped reference. The 72-patch dark chart was within 3.65 counts.
+
 A new native sheet was printed (job 20, 60 s, same PWG) and compared with
 job 18. Owner: "much closer I think? still slightly less vivid but okay."
 **PASS with caveat**: native is accepted for the Phase 2 criterion; the
@@ -237,8 +245,8 @@ submitted job's outcome is unknown; the jammed sheet was discarded.
   now sliced and checks cancellation). The existing partial-send no-retry,
   cancel-during-send and cancel-while-stalled tests stay.
 - `passthru`: a new bare HTTP fake receives the Print-Job body and drops
-  the link before replying. The job is not retried and reports "document
-  sent but no IPP response; check the printout (not retried)". Pass-through
+  the link before replying. The job reports uncertain delivery and tells
+  the user to check the printout. Pass-through
   retry waits now take a cancel callback (`brj_passthru_cfg_t.canceled`),
   sleep in slices, and return as a cancel; `driver.c` passes
   `job_canceled`.
@@ -251,7 +259,13 @@ submitted job's outcome is unknown; the jammed sheet was discarded.
 - `meson test -C build net status hbp_job passthru service-smoke`: **5/5
   passed** (service-smoke 134 s).
 
-### Live paper-out recovery: PASS
+The review follow-up added two transport regressions. With a print body
+accepted and no IPP reply, local cancellation ends the wait, preserves the
+uncertain-delivery error, and removes the spool. When the raw connection
+stays open after the last write, the bounded close wait reports unconfirmed
+delivery and removes the spool. Each test observes only one connection.
+
+### Live paper-out recovery: PASS for job 21
 
 Job 21 was submitted native with the paper tray removed (no sheet moving
 when the tray was touched). The service stayed in `processing` and did not
@@ -259,6 +273,9 @@ report completion. The tray was reinserted and Start pressed when the LCD
 prompted; the job then completed exactly once
 (`job-impressions-completed=1`), printed one clean sheet, and the device
 returned to `idle` with only low-ink reasons. No automatic resubmission.
+The live run covers this job's resume sequence. The raw protocol can hand
+off a buffered job before the device prints it, and the close wait
+described above cannot establish that paper moved.
 
 ### Live jam (observed during the colour retest)
 
@@ -348,8 +365,8 @@ before retrying. This is recorded in `docs/protocol/scan.md` §7.
   The client-specific behaviour recorded in Phase 4 is unchanged:
   Simple Scan waits in `sane_read` and cancels only after its current
   page, while `scanimage`/sane-airscan retries a busy POST until the
-  device is free. The panel copy holds the scanner through the device
-  lock in all cases.
+  device is free. These observations come from the earlier client tests.
+  A panel copy can occupy the hardware independently of the service lock.
 
 ## Task 5 — media checks and usage guide (2026-12-07)
 
@@ -446,14 +463,21 @@ window opened without the attachment. Re-run when a handler that accepts
   `b7e7645`: **31/31 suites passed**, 0 failed (`hbp-encoder` 295 s,
   `service-smoke` 144 s, `buttons-service` 130 s). The same suite passed
   at `faeb725` before the fix.
+- The review follow-up also passed **31/31 suites** with 0 failures.
+  A loopback printer that withheld its IPP reply received one request,
+  and the sender returned an unconfirmed outcome after 30.03 seconds
+  with an empty spool.
 - `git diff --check`: clean.
-- **Default decision: keep `printer`.** Native plain colour was accepted,
-  but Task 2's promotion conditions include the media checks and the
-  default-job regression; both are open. Native remains selectable per
-  job and as the saved default.
+- **Default decision: keep `printer`.** The smoke test checks the fresh
+  queue's advertised 600 dpi default, default pass-through routing for
+  fresh and Phase 1 state, explicit native routing, and the saved native
+  preference after restart. The live text and duplex regression and
+  media checks for default promotion remain open. Native remains
+  selectable per job and as the saved default.
 - **Phase 6 status: awaiting owner review of the deferrals.** The colour
   comparison is accepted, the recovery suites pass, and duplex with the
   fix is live-verified. The remaining live items are the mid-send
   cancel, panel-copy busy, native 4×6/DL prints, pass-through borderless
-  and media mapping, and Scan to E-mail. The loaded-ADF/panel File scan
-  is now PASS (2026-12-07).
+  and media mapping, and Scan to E-mail. The standby-print check and the
+  service's paper-empty and jam reason transitions also lack a live
+  record. The loaded-ADF/panel File scan is now PASS (2026-12-07).

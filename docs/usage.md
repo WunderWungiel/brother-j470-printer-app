@@ -175,10 +175,10 @@ in [`docs/protocol/hbp.md` §7.6](protocol/hbp.md#76-ink-limits-per-media);
 the numeric measurements are committed under `docs/calibration/` and the
 live verdict is in [`docs/acceptance/phase6.md`](acceptance/phase6.md).
 
-- **Scope.** Only plain colour (`stationery`, normal quality) uses the
-  measured table. HQ composite colour and plain mono keep the Phase 2
-  path. Other plain media reuse the same conversion under their own ink
-  limits; they were not separately measured.
+- **Scope.** The measurements and live comparison cover `stationery` at
+  normal quality. Other native plain-colour settings use the same table
+  with their media ink limits and quality scaling. HQ composite colour
+  and plain mono keep the Phase 2 path.
 - **Result.** The owner compared matched native and printer sheets. The
   first round was still too pale; after a contrast pre-compensation the
   second round was accepted as "much closer … still slightly less vivid
@@ -238,14 +238,17 @@ brother-j470`) and the printout before sending a replacement.
 - **Network outage before the device accepts the job.** Native jobs retry
   the connection (three attempts); pass-through retries a known refusal.
   Nothing has printed, so the retry is safe.
-- **Connection lost after the document was sent, or no IPP reply.** The
-  job log reports that the document was sent but the outcome is unknown.
-  The job is not retried. Look for a partial or complete printout before
-  resubmitting.
-- **Paper out.** The native job waits in `processing` (up to the
-  30-minute I/O timeout) and resumes exactly once after paper is loaded
-  and Start is pressed. It is not resubmitted. If the device stays busy
-  after a long wait, clear the state at the panel and send a fresh job.
+- **Connection lost during submission, or no IPP reply.** The job log
+  reports an uncertain outcome. Pass-through I/O has a 30-second stall
+  timeout and responds to local cancellation. The printer may have
+  received part or all of the job. Check the panel and printout before
+  submitting a replacement.
+- **Paper out.** Load paper and follow the panel prompt. An active native
+  write can wait up to 30 minutes without progress. Once the service hands
+  off all bytes, it waits up to 10 seconds for the raw connection to close
+  cleanly. An open connection at that point is reported as unconfirmed.
+  Even a clean handoff can leave work queued at the printer. Check the
+  panel and any output before submitting a replacement.
 - **Paper jam.** Clear the jam at the panel. The service may already have
   logged the job as completed and will not resend it. Discard the jammed
   sheet and submit a new, approved job.
