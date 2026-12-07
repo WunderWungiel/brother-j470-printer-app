@@ -400,7 +400,7 @@ static bool sink_canceled(void *ctx) { return ctx && is_canceled(ctx); }
 
 typedef enum {
   SEND_OK, SEND_CANCELED, SEND_LOST, SEND_SPOOL,
-  SEND_UNCONFIRMED, // every byte written, then the device reset the link
+  SEND_UNCONFIRMED, // every byte written, but no clean peer close
 } send_result_t;
 
 // A failed write: cancelled while the device was stalled, or a lost link.
@@ -414,8 +414,7 @@ static long long mono_ms(void) {
   return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-// After everything is written: half-close and wait (bounded) for the device
-// to close its side, so a reset is reported instead of taken as success.
+// After everything is written, wait for a clean close from the device.
 static bool drain(sink_t *k) {
   if (shutdown(k->fd, SHUT_WR) != 0) {
     k->err = errno;
@@ -425,15 +424,23 @@ static bool drain(sink_t *k) {
   long long deadline = mono_ms() + max; // a chatty device can't hold us here
   uint8_t buf[512];
   for (;;) {
+    if (k->job && is_canceled(k->job)) {
+      k->err = ECANCELED;
+      return false;
+    }
     long long left = deadline - mono_ms();
-    if (left <= 0)
-      return true;
+    if (left <= 0) {
+      k->err = ETIMEDOUT;
+      return false;
+    }
     struct pollfd p = {k->fd, POLLIN, 0};
-    int r = poll(&p, 1, (int)left);
-    if (r < 0 && errno == EINTR)
+    int r = poll(&p, 1, left < 250 ? (int)left : 250);
+    if (r == 0 || (r < 0 && errno == EINTR))
       continue;
-    if (r <= 0)
-      return true; // still open: the device has the data
+    if (r < 0) {
+      k->err = errno;
+      return false;
+    }
     ssize_t n = recv(k->fd, buf, sizeof buf, 0);
     if (n == 0)
       return true;
@@ -540,8 +547,8 @@ static void report_send(send_result_t r, const sink_t *k, char *errbuf,
              k->sent, strerror(k->err));
   else if (r == SEND_UNCONFIRMED)
     snprintf(errbuf, errlen,
-             "all %zu bytes were sent, but the printer reset the connection "
-             "before confirming; check the printout (not retried): %s",
+             "all %zu bytes were written, but delivery is unconfirmed; "
+             "check the printout (not retried): %s",
              k->sent, strerror(k->err));
 }
 

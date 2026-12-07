@@ -512,6 +512,31 @@ TEST(hbp_stalled_send_resumes) {
   rm_dir(spool);
 }
 
+TEST(hbp_open_socket_leaves_submission_unconfirmed) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  listener_t l;
+  listener_start(&l, 0);
+  atomic_store(&l.stall, true);
+  brj_hbp_cfg_t c = cfg_for(spool, l.port);
+  c.io_timeout_ms = 250;
+  brj_hbp_settings_t s = settings(NULL);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  ASSERT_TRUE(j);
+  ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
+  char err[256] = "";
+  bool ok = brj_hbp_finish(j, err, sizeof err);
+  listener_stop(&l);
+  free(l.d);
+  int remaining = count_entries(spool);
+  rm_dir(spool);
+
+  ASSERT_TRUE(!ok);
+  ASSERT_TRUE(strstr(err, "check the printout") != NULL);
+  ASSERT_EQ_INT(atomic_load(&l.connections), 1);
+  ASSERT_EQ_INT(remaining, 0);
+}
+
 TEST(hbp_no_retry_after_partial_send) {
   char spool[512];
   make_tmpdir(spool, sizeof spool);
