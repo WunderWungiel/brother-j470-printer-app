@@ -122,6 +122,7 @@ typedef struct {
   pthread_t th;
   atomic_int connections;
   long body_bytes;
+  int reply_delay_ms;
 } fake_http_t;
 
 static void *fake_http_main(void *arg) {
@@ -156,14 +157,16 @@ static void *fake_http_main(void *arg) {
     got += r;
   }
   f->body_bytes = got;
+  sleep_ms(f->reply_delay_ms);
   struct linger lg = {1, 0}; // reset instead of a clean half-close
   setsockopt(c, SOL_SOCKET, SO_LINGER, &lg, sizeof lg);
   close(c);
   return NULL;
 }
 
-static bool fake_http_start(fake_http_t *f) {
+static bool fake_http_start(fake_http_t *f, int reply_delay_ms) {
   memset(f, 0, sizeof *f);
+  f->reply_delay_ms = reply_delay_ms;
   f->lfd = socket(AF_INET, SOCK_STREAM, 0);
   struct sockaddr_in a = {.sin_family = AF_INET,
                           .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
@@ -536,7 +539,7 @@ TEST(passthru_lost_response_after_body) {
   char spool[512];
   make_tmpdir(spool, sizeof spool);
   fake_http_t f;
-  ASSERT_TRUE(fake_http_start(&f));
+  ASSERT_TRUE(fake_http_start(&f, 0));
   brj_passthru_cfg_t cfg = {.host = "127.0.0.1", .port = f.port,
                             .resource = "/ipp/print", .spool_dir = spool,
                             .max_attempts = 3, .retry_delay_ms = 0};
@@ -558,6 +561,36 @@ TEST(passthru_lost_response_after_body) {
   ASSERT_TRUE(strstr(err, "check the printout") != NULL);
   ASSERT_EQ_INT(count_entries(spool), 0);
   rm_rf(spool);
+}
+
+TEST(passthru_cancel_while_awaiting_reply) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  fake_http_t f;
+  ASSERT_TRUE(fake_http_start(&f, 1800));
+  long long cancel_at = now_ms() + 400;
+  brj_passthru_cfg_t cfg = {.host = "127.0.0.1", .port = f.port,
+                            .resource = "/ipp/print", .spool_dir = spool,
+                            .max_attempts = 3, .canceled = cancel_after_deadline,
+                            .cancel_ctx = &cancel_at};
+  brj_passthru_job_t job = default_job("one-sided");
+  brj_passthru_t *p = brj_passthru_begin(&cfg, &job);
+  ASSERT_TRUE(p);
+  ASSERT_TRUE(write_small_page(p, "one-sided", 1));
+  char err[256] = "";
+  long long start = now_ms();
+  bool ok = brj_passthru_finish(p, err, sizeof err);
+  long long elapsed = now_ms() - start;
+  fake_http_stop(&f);
+  int remaining = count_entries(spool);
+  rm_rf(spool);
+
+  ASSERT_TRUE(!ok);
+  ASSERT_TRUE(elapsed < 1200);
+  ASSERT_TRUE(strstr(err, "check the printout") != NULL);
+  ASSERT_TRUE(f.body_bytes > 0);
+  ASSERT_EQ_INT(atomic_load(&f.connections), 1);
+  ASSERT_EQ_INT(remaining, 0);
 }
 
 TEST(passthru_cancel_during_retry_wait) {

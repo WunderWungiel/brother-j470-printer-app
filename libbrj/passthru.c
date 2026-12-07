@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #define BRJ_CONNECT_TIMEOUT_MS 30000
+#define BRJ_IPP_IO_TIMEOUT_MS 30000
 
 struct brj_passthru_s {
   // Copies of the configuration and job attributes.
@@ -98,6 +99,28 @@ static void sleep_ms(int ms) {
 
 static bool is_canceled(const brj_passthru_t *p) {
   return p->canceled && p->canceled(p->cancel_ctx);
+}
+
+static long long mono_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+typedef struct {
+  brj_passthru_t *job;
+  long long deadline;
+  int error;
+} io_wait_t;
+
+static int continue_io(http_t *http, void *ctx) {
+  (void)http;
+  io_wait_t *wait = ctx;
+  if (is_canceled(wait->job))
+    wait->error = ECANCELED;
+  else if (mono_ms() >= wait->deadline)
+    wait->error = ETIMEDOUT;
+  return wait->error == 0;
 }
 
 // Retry waits must not outlive a cancel; slice the sleep and check.
@@ -346,19 +369,22 @@ static send_result_t send_once(brj_passthru_t *p, off_t size, char *err,
     return SEND_RETRY;
   }
 
+  io_wait_t wait = {p, mono_ms() + BRJ_IPP_IO_TIMEOUT_MS, 0};
+  httpSetTimeout(http, 0.25, continue_io, &wait);
   ipp_t *req = build_request(p);
   // The HTTP length covers the IPP request as well as the document.
   http_status_t hs = cupsSendRequest(http, req, p->resource,
                                      ippLength(req) + (size_t)size);
   ippDelete(req);
   if (hs != HTTP_STATUS_CONTINUE) {
-    snprintf(err, errlen, "%s:%d refused the request: %s", p->host, p->port,
-             httpStatus(hs));
+    snprintf(err, errlen, "%s:%d did not start receiving the document: %s",
+             p->host, p->port, wait.error ? strerror(wait.error) : httpStatus(hs));
     httpClose(http);
     return SEND_RETRY;
   }
 
   unsigned char chunk[65536];
+  size_t written = 0;
   bool sent = lseek(p->fd, 0, SEEK_SET) == 0;
   while (sent && hs == HTTP_STATUS_CONTINUE) {
     ssize_t n = read(p->fd, chunk, sizeof(chunk));
@@ -370,7 +396,12 @@ static send_result_t send_once(brj_passthru_t *p, off_t size, char *err,
     }
     if (n == 0)
       break;
+    wait.deadline = mono_ms() + BRJ_IPP_IO_TIMEOUT_MS;
+    if (!continue_io(http, &wait))
+      break;
     hs = cupsWriteRequestData(http, (const char *)chunk, (size_t)n);
+    if (hs == HTTP_STATUS_CONTINUE)
+      written += (size_t)n;
   }
   if (!sent) {
     snprintf(err, errlen, "cannot read the spool file: %s", strerror(errno));
@@ -378,18 +409,23 @@ static send_result_t send_once(brj_passthru_t *p, off_t size, char *err,
     return SEND_FATAL;
   }
 
-  ipp_t *resp = cupsGetResponse(http, p->resource);
+  wait.deadline = mono_ms() + BRJ_IPP_IO_TIMEOUT_MS;
+  ipp_t *resp = wait.error ? NULL : cupsGetResponse(http, p->resource);
   ipp_status_t st = cupsLastError();
-  httpClose(http);
   if (!resp) {
     // The document may have arrived and printed; never resend it.
+    const char *detail = wait.error ? strerror(wait.error) : cupsLastErrorString();
     snprintf(err, errlen,
-             "document sent but no IPP response; check the printout "
+             "%s; delivery is unconfirmed, check the printout "
              "(not retried): %s",
-             cupsLastErrorString());
+             written == (size_t)size ? "document sent without an IPP response" :
+                                      "document transfer interrupted",
+             detail && *detail ? detail : "no response from printer");
+    httpClose(http);
     return SEND_FATAL;
   }
   ippDelete(resp);
+  httpClose(http);
   if (st <= IPP_STATUS_OK_EVENTS_COMPLETE)
     return SEND_OK;
   snprintf(err, errlen, "%s (%s)", ippErrorString(st), cupsLastErrorString());
@@ -439,7 +475,7 @@ bool brj_passthru_finish(brj_passthru_t *p, char *errbuf, size_t errlen) {
       break;
     }
     if (r == SEND_FATAL) {
-      snprintf(errbuf, errlen, "printer did not accept the job: %s", err);
+      snprintf(errbuf, errlen, "pass-through job failed: %s", err);
       break;
     }
     if (attempt < p->max_attempts && sleep_cancelable(p, p->retry_delay_ms)) {
