@@ -42,6 +42,7 @@ class ButtonService(Service):
             self.snmp_port = snmp.getsockname()[1]
 
     def start_skey(self, *, silent=False):
+        stop(self.skey)
         args = [sys.executable, "-IB", os.environ["BRJ_SKEY_FAKE"],
                 "--snmp-port", str(self.snmp_port), "--log", str(self.reg_log)]
         if silent:
@@ -253,6 +254,38 @@ class FakeDeviceTest(unittest.TestCase):
         self.start(silent=True, registered=False)
         # Production waits 3 seconds per attempt for up to 3 attempts.
         wait_for(lambda: b"No reply" in self.s.page()[2], 12)
+
+    def test_registrar_recovers_after_no_reply(self):
+        self.start(silent=True, registered=False, BRJ_BUTTON_REGISTER_S="1")
+        wait_for(lambda: b"No reply" in self.s.page()[2], 12)
+        # The device starts answering; the next retry registers without a
+        # service restart and a press then saves one clean scan.
+        self.s.start_skey()
+        wait_for(lambda: b"Registered" in self.s.page()[2], 15)
+        self.s.press("FILE")
+        page, = self.saved("file")
+        self.assertTrue(page.read_bytes().startswith(b"\xff\xd8"))
+
+    def test_adf_drop_mid_next_page_saves_complete_page_only(self):
+        self.start("--adf", "2", "--rows", "20", "--drop-after-rows", "21")
+        status, _, page = self.s.post({
+            "enabled": "yes",
+            "email_command": 'printf "%s\\n" "$@" > files.tmp && mv files.tmp files.txt',
+        })
+        self.assertEqual(status, 200, page)
+        self.s.press("EMAIL")
+        saved, = wait_for(lambda: self.pages("email", 1), 15)
+        wait_for(lambda: "Button email: " in self.s.log.read_text()
+                 and "(1 page(s) saved)" in self.s.log.read_text(), 5)
+        # The post-scan command belongs to the whole batch and must not run.
+        self.assertFalse((self.s.scans / "files.txt").exists())
+        staging = self.s.scans / ".brother-j470-staging"
+        self.assertEqual(list(staging.iterdir()), [])
+        # The failed press released the device lock; a fresh press still works.
+        self.s.start_fake("--adf", "1", "--rows", "20")
+        self.s.press("FILE")
+        again, = self.saved("file")
+        self.assertTrue(again.read_bytes().startswith(b"\xff\xd8"))
 
     def test_port_in_use(self):
         with socket.socket(type=socket.SOCK_DGRAM) as occupied:

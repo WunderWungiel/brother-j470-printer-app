@@ -272,3 +272,76 @@ The owner deferred the live cancel test for the next session: a truncated
 HBP stream can leave the device waiting and may need a power cycle. The
 fake tests cover cancel during send, during a stall and during the retry
 wait; the live panel behaviour and follow-up job still need a check.
+
+## Task 4 — scanner and button recovery (2026-12-07)
+
+### Offline recovery tests
+
+The scan core already had the synthetic cases this task asks for:
+`scan_adf_empty_fails` (empty feeder), `scan_stall_times_out` (no data
+within the data timeout), `scan_drop_mid_page_keeps_earlier` (connection
+lost after one complete page) and `scan_device_status_byte` (an unknown
+status byte is reported by value). The CLI test
+`test_drop_leaves_no_partial_file` likewise keeps the complete first page
+and leaves no partial output. These tests were re-run, not rewritten.
+
+New end-to-end cases against `fake54921.py`:
+
+- `escl-service` / `test_feeder_drop_mid_next_page_keeps_complete_page`:
+  the fake sends one complete ADF page, drops mid-next-page, then accepts
+  a fresh scan. The queued page is served (200) before the failed job
+  ends (500). No page file or `.part` file remains in the spool, the
+  status reads `Down` after the drop, and a fresh eSCL job on the same
+  service succeeds without a restart; the status is no longer `Down`.
+- `escl-service` / `test_feeder_empty` (extended): an empty feeder
+  returns 409 `ScannerAdfEmpty` and creates no job. Reloading the fake
+  feeder and submitting again returns 201, serves the page, and reports
+  `ScannerAdfLoaded` without restarting the service.
+- `buttons-service` / `test_adf_drop_mid_next_page_saves_complete_page_only`:
+  an EMAIL press over the same drop saves only the complete page, logs
+  the failure with `(1 page(s) saved)`, and does not run the per-batch
+  post-scan command. The staging directory is left empty. A later FILE
+  press scans normally, so the device lock was released.
+- `buttons-service` / `test_registrar_recovers_after_no_reply`: the SNMP
+  fake starts silent, `/buttons` shows `No reply`, the fake is restarted,
+  the page reports `Registered` on the next retry, and a FILE press saves
+  one clean scan. The unit test `ignores_reply_with_wrong_request_id`
+  already covers the same recovery in the registrar state machine.
+
+The eSCL and registrar unit suites already cover the remaining state
+checks: `aborted_after_pages_gives_500` (queued page then aborted job),
+`status_probe_busy_and_down` (busy, down and idle/loaded refresh on
+recovery), and `status_probe_cached`. No production gap was found, so no
+runtime code changed in this task.
+
+`meson test -C build scan scan-cli escl_core escl-service buttons
+button_action buttons-service --print-errorlogs`: **7/7 suites passed**
+(`scan-cli` 7 s, `escl-service` 37 s, `buttons-service` 130 s).
+
+### Scan jam and cover errors
+
+No device status byte for a scan jam or an opened cover has been observed,
+live or in the Phase 3/4 captures. Phase 6 therefore did not invent a
+specific code or retry. An unknown byte is surfaced as
+`device reported status 0xNN`, an I/O loss as `connection lost` (or the
+more specific "the scanner closed the connection"), and a silent device
+as a timeout. A scan is never restarted automatically because it may
+already have moved paper or emitted a page; the panel must be checked
+before retrying. This is recorded in `docs/protocol/scan.md` §7.
+
+### Live checks
+
+- Empty ADF on the current build: **PASS** (2026-12-07).
+  `build/brj scan --host BRW2C337A54A224.local --source adf --mode gray
+  --resolution 300 -o empty.pgm` failed with `document feeder empty: the
+  document feeder is empty`, exit 1, and wrote no file. The device stayed
+  idle.
+- Empty-then-loaded ADF in eSCL, and a panel File scan: **deferred**
+  (owner must load the feeder and press the panel). The synthetic
+  `test_feeder_empty` reload case stands in until then.
+- Panel-copy busy case: **deferred**; the plan requires the owner for it.
+  The client-specific behaviour recorded in Phase 4 is unchanged:
+  Simple Scan waits in `sane_read` and cancels only after its current
+  page, while `scanimage`/sane-airscan retries a busy POST until the
+  device is free. The panel copy holds the scanner through the device
+  lock in all cases.

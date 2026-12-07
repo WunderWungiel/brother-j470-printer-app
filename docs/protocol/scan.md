@@ -342,9 +342,16 @@ last about 30 s after that.
 | scanimage | "Document feeder out of documents" | local brscan4 status after the last ADF page; nothing on the wire |
 
 The live run (§6) saw no status byte beyond these, and neither did Phase 4's eSCL
-acceptance run (`docs/acceptance/phase4.md`, 2026-12-06). Not yet observed: a
-cover opened mid-scan, a paper jam and a non-zero lease status (Phase 6
-error handling); capture them with `tools/rig/scan/capture.sh <case> …`.
+acceptance run (`docs/acceptance/phase4.md`, 2026-12-06) or Phase 6's recovery
+checks (2026-12-07). Not yet observed: a cover opened mid-scan, a paper jam and
+a non-zero lease status; capture them with
+`tools/rig/scan/capture.sh <case> …`.
+
+Until such a code is captured, the service names an unknown byte by value
+(`device reported status 0xNN`), reports a lost connection as `connection lost`
+(or the more specific "the scanner closed the connection") and silence as a
+timeout. A scan that may have moved paper or emitted a page is never restarted
+automatically; check the panel for a jam or open cover before retrying.
 
 ## 8. Tooling
 

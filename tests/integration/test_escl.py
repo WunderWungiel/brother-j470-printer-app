@@ -187,6 +187,34 @@ class EsclServiceTest(unittest.TestCase):
         self.start()
         self.assertEqual(self.post("Feeder")[0], 409)
         self.assertIn(b"ScannerAdfEmpty", self.s.request("GET", STATUS)[2])
+        # The refused request leaves no job behind, and reloading the feeder
+        # needs no service restart.
+        self.assertEqual(list(self.s.spool.iterdir()), [])
+        self.s.start_fake("--adf", "1", "--rows", "20")
+        job = self.start_job("Feeder")
+        status, _, body = self.next_document(job)
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith(PNG))
+        self.assertEqual(self.next_document(job)[0], 404)
+        self.assertIn(b"ScannerAdfLoaded", self.s.request("GET", STATUS)[2])
+
+    def test_feeder_drop_mid_next_page_keeps_complete_page(self):
+        self.start("--adf", "2", "--rows", "20", "--drop-after-rows", "21")
+        job = self.start_job("Feeder")
+        status, _, body = self.next_document(job)
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith(PNG))
+        # The second page never completed: the job aborts after the queued one.
+        self.assertEqual(self.next_document(job)[0], 500)
+        self.assertEqual(list(self.s.spool.glob("*/*.png")), [])
+        self.assertFalse(list(self.s.spool.rglob("*.part")))
+        self.assertIn(b"<pwg:State>Down</pwg:State>", self.s.request("GET", STATUS)[2])
+        # The fake still accepts a fresh scan; the failed job released its lock.
+        self.s.start_fake("--adf", "1", "--rows", "20")
+        job = self.start_job("Feeder")
+        self.assertEqual(self.next_document(job)[0], 200)
+        self.assertEqual(self.next_document(job)[0], 404)
+        self.assertNotIn(b"<pwg:State>Down</pwg:State>", self.s.request("GET", STATUS)[2])
 
     def test_busy(self):
         self.start("--busy")
