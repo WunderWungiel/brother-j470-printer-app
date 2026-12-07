@@ -134,6 +134,8 @@ grep 'document-format-supported' <<<"$ATTRS" | grep -q 'image/pwg-raster' ||
 # every CUPS job would print grey. The device itself defaults to color.
 grep -q 'print-color-mode-default (keyword) = color$' <<<"$ATTRS" ||
   fail "print-color-mode-default is not 'color' (CUPS would default to Gray)"
+grep -q 'printer-resolution-default (resolution) = 600dpi$' <<<"$ATTRS" ||
+  fail "fresh queue does not advertise a 600 dpi default"
 
 # Borderless is offered (libbrj downgrades sizes that can't do it).
 grep 'media-col-database' <<<"$ATTRS" |
@@ -198,15 +200,21 @@ TEST
     fail "Set-Printer-Attributes brother-rendering-default=$1 failed"
 }
 
-# 4. With brother-rendering=native (the default is printer, Phase 2 Task 9
-# exit criterion), a job goes to the raw port as HBP, not to the device's IPP.
-set_rendering native
+# 4. A fresh queue sends the default job through IPP.
 "$MKPWG" "$TMP/page.pwg"
+ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
+  fail "fresh default Print-Job failed"
+wait_for 20 has_outputs 1 || fail "fresh default job did not reach the IPP fake"
+wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the fresh default job"
+(( $(num_raw) == 0 )) || fail "fresh default job reached the fake 9100"
+
+# Switching the default to native routes jobs to the raw port.
+set_rendering native
 ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
   fail "Print-Job to the service failed"
 wait_for 20 has_raw 1 || fail "no HBP job reached the fake 9100 within 20 s"
 check_hbp "$TMP/raw-out/job-2.hbp" 1
-(($(num_output) == 0)) || fail "the native job also reached the IPP fake"
+(($(num_output) == 1)) || fail "the native job also reached the IPP fake"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the native job"
 
 # 5. PAPPL does not repeat PWG raster pages per copy; the HBP job must.
@@ -224,7 +232,7 @@ wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the copies jo
 set_rendering printer
 ipptool -q -f "$TMP/two.pwg" -d filetype=image/pwg-raster "$URI" "$TMP/copies2.test" ||
   fail "pass-through Print-Job to the service failed"
-wait_for 20 has_outputs 1 || fail "pass-through job did not reach the IPP fake within 20 s"
+wait_for 20 has_outputs 2 || fail "pass-through job did not reach the IPP fake within 20 s"
 grep -q '^ *copies (integer) 2$' "$TMP/fake.log" ||
   fail "copies=2 was not passed to the device"
 (($(num_raw) == 2)) || fail "the pass-through job also reached the fake 9100"
@@ -233,7 +241,7 @@ wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the pass-thro
 "$MKPWG" "$TMP/page600.pwg" 1 600
 ipptool -q -f "$TMP/page600.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
   fail "600 dpi pass-through Print-Job to the service failed"
-wait_for 20 has_outputs 2 || fail "600 dpi pass-through job did not reach the IPP fake within 20 s"
+wait_for 20 has_outputs 3 || fail "600 dpi pass-through job did not reach the IPP fake within 20 s"
 newest=$(ls -t "$TMP"/fake-out/* | head -n 1)
 # PWG header: HWResolution at byte 276 after the 4-byte sync word; width at 372.
 read -r xres yres width height < <(python3 -I -c '
@@ -255,7 +263,7 @@ sed -e "s/@HOST@/127.0.0.1/" -e "s/@PORT@/$FAKE_PORT/" \
 start_service "$TMP/state1" "$TMP/spool1"
 ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
   fail "Print-Job to the Phase 1 upgraded service failed"
-wait_for 20 has_outputs 3 || fail "upgraded Phase 1 install did not pass through within 20 s"
+wait_for 20 has_outputs 4 || fail "upgraded Phase 1 install did not pass through within 20 s"
 (($(num_raw) == 2)) || fail "the upgraded install's default job reached the fake 9100"
 wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the upgraded install's job"
 set_rendering native
@@ -263,7 +271,7 @@ ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test
   fail "native Print-Job to the Phase 1 upgraded service failed"
 wait_for 20 has_raw 3 || fail "upgraded Phase 1 install did not print natively within 20 s"
 check_hbp "$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)" 1
-(($(num_output) == 3)) || fail "the upgraded install's native job reached the IPP fake"
+(($(num_output) == 4)) || fail "the upgraded install's native job reached the IPP fake"
 wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the upgraded install's native job"
 
 # 7. The real device's mDNS name, when one is configured (warning only).
@@ -281,7 +289,9 @@ if command -v curl >/dev/null; then
   SCAN_PID=$!
   wait_for 5 grep -q '^listening ' "$TMP/scan.log" || fail "fake scanner did not come up"
   start_service "$TMP/state1" "$TMP/spool1"
-  set_rendering native
+  VATTRS=$(ipptool -tv "$URI" "$TMP/vendor.test")
+  grep -q 'brother-rendering-default (keyword) = native$' <<<"$VATTRS" ||
+    fail "saved native rendering preference did not survive service restart"
 
   cat >"$TMP/scan.xml" <<'XML'
 <scan:ScanSettings
