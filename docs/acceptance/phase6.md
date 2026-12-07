@@ -336,9 +336,14 @@ before retrying. This is recorded in `docs/protocol/scan.md` §7.
   --resolution 300 -o empty.pgm` failed with `document feeder empty: the
   document feeder is empty`, exit 1, and wrote no file. The device stayed
   idle.
-- Empty-then-loaded ADF in eSCL, and a panel File scan: **deferred**
-  (owner must load the feeder and press the panel). The synthetic
-  `test_feeder_empty` reload case stands in until then.
+- Empty-then-loaded ADF and a panel File scan: **PASS** (2026-12-07).
+  With the feeder empty, the direct scan above failed cleanly and wrote
+  no file. The owner then loaded one page and pressed Scan → to PC →
+  File → wunderpc → Start. The service logged `Button file pressed`, then
+  `Button file: 1 page(s) saved`; it wrote one 2480×3536, 300 dpi JPEG
+  (`~/Pictures/Scans/file-2026-12-07-165628-1.jpg`). The eSCL
+  loaded/empty status transition on reload is covered synthetically by
+  `test_feeder_empty`.
 - Panel-copy busy case: **deferred**; the plan requires the owner for it.
   The client-specific behaviour recorded in Phase 4 is unchanged:
   Simple Scan waits in `sane_read` and cancels only after its current
@@ -437,16 +442,18 @@ window opened without the attachment. Re-run when a handler that accepts
 
 ### Closing checks
 
-- `meson test -C build --print-errorlogs` at `faeb725` plus these docs:
-  **31/31 suites passed**, 0 failed (`hbp-encoder` 300 s,
-  `service-smoke` 135 s, `buttons-service` 130 s).
+- `meson test -C build --print-errorlogs` after the duplex fix at
+  `b7e7645`: **31/31 suites passed**, 0 failed (`hbp-encoder` 295 s,
+  `service-smoke` 144 s, `buttons-service` 130 s). The same suite passed
+  at `faeb725` before the fix.
 - `git diff --check`: clean.
 - **Default decision: keep `printer`.** Native plain colour was accepted,
   but Task 2's promotion conditions include the media checks and the
   default-job regression; both are open. Native remains selectable per
   job and as the saved default.
 - **Phase 6 status: awaiting owner review of the deferrals.** The colour
-  comparison is accepted, the recovery suites pass, and the remaining
-  live items are the mid-send cancel, loaded-ADF/panel File scan,
-  panel-copy busy, native 4×6/DL prints, pass-through borderless/duplex
-  and Scan to E-mail.
+  comparison is accepted, the recovery suites pass, and duplex with the
+  fix is live-verified. The remaining live items are the mid-send
+  cancel, panel-copy busy, native 4×6/DL prints, pass-through borderless
+  and media mapping, and Scan to E-mail. The loaded-ADF/panel File scan
+  is now PASS (2026-12-07).
