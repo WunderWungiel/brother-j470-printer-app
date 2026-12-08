@@ -67,9 +67,16 @@ The review statically extracted the local, gitignored `original/MFC-J470DW-inst-
 
 ## Task 0 — Establish a fresh baseline
 
-- [ ] Create an isolated worktree or use the clean checkout provided by the owner. Use a fresh ignored build directory such as `build/review-followup`. Record the checkout revision and dependency versions. The hosting sandbox may need permission for local test sockets and PAM. Keep build and test outputs in writable locations.
-- [ ] Run `meson setup build/review-followup`, then `meson test -C build/review-followup --print-errorlogs`. Inspect the logs for optional skips. Check Ghostscript, CUPS `ipptool`, `curl`, `scanimage` with sane-airscan, and the private fixture directories as relevant. Avoid treating absent tools or fixtures as a code failure or counting skipped checks as a pass.
-- [ ] Retain the old specs, plans, and acceptance records through the implementation tasks. Commit or hand off independently testable changes in small groups according to the new session’s Git permissions. Keep retirement of historical documents in its own final change.
+- [x] Create an isolated worktree or use the clean checkout provided by the owner. Use a fresh ignored build directory such as `build/review-followup`. Record the checkout revision and dependency versions. The hosting sandbox may need permission for local test sockets and PAM. Keep build and test outputs in writable locations.
+- [x] Run `meson setup build/review-followup`, then `meson test -C build/review-followup --print-errorlogs`. Inspect the logs for optional skips. Check Ghostscript, CUPS `ipptool`, `curl`, `scanimage` with sane-airscan, and the private fixture directories as relevant. Avoid treating absent tools or fixtures as a code failure or counting skipped checks as a pass.
+- [x] Retain the old specs, plans, and acceptance records through the implementation tasks. Commit or hand off independently testable changes in small groups according to the new session’s Git permissions. Keep retirement of historical documents in its own final change.
+
+**2026-12-08 baseline** — Clean `main` at `5e2dceb05d1d81b09c48481cdb71c325bd9ef2d2`, whose only change from the audited commit was this plan. Used `build/review-followup-task0` for a fresh build because `build/review-followup` already existed. Ran `meson setup build/review-followup-task0` and `CCACHE_DISABLE=1 meson test -C build/review-followup-task0 --print-errorlogs`. The sandbox blocked writes to the default ccache location. The authorized test run used local sockets and PAM with ccache disabled.
+
+- **Meson** — 31 suites passed, zero failures or skips reported. The HBP encoder ran 10 cases in 278.58 s. HBP compression re-encoded 1,211,159 rows from 118 captures. Five scan capture replay cases, `test_scanimage_airscan`, both PAM authentication cases, and `service-smoke` passed. Full log at `build/review-followup-task0/meson-logs/testlog.txt`.
+- **Additional checks** — `test_hbpdump.py` (19), `test_scandump.py` (20), and `test_skey_probe.py` (9) passed with no skips. Regeneration in the build directory produced a byte-identical `libbrj/color_calibration.h`. The private HBP, scan, scan-key, and Brother package fixture directories were present.
+- **Build host** — x86-64 Linux, GCC 16.2.1, binutils 2.47, Meson 1.12.1, Ninja 1.13.2.git.kitware.jobserver-pipe-1, pkg-config 3.0.11, Python 3.14.10. CUPS 2.4.20, libjpeg 3.2.1, libpng 1.6.59, libxml2 2.15.4, PAPPL 1.4.13, PAM 1.7.3, Avahi 0.9-rc5, and POSIX threads.
+- **Test tools** — Ghostscript 10.08.0, CUPS `ipptool` 2.4.20, curl 8.23.0, `scanimage` 1.4.0, sane-airscan 0.99.38, and `djpeg`.
 
 ## Task 1 — Preserve existing HBP output on failure
 
