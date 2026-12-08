@@ -50,6 +50,7 @@ brother_j470 = executable('brother-j470',
   'src/escl_http.c',
   'src/escl_dnssd.c',
   'src/system.c',
+  'src/system_config.c',
   'src/buttons.c',
   'src/buttons_conf.c',
   'src/button_action.c',
@@ -114,6 +115,10 @@ test('webauth', executable('test_webauth', 'tests/test_webauth.c', 'src/webauth.
 test('devlock', executable('test_devlock', 'tests/test_devlock.c', 'src/devlock.c',
   include_directories: [test_inc, include_directories('src')],
   dependencies: threads_dep))
+
+test('system_config', executable('test_system_config', 'tests/test_system_config.c',
+  'src/system_config.c',
+  include_directories: [test_inc, include_directories('src')]))
 
 test('escl_core', executable('test_escl_core', 'tests/test_escl_core.c',
   'src/escl.c', 'src/devlock.c',

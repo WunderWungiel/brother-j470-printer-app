@@ -166,9 +166,13 @@ The review statically extracted the local, gitignored `original/MFC-J470DW-inst-
 
 **Interface** — `BRJ_ESCL_UNSERVED_TIMEOUT_MS` and `BRJ_ESCL_FINISHED_TTL_MS` accept decimal positive millisecond values through `INT_MAX`. Empty, invalid, nonpositive, or overflowing values fall back to 120,000 ms and 300,000 ms respectively. Ports retain their current 1–65,535 range.
 
-- [ ] Add focused parser tests covering 1, 65,535, 65,536, 120,000, 300,000, `INT_MAX`, overflow, empty, zero, negative, and trailing junk. Pin the two default values on invalid input. If the test needs a shared internal entry point, use a small `src/system_config.[ch]` parser module and a `system_config` Meson test. Avoid a test that sleeps for the long durations.
-- [ ] Use the duration parser at the two eSCL override call sites. Confirm future timestamp arithmetic is wide enough for all accepted values. Document both variable names, defaults, and milliseconds in `docs/usage.md`. Leave button intervals and listener ports on their existing contracts.
-- [ ] Verify with the parser suite and `meson test -C build/review-followup escl_core escl-service service-smoke --print-errorlogs`. Existing short test overrides must still work.
+- [x] Add focused parser tests covering 1, 65,535, 65,536, 120,000, 300,000, `INT_MAX`, overflow, empty, zero, negative, and trailing junk. Pin the two default values on invalid input. If the test needs a shared internal entry point, use a small `src/system_config.[ch]` parser module and a `system_config` Meson test. Avoid a test that sleeps for the long durations.
+- [x] Use the duration parser at the two eSCL override call sites. Confirm future timestamp arithmetic is wide enough for all accepted values. Document both variable names, defaults, and milliseconds in `docs/usage.md`. Leave button intervals and listener ports on their existing contracts.
+- [x] Verify with the parser suite and `meson test -C build/review-followup escl_core escl-service service-smoke --print-errorlogs`. Existing short test overrides must still work.
+
+**2026-12-08 verification** — The parser tests using the original port parsing logic from `d6e78bb` rejected 65,536 and `INT_MAX`. See `build/review-followup-task6/task6-baseline.log`. Both expiry calculations already add the duration to a 64-bit monotonic timestamp. The parser passed all four cases under optimized UBSan, and `src/system.c` compiled at `-O2` with warnings as errors.
+
+- `CCACHE_DISABLE=1 meson test -C build/review-followup-task6 system_config escl_core escl-service service-smoke --print-errorlogs --logbase task6-verified` passed all four suites with authorized loopback access. All 23 eSCL service cases ran, including the abandoned-job test with 1,000 ms overrides and the sane-airscan test. See `build/review-followup-task6/meson-logs/task6-verified.txt`.
 
 ## Task 7 — Surface material print downgrades in the queue
 

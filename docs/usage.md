@@ -101,11 +101,16 @@ Set these with `systemctl --user edit brother-j470` (`[Service]`
 | `BRJ_LISTEN_PORT` | `8631` | port the service listens on |
 | `BRJ_ESCL_PORT` | `8632` | eSCL scanner port on localhost |
 | `BRJ_ESCL` | `on` | set to `off` to disable eSCL and its scanner advertisement |
+| `BRJ_ESCL_UNSERVED_TIMEOUT_MS` | `120000` | milliseconds a page can wait for retrieval before the service cancels a running scan |
+| `BRJ_ESCL_FINISHED_TTL_MS` | `300000` | milliseconds the service retains a finished scan job |
 | `BRJ_BUTTONS` | `on` | set to `off` to disable scan-button registration, the UDP listener and the `/buttons` page |
 | `BRJ_BUTTON_PORT` | `54925` | UDP port the printer sends scan-button events to |
 | `BRJ_AUTH_SERVICE` | `login` | PAM service that checks the `/buttons` login; `off` disables the login |
 | `BRJ_STATE_DIR` | see above | state directory |
 | `BRJ_SPOOL_DIR` | see above | spool directory |
+
+Both eSCL durations accept positive decimal millisecond values up to
+`2147483647` (`INT_MAX`). Unset, empty, or invalid values use the defaults.
 
 `BRJ_DEVICE_HOST`/`BRJ_DEVICE_IPP_PORT` only apply when the printer is
 first created; without `BRJ_DEVICE_HOST` the service refuses to start

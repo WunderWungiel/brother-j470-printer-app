@@ -561,4 +561,11 @@ static void escl_abandon_resolution(bool shutdown) {
 TEST(start_abandonment_releases_device_while_resolving) { escl_abandon_resolution(false); }
 TEST(shutdown_completes_while_resolving) { escl_abandon_resolution(true); }
 
+TEST(default_job_timeouts) {
+  brj_escl_cfg_t cfg;
+  brj_escl_cfg_default(&cfg);
+  ASSERT_EQ_INT(cfg.unserved_timeout_ms, 120000);
+  ASSERT_EQ_INT(cfg.finished_ttl_ms, 300000);
+}
+
 RUN_TESTS()

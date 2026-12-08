@@ -7,6 +7,7 @@
 #include "escl.h"
 #include "escl_dnssd.h"
 #include "escl_http.h"
+#include "system_config.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -198,8 +199,10 @@ static scan_service_t *start_scanner(pappl_system_t *system, const char *spool_d
   config.host_ctx = system;
   config.log = scan_log;
   config.log_ctx = system;
-  config.unserved_timeout_ms = env_int("BRJ_ESCL_UNSERVED_TIMEOUT_MS", config.unserved_timeout_ms);
-  config.finished_ttl_ms = env_int("BRJ_ESCL_FINISHED_TTL_MS", config.finished_ttl_ms);
+  config.unserved_timeout_ms =
+    brj_parse_duration_ms(getenv("BRJ_ESCL_UNSERVED_TIMEOUT_MS"), config.unserved_timeout_ms);
+  config.finished_ttl_ms =
+    brj_parse_duration_ms(getenv("BRJ_ESCL_FINISHED_TTL_MS"), config.finished_ttl_ms);
   scan->core = brj_escl_new(&config);
   const char *uuid = papplSystemGetUUID(system);
   char *caps = brj_escl_caps_xml(config.model, uuid, admin);
