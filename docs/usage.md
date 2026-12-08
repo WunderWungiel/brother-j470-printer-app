@@ -262,6 +262,20 @@ brother-j470`) and the printout before sending a replacement.
 A print job sent through `brother-j470` waits for a running desktop scan
 to finish.
 
+## Encoding HBP from the command line
+
+`brj hbp INPUT.pwg OUTPUT.hbp` encodes a PWG raster to a local HBP file.
+Use a new path or a writable regular file in a directory where you can
+create and rename files. The command rejects symbolic links and special
+files. It writes to a temporary file in the destination directory and
+publishes the result atomically after a successful encode and close.
+A failed conversion leaves the destination as it was.
+
+New files use mode `0644` subject to the process umask. Replacement
+preserves the regular file's ordinary permission bits. The new output has
+its own inode, so any other hard links still point to the old file.
+Ownership, ACLs, and extended attributes are outside this guarantee.
+
 ## Scanning from the command line
 
 `brj scan` talks to the scanner directly (TCP port 54921), with no Brother

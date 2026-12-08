@@ -156,6 +156,10 @@ test('buttons-service', python3,
 
 mkpwg = executable('mkpwg', 'tests/integration/mkpwg.c',
   dependencies: cups_dep)
+test('hbp-cli', python3,
+  args: ['-I', meson.project_source_root() / 'tests' / 'tools' / 'test_brj_hbp.py'],
+  env: {'BRJ': brj.full_path(), 'MKPWG': mkpwg.full_path()},
+  depends: [brj, mkpwg])
 test('service-smoke', find_program('tests/integration/service-smoke.sh'),
   args: [brother_j470, mkpwg],
   depends: [brother_j470, mkpwg],

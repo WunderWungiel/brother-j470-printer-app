@@ -5,7 +5,7 @@
 //   brj status [--host H]                            print device state and ink
 //   brj scan [--host H] [--port N] [options] -o OUT   scan to PNM, PNG or JPEG
 // H defaults to $BRJ_DEVICE_HOST.
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include "brj.h"
 
 #include <errno.h>
@@ -15,6 +15,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/random.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define IO_TIMEOUT_MS 60000
@@ -105,6 +107,100 @@ static bool set_option(const char *kv, brj_hbp_request_t *rq, int *copies) {
   return ok;
 }
 
+static const char *hbp_output_mode(int dirfd, const char *name, mode_t *mode) {
+  struct stat st;
+  if (fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+    if (S_ISLNK(st.st_mode))
+      return "output is a symbolic link";
+    if (!S_ISREG(st.st_mode))
+      return "output must be a regular file";
+    if (faccessat(dirfd, name, W_OK, AT_EACCESS | AT_SYMLINK_NOFOLLOW) != 0)
+      return strerror(errno);
+    *mode = st.st_mode & 0777;
+  } else {
+    if (errno != ENOENT)
+      return strerror(errno);
+    // This CLI runs in a single thread. Keep the staging file private and
+    // apply the requested creation mode after writing.
+    mode_t mask = umask(0);
+    umask(mask);
+    *mode = 0644 & ~mask;
+  }
+  return NULL;
+}
+
+#define HBP_STAGE_SIZE (sizeof(".brj-hbp-") + 16)
+
+static int open_hbp_staging(int dirfd, const char *name,
+                            char staging[HBP_STAGE_SIZE]) {
+  for (;;) {
+    unsigned long long nonce;
+    if (getentropy(&nonce, sizeof nonce) != 0)
+      return -1;
+    snprintf(staging, HBP_STAGE_SIZE, ".brj-hbp-%016llx", nonce);
+    if (strcmp(staging, name) == 0)
+      continue;
+    int fd = openat(dirfd, staging, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd >= 0 || errno != EEXIST)
+      return fd;
+  }
+}
+
+// Takes ownership of the job on every path.
+static bool publish_hbp(brj_hbp_job_t *j, const char *out, char *err, size_t errlen) {
+  const char *slash = strrchr(out, '/');
+  const char *name = slash ? slash + 1 : out;
+  char *dir = slash ? strndup(out, (size_t)(name - out)) : strdup(".");
+  bool ok = false;
+  int dirfd = -1;
+  char staging[HBP_STAGE_SIZE];
+  const char *problem = NULL;
+  if (!dir) {
+    problem = "out of memory";
+    goto done;
+  }
+  if (!*name) {
+    problem = "output must name a regular file";
+    goto done;
+  }
+  dirfd = open(dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+  if (dirfd < 0) {
+    problem = strerror(errno);
+    goto done;
+  }
+
+  mode_t mode;
+  problem = hbp_output_mode(dirfd, name, &mode);
+  if (problem)
+    goto done;
+  int fd = open_hbp_staging(dirfd, name, staging);
+  if (fd < 0) {
+    problem = strerror(errno);
+    goto done;
+  }
+  ok = brj_hbp_finish_to_fd(j, fd, err, errlen);
+  j = NULL;
+  if (ok && fchmod(fd, mode) != 0)
+    problem = strerror(errno);
+  if (close(fd) != 0 && ok && !problem)
+    problem = strerror(errno);
+  // renameat replaces the final directory entry without following it.
+  if (ok && !problem && renameat(dirfd, staging, dirfd, name) != 0)
+    problem = strerror(errno);
+  if (!ok || problem)
+    unlinkat(dirfd, staging, 0);
+
+done:
+  if (problem)
+    snprintf(err, errlen, "%s: %s", out, problem);
+  if (dirfd >= 0)
+    close(dirfd);
+  free(dir);
+  if (j)
+    brj_hbp_abort(j);
+  return ok && !problem;
+}
+
 static int cmd_hbp(int argc, char **argv) {
   const char *in = NULL, *out = NULL;
   brj_hbp_request_t rq = {.color = true, .quality = IPP_QUALITY_NORMAL};
@@ -126,7 +222,7 @@ static int cmd_hbp(int argc, char **argv) {
     return usage();
 
   brj_hbp_settings_t s;
-  char err[256];
+  char err[256] = {0};
   if (!brj_hbp_resolve(brj_model_j470dw(), &rq, &s, err, sizeof err)) {
     fprintf(stderr, "brj: %s\n", err);
     return 1;
@@ -187,32 +283,17 @@ static int cmd_hbp(int argc, char **argv) {
   cupsRasterClose(ras);
   close(ifd);
 
-  int ofd = -1;
-  if (ok) {
-    ofd = open(out, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (ofd < 0) {
-      snprintf(err, sizeof err, "%s: %s", out, strerror(errno));
-      ok = false;
-    }
-  }
   if (!ok) {
     // A libbrj error carries the reason; finish reports it and frees j.
-    char jerr[256];
-    if (!err[0] && !brj_hbp_finish_to_fd(j, -1, jerr, sizeof jerr))
-      snprintf(err, sizeof err, "%s", jerr);
-    else if (err[0])
+    if (err[0])
       brj_hbp_abort(j);
+    else
+      brj_hbp_finish_to_fd(j, -1, err, sizeof err);
     fprintf(stderr, "brj: %s\n", err[0] ? err : "encoding failed");
     return 1;
   }
-  ok = brj_hbp_finish_to_fd(j, ofd, err, sizeof err);
-  if (close(ofd) != 0 && ok) {
-    snprintf(err, sizeof err, "%s: %s", out, strerror(errno));
-    ok = false;
-  }
-  if (!ok) {
-    fprintf(stderr, "brj: %s\n", err);
-    unlink(out);
+  if (!publish_hbp(j, out, err, sizeof err)) {
+    fprintf(stderr, "brj: %s\n", err[0] ? err : "encoding failed");
     return 1;
   }
   return 0;
