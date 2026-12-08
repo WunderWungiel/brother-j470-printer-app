@@ -48,7 +48,7 @@ bool brj_scan_request_check(const brj_model_t *m, const brj_scan_request_t *rq, 
 
 typedef struct brj_scan_opts_s {
   int port;               // BRJ_SCAN_PORT
-  int connect_timeout_ms; // 5000
+  int connect_timeout_ms; // 5000 per connection, including resolution
   int reply_timeout_ms;   // 10000: greeting, Q, I, D replies
   int data_timeout_ms;    // 60000: silence between image bytes (ADF page changes)
   bool (*canceled)(void *ctx);

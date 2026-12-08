@@ -6,6 +6,7 @@
 #include <netdb.h>
 #include <poll.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +14,26 @@
 #include <time.h>
 #include <unistd.h>
 
-#define WAIT_SLICE_MS 250 // how often a blocked read or write checks for a cancel
+#define WAIT_SLICE_MS 250 // blocked I/O and IPP cancellation checks
+#define CONNECT_SLICE_MS 50
+#define RAW_ATTEMPT_LIMIT 8
+
+typedef struct {
+  int fd, error;
+  http_t *http;
+} connection_t;
+
+typedef struct {
+  pthread_mutex_t lock;
+  pthread_cond_t ready;
+  char *host;
+  int port, timeout_ms;
+  long long deadline_ms; // raw setup deadline, zero for IPP or nonpositive timeouts
+  bool ipp, done, abandoned;
+  connection_t result;
+} connect_attempt_t;
+
+static atomic_int raw_attempts;
 
 static long long now_ms(void) {
   struct timespec ts;
@@ -35,7 +55,43 @@ static int wait_fd(int fd, short events, long long deadline_ms) {
   }
 }
 
-static int connect_one(const struct addrinfo *ai, int timeout_ms) {
+// Only the worker touches a dial socket. It checks the attempt state between
+// waits so abandonment can close the socket without sharing its descriptor.
+static int raw_stop_locked(const connect_attempt_t *a) {
+  if (a->abandoned)
+    return ECANCELED;
+  if (a->deadline_ms && now_ms() >= a->deadline_ms)
+    return ETIMEDOUT;
+  return 0;
+}
+
+static int raw_stop(connect_attempt_t *a) {
+  if (!a)
+    return 0;
+  pthread_mutex_lock(&a->lock);
+  int error = raw_stop_locked(a);
+  pthread_mutex_unlock(&a->lock);
+  return error;
+}
+
+static int wait_connect(int fd, int timeout_ms, connect_attempt_t *a) {
+  long long deadline = a && a->deadline_ms ? a->deadline_ms : now_ms() + timeout_ms;
+  if (!a)
+    return wait_fd(fd, POLLOUT, deadline);
+  for (;;) {
+    int error = raw_stop(a);
+    if (error) {
+      errno = error;
+      return -1;
+    }
+    long long until = now_ms() + CONNECT_SLICE_MS;
+    int r = wait_fd(fd, POLLOUT, until < deadline ? until : deadline);
+    if (r != 0 || until >= deadline)
+      return r;
+  }
+}
+
+static int connect_one(const struct addrinfo *ai, int timeout_ms, connect_attempt_t *a) {
   int fd = socket(ai->ai_family, ai->ai_socktype | SOCK_CLOEXEC, ai->ai_protocol);
   if (fd < 0)
     return -1;
@@ -46,7 +102,7 @@ static int connect_one(const struct addrinfo *ai, int timeout_ms) {
     return fd;
   if (errno != EINPROGRESS)
     goto fail;
-  int r = wait_fd(fd, POLLOUT, now_ms() + timeout_ms);
+  int r = wait_connect(fd, timeout_ms, a);
   if (r == 0) {
     errno = ETIMEDOUT;
     goto fail;
@@ -67,9 +123,14 @@ fail:;
   return -1;
 }
 
-int brj_net_connect(const char *host, int port, int timeout_ms) {
+static int connect_raw(const char *host, int port, int timeout_ms, connect_attempt_t *a) {
   if (!host || port <= 0 || port > 65535) {
     errno = EINVAL;
+    return -1;
+  }
+  int err = raw_stop(a);
+  if (err) {
+    errno = err;
     return -1;
   }
   char svc[8];
@@ -82,9 +143,12 @@ int brj_net_connect(const char *host, int port, int timeout_ms) {
     errno = EHOSTUNREACH;
     return -1;
   }
-  int fd = -1, err = EHOSTUNREACH;
+  int fd = -1;
   for (const struct addrinfo *ai = res; ai && fd < 0; ai = ai->ai_next) {
-    fd = connect_one(ai, timeout_ms);
+    err = raw_stop(a);
+    if (err)
+      break;
+    fd = connect_one(ai, timeout_ms, a);
     if (fd < 0)
       err = errno;
   }
@@ -94,32 +158,16 @@ int brj_net_connect(const char *host, int port, int timeout_ms) {
   return fd;
 }
 
-typedef struct {
-  int fd, error;
-  http_t *http;
-} connection_t;
+int brj_net_connect(const char *host, int port, int timeout_ms) {
+  return connect_raw(host, port, timeout_ms, NULL);
+}
 
-typedef struct {
-  pthread_mutex_t lock;
-  pthread_cond_t ready;
-  char *host;
-  int port, timeout_ms;
-  bool ipp, done, abandoned;
-  connection_t result;
-} connect_attempt_t;
-
-static connection_t connect_to(const char *host, int port, int timeout_ms,
-                                bool ipp) {
-  connection_t c = {.fd = -1};
+static connection_t connect_ipp(const char *host, int port, int timeout_ms) {
   errno = 0;
-  if (ipp)
-    c.http = httpConnect2(host, port, NULL, AF_UNSPEC,
-                          HTTP_ENCRYPTION_IF_REQUESTED, 1, timeout_ms, NULL);
-  else
-    c.fd = brj_net_connect(host, port, timeout_ms);
-  if (c.fd < 0 && !c.http)
-    c.error = errno ? errno : EHOSTUNREACH;
-  return c;
+  http_t *http = httpConnect2(host, port, NULL, AF_UNSPEC,
+                              HTTP_ENCRYPTION_IF_REQUESTED, 1, timeout_ms, NULL);
+  return (connection_t){.fd = -1, .http = http,
+                        .error = http ? 0 : (errno ? errno : EHOSTUNREACH)};
 }
 
 static void connect_attempt_free(connect_attempt_t *a) {
@@ -129,34 +177,51 @@ static void connect_attempt_free(connect_attempt_t *a) {
   free(a);
 }
 
-static connection_t discard_connection(connection_t c) {
+static void discard_connection(connection_t c) {
   if (c.http)
     httpClose(c.http);
   if (c.fd >= 0)
     close(c.fd);
-  return (connection_t){.fd = -1, .error = ECANCELED};
 }
 
 static void *connect_worker(void *arg) {
   connect_attempt_t *a = arg;
-  connection_t c = connect_to(a->host, a->port, a->timeout_ms, a->ipp);
-  pthread_mutex_lock(&a->lock);
-  bool abandoned = a->abandoned;
-  if (!abandoned) {
-    a->result = c;
-    a->done = true;
-    pthread_cond_signal(&a->ready);
+  bool raw = !a->ipp;
+  connection_t c = {.fd = -1};
+  if (raw) {
+    c.fd = connect_raw(a->host, a->port, a->timeout_ms, a);
+    if (c.fd < 0)
+      c.error = errno;
+  } else {
+    c = connect_ipp(a->host, a->port, a->timeout_ms);
   }
-  pthread_mutex_unlock(&a->lock);
-  if (abandoned) {
+
+  pthread_mutex_lock(&a->lock);
+  if (a->abandoned) {
+    pthread_mutex_unlock(&a->lock);
     discard_connection(c);
     connect_attempt_free(a);
+    if (raw)
+      atomic_fetch_sub(&raw_attempts, 1);
+  } else {
+    // Publish only results that completed within the raw attempt budget.
+    int error = raw_stop_locked(a);
+    if (error) {
+      discard_connection(c);
+      c = (connection_t){.fd = -1, .error = error};
+    }
+    a->result = c;
+    a->done = true;
+    if (raw)
+      atomic_fetch_sub(&raw_attempts, 1);
+    pthread_cond_signal(&a->ready);
+    pthread_mutex_unlock(&a->lock);
   }
   return NULL;
 }
 
 static connect_attempt_t *start_connect(const char *host, int port, int timeout_ms,
-                                        bool ipp, int *error) {
+                                        bool ipp, long long deadline_ms, int *error) {
   connect_attempt_t *a = calloc(1, sizeof *a);
   *error = ENOMEM;
   if (!a)
@@ -167,6 +232,7 @@ static connect_attempt_t *start_connect(const char *host, int port, int timeout_
   a->port = port;
   a->timeout_ms = timeout_ms;
   a->ipp = ipp;
+  a->deadline_ms = deadline_ms;
   if ((*error = pthread_mutex_init(&a->lock, NULL)) != 0)
     goto free_attempt;
   pthread_condattr_t attr;
@@ -195,39 +261,64 @@ free_attempt:
 static connection_t connect_cancelable(const char *host, int port, int timeout_ms,
                                          bool ipp, bool (*canceled)(void *),
                                          void *ctx) {
-  if (!host)
+  if (!host || (!ipp && (port <= 0 || port > 65535)))
     return (connection_t){.fd = -1, .error = EINVAL};
-  if (!canceled)
-    return connect_to(host, port, timeout_ms, ipp);
-  if (canceled(ctx))
+  long long deadline = !ipp && timeout_ms > 0 ? now_ms() + timeout_ms : 0;
+  if (ipp && !canceled)
+    return connect_ipp(host, port, timeout_ms);
+  if (canceled && canceled(ctx))
     return (connection_t){.fd = -1, .error = ECANCELED};
 
-  // Neither getaddrinfo nor libcups accepts our cancellation callback.
-  // Keep the worker independent of the job and hand off only its result.
-  connection_t c = {.fd = -1};
-  connect_attempt_t *a = start_connect(host, port, timeout_ms, ipp, &c.error);
-  if (!a)
-    return c;
-  pthread_mutex_lock(&a->lock);
-  while (!a->done && !canceled(ctx)) {
-    struct timespec deadline;
-    clock_gettime(CLOCK_MONOTONIC, &deadline);
-    deadline.tv_nsec += WAIT_SLICE_MS * 1000000L;
-    if (deadline.tv_nsec >= 1000000000L) {
-      deadline.tv_sec++;
-      deadline.tv_nsec -= 1000000000L;
-    }
-    pthread_cond_timedwait(&a->ready, &a->lock, &deadline);
+  // Neither resolver accepts our cancellation callback. The worker keeps
+  // only private attempt state, and a raw slot covers its entire lifetime.
+  if (!ipp) {
+    int count = atomic_load(&raw_attempts);
+    do {
+      if (count >= RAW_ATTEMPT_LIMIT)
+        return (connection_t){.fd = -1, .error = EAGAIN};
+    } while (!atomic_compare_exchange_weak(&raw_attempts, &count, count + 1));
   }
-  if (!a->done) {
-    a->abandoned = true;
-    pthread_mutex_unlock(&a->lock);
-    return (connection_t){.fd = -1, .error = ECANCELED};
+  connection_t c = {.fd = -1};
+  connect_attempt_t *a = start_connect(host, port, timeout_ms, ipp, deadline, &c.error);
+  if (!a) {
+    if (!ipp)
+      atomic_fetch_sub(&raw_attempts, 1);
+    return c;
+  }
+
+  pthread_mutex_lock(&a->lock);
+  while (!a->done) {
+    if (canceled && canceled(ctx))
+      c.error = ECANCELED;
+    else if (deadline && now_ms() >= deadline)
+      c.error = ETIMEDOUT;
+    if (c.error) {
+      a->abandoned = true;
+      pthread_mutex_unlock(&a->lock);
+      return c;
+    }
+
+    long long until = deadline;
+    if (canceled) {
+      long long next_check = now_ms() + (ipp ? WAIT_SLICE_MS : CONNECT_SLICE_MS);
+      if (!until || next_check < until)
+        until = next_check;
+    }
+    if (until) {
+      struct timespec wake = {until / 1000, (until % 1000) * 1000000L};
+      pthread_cond_timedwait(&a->ready, &a->lock, &wake);
+    } else {
+      pthread_cond_wait(&a->ready, &a->lock);
+    }
   }
   c = a->result;
   pthread_mutex_unlock(&a->lock);
   connect_attempt_free(a);
-  return canceled(ctx) ? discard_connection(c) : c;
+  if (canceled && canceled(ctx)) {
+    discard_connection(c);
+    return (connection_t){.fd = -1, .error = ECANCELED};
+  }
+  return c;
 }
 
 int brj_net_connect_cancelable(const char *host, int port, int timeout_ms,

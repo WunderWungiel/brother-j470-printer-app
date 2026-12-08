@@ -1,12 +1,14 @@
 // HBP job API: spool, copies, duplex, raw-socket send (Phase 2 plan Task 6).
 #define _GNU_SOURCE
 #include "blocked_connect.h"
+#include "held_resolver.h"
 #include "brj.h"
 #include "hbp_decode.h"
 #include "hbp_job.h"
 #include "test.h"
 
 #include <arpa/inet.h>
+#include <errno.h>
 #include <dirent.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -630,6 +632,60 @@ TEST(hbp_cancel_during_connect) {
   ASSERT_TRUE(elapsed < 1200);
   ASSERT_EQ_STR(err, "");
   ASSERT_EQ_INT(remaining, 0);
+}
+
+int __wrap_getaddrinfo(const char *node, const char *service,
+                       const struct addrinfo *hints, struct addrinfo **result) {
+  return held_getaddrinfo(node, service, hints, result, true);
+}
+
+typedef struct {
+  brj_hbp_job_t *job;
+  atomic_bool done;
+  bool ok;
+  char error[256];
+} print_attempt_t;
+
+static void *finish_print(void *arg) {
+  print_attempt_t *a = arg;
+  a->ok = brj_hbp_finish(a->job, a->error, sizeof a->error);
+  atomic_store(&a->done, true);
+  return NULL;
+}
+
+TEST(hbp_connect_deadline_includes_resolution) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  listener_t listener;
+  listener_start(&listener, 0);
+  brj_hbp_cfg_t cfg = cfg_for(spool, listener.port);
+  cfg.host = HELD_HOST;
+  cfg.connect_timeout_ms = 250;
+  cfg.max_attempts = 1;
+  brj_hbp_settings_t settings_normal = settings(NULL);
+  print_attempt_t a = {.job = brj_hbp_begin(&cfg, &settings_normal, 1)};
+  ASSERT_TRUE(a.job);
+  ASSERT_TRUE(add_page(a.job, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
+  hold_resolver();
+  pthread_t thread;
+  if (pthread_create(&thread, NULL, finish_print, &a) != 0)
+    abort();
+  bool entered = wait_for_resolvers(1);
+  bool returned = wait_for_flag(&a.done, 800);
+  int remaining = count_entries(spool);
+  release_resolver();
+  pthread_join(thread, NULL);
+  listener_stop(&listener);
+  int connections = atomic_load(&listener.connections);
+  free(listener.d);
+  rm_dir(spool);
+
+  ASSERT_TRUE(entered);
+  ASSERT_TRUE(returned);
+  ASSERT_TRUE(!a.ok);
+  ASSERT_TRUE(strstr(a.error, strerror(ETIMEDOUT)));
+  ASSERT_EQ_INT(remaining, 0);
+  ASSERT_EQ_INT(connections, 0);
 }
 
 TEST(hbp_cancel_during_retry_wait) {

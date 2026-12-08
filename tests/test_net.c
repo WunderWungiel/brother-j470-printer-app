@@ -1,12 +1,14 @@
 // Raw TCP helpers (Phase 2 plan Task 6).
 #define _POSIX_C_SOURCE 200809L
 #include "net.h"
+#include "held_resolver.h"
 #include "test.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -160,6 +162,178 @@ TEST(net_read_some_data) {
   close(c);
   close(fd);
   close(lfd);
+}
+
+// Simulate two addresses with staggered dial failures. Only these synthetic
+// addresses use the fake poll path. The other cases use real loopback sockets.
+static struct sockaddr_in dial_addr[2] = {{.sin_family = AF_INET}, {.sin_family = AF_INET}};
+static struct addrinfo dial_addresses[2] = {
+  {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM, .ai_addrlen = sizeof dial_addr[0],
+   .ai_addr = (struct sockaddr *)&dial_addr[0], .ai_next = &dial_addresses[1]},
+  {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM, .ai_addrlen = sizeof dial_addr[0],
+   .ai_addr = (struct sockaddr *)&dial_addr[1]},
+};
+static atomic_int dial_count;
+static _Thread_local double dial_failure;
+static _Thread_local bool dial_refused;
+
+int __wrap_getaddrinfo(const char *node, const char *service,
+                       const struct addrinfo *hints, struct addrinfo **result) {
+  if (node && strcmp(node, "multiple-addresses.invalid") == 0) {
+    *result = dial_addresses;
+    return 0;
+  }
+  return held_getaddrinfo(node, service, hints, result, true);
+}
+
+void __real_freeaddrinfo(struct addrinfo *);
+void __wrap_freeaddrinfo(struct addrinfo *result) {
+  if (result != dial_addresses)
+    __real_freeaddrinfo(result);
+}
+
+int __real_connect(int, const struct sockaddr *, socklen_t);
+int __wrap_connect(int fd, const struct sockaddr *addr, socklen_t len) {
+  if (addr != (struct sockaddr *)&dial_addr[0] && addr != (struct sockaddr *)&dial_addr[1])
+    return __real_connect(fd, addr, len);
+  atomic_fetch_add(&dial_count, 1);
+  // The second address would stall for roughly another full attempt.
+  dial_failure = now_s() + (addr == (struct sockaddr *)&dial_addr[0] ? 0.165 : 0.5);
+  errno = EINPROGRESS;
+  return -1;
+}
+
+int __real_poll(struct pollfd *, nfds_t, int);
+int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout) {
+  if (!dial_failure)
+    return __real_poll(fds, count, timeout);
+  int until_failure = (int)((dial_failure - now_s()) * 1000);
+  if (until_failure < 0)
+    until_failure = 0;
+  int wait = timeout < until_failure ? timeout : until_failure;
+  nanosleep(&(struct timespec){.tv_nsec = wait * 1000000L}, NULL);
+  if (timeout < until_failure)
+    return 0;
+  dial_failure = 0.0;
+  dial_refused = true;
+  fds[0].revents = POLLOUT | POLLERR;
+  return 1;
+}
+
+int __real_getsockopt(int, int, int, void *, socklen_t *);
+int __wrap_getsockopt(int fd, int level, int option, void *val, socklen_t *len) {
+  if (!dial_refused)
+    return __real_getsockopt(fd, level, option, val, len);
+  dial_refused = false;
+  *(int *)val = ECONNREFUSED;
+  return 0;
+}
+
+typedef struct {
+  int port, fd, error;
+  atomic_bool done;
+  atomic_bool *cancel;
+} held_attempt_t;
+
+static bool cancel_held_attempt(void *arg) {
+  return atomic_load((atomic_bool *)arg);
+}
+
+static void *held_attempt_main(void *arg) {
+  held_attempt_t *a = arg;
+  a->fd = brj_net_connect_cancelable(HELD_HOST, a->port, 5000, cancel_held_attempt, a->cancel);
+  a->error = errno;
+  if (a->fd >= 0)
+    close(a->fd);
+  atomic_store(&a->done, true);
+  return NULL;
+}
+
+static bool reject_worker_creation;
+
+int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
+                          void *(*run)(void *), void *arg) {
+  if (reject_worker_creation)
+    return EAGAIN;
+  return __real_pthread_create(thread, attr, run, arg);
+}
+
+TEST(net_abandoned_resolution_slots_stay_reserved_until_worker_exit) {
+  enum { SLOTS = 8 };
+  held_attempt_t attempts[SLOTS] = {0};
+  pthread_t threads[SLOTS];
+  atomic_bool cancel = false;
+  int port;
+  int listener = listen_any(&port);
+
+  // A failed worker creation must leave all eight slots available below.
+  reject_worker_creation = true;
+  int failed = brj_net_connect_cancelable("127.0.0.1", port, 250, NULL, NULL);
+  int create_error = errno;
+  reject_worker_creation = false;
+  if (failed >= 0)
+    close(failed);
+
+  hold_resolver();
+  for (int i = 0; i < SLOTS; i++) {
+    attempts[i].port = port;
+    attempts[i].cancel = &cancel;
+    if (pthread_create(&threads[i], NULL, held_attempt_main, &attempts[i]) != 0)
+      abort();
+  }
+  bool entered = wait_for_resolvers(SLOTS);
+  atomic_store(&cancel, true);
+  bool returned = true;
+  for (int i = 0; i < SLOTS; i++)
+    returned = wait_for_flag(&attempts[i].done, 800) && returned;
+  double start = now_s();
+  int excess = brj_net_connect_cancelable("127.0.0.1", port, 250, NULL, NULL);
+  int error = errno;
+  double elapsed = now_s() - start;
+  if (excess >= 0)
+    close(excess);
+  release_resolver();
+  for (int i = 0; i < SLOTS; i++)
+    pthread_join(threads[i], NULL);
+
+  int fd;
+  double until = now_s() + 1.0;
+  do {
+    fd = brj_net_connect_cancelable("127.0.0.1", port, 250, NULL, NULL);
+    if (fd >= 0 || errno != EAGAIN)
+      break;
+    nanosleep(&(struct timespec){.tv_nsec = 5000000L}, NULL);
+  } while (now_s() < until);
+  if (fd >= 0)
+    close(fd);
+  close(listener);
+
+  ASSERT_EQ_INT(failed, -1);
+  ASSERT_EQ_INT(create_error, EAGAIN);
+  ASSERT_TRUE(entered);
+  ASSERT_TRUE(returned);
+  ASSERT_EQ_INT(excess, -1);
+  ASSERT_EQ_INT(error, EAGAIN);
+  ASSERT_TRUE(elapsed < 0.2);
+  for (int i = 0; i < SLOTS; i++) {
+    ASSERT_EQ_INT(attempts[i].fd, -1);
+    ASSERT_EQ_INT(attempts[i].error, ECANCELED);
+  }
+  ASSERT_TRUE(fd >= 0);
+}
+
+TEST(net_addresses_share_one_deadline) {
+  double start = now_s();
+  int fd = brj_net_connect_cancelable("multiple-addresses.invalid", 9100, 250, NULL, NULL);
+  int error = errno;
+  double elapsed = now_s() - start;
+  if (fd >= 0)
+    close(fd);
+  ASSERT_EQ_INT(fd, -1);
+  ASSERT_EQ_INT(error, ETIMEDOUT);
+  ASSERT_EQ_INT(atomic_load(&dial_count), 2);
+  ASSERT_TRUE(elapsed >= 0.20 && elapsed < 0.38);
 }
 
 RUN_TESTS()

@@ -1,4 +1,4 @@
-// Raw TCP for the HBP send (port 9100): connect with a timeout, full writes.
+// TCP connection setup and I/O for printing and scanning.
 #ifndef BRJ_NET_H
 #define BRJ_NET_H
 
@@ -12,11 +12,16 @@
 // errno set (EHOSTUNREACH when the name does not resolve).
 int brj_net_connect(const char *host, int port, int timeout_ms);
 
-// Print connections can stop waiting during DNS or TCP setup. Any outstanding
-// attempt owns its address and closes its socket when it finishes. Returns
-// -1/NULL with errno=ECANCELED on cancel. The caller owns a returned connection.
+// A positive timeout_ms bounds DNS and all candidate addresses together,
+// even when canceled is NULL. Returns a non-blocking socket owned by the
+// caller, or -1 with errno set (ECANCELED on cancel, ETIMEDOUT on deadline,
+// EAGAIN when all raw attempt slots are occupied). A worker left resolving
+// owns its state and disposes of any late result without calling canceled.
 int brj_net_connect_cancelable(const char *host, int port, int timeout_ms,
                                bool (*canceled)(void *ctx), void *ctx);
+
+// IPP keeps the libcups timeout. With a callback the caller can stop
+// waiting with errno=ECANCELED, and the worker disposes of late results.
 http_t *brj_net_connect_ipp(const char *host, int port, int timeout_ms,
                             bool (*canceled)(void *ctx), void *ctx);
 

@@ -1,6 +1,8 @@
 // Scan session against an in-process fake device (scan.md §6).
 #define _POSIX_C_SOURCE 200809L
 #include "brj.h"
+#include "blocked_connect.h"
+#include "held_resolver.h"
 #include "test.h"
 
 #include <arpa/inet.h>
@@ -422,8 +424,10 @@ TEST(scan_probe_connect_error) {
   free(f);
   bool loaded = false;
   char err[128];
+  double start = now_s();
   ASSERT_EQ_INT(brj_scan_probe(brj_model_j470dw(), "127.0.0.1", &o, &loaded, err,
                                sizeof err), BRJ_SCAN_ERR_CONNECT);
+  ASSERT_TRUE(now_s() - start < 0.8);
 }
 
 
@@ -902,5 +906,192 @@ TEST(scan_result_strings) {
   for (int i = BRJ_SCAN_OK; i <= BRJ_SCAN_ERR_SINK; i++)
     ASSERT_TRUE(brj_scan_result_str((brj_scan_result_t)i)[0] != '\0');
 }
+
+int __wrap_getaddrinfo(const char *node, const char *service,
+                       const struct addrinfo *hints, struct addrinfo **result) {
+  return held_getaddrinfo(node, service, hints, result, true);
+}
+
+typedef struct {
+  const char *host;
+  brj_scan_opts_t opts;
+  atomic_bool cancel, done;
+  brj_scan_result_t result;
+  int pages;
+  double elapsed;
+  bool probe;
+} scan_attempt_t;
+
+static bool cancel_attempt(void *ctx) {
+  return atomic_load(&((scan_attempt_t *)ctx)->cancel);
+}
+
+static void *scan_attempt_main(void *arg) {
+  scan_attempt_t *a = arg;
+  char error[256];
+  double start = now_s();
+  if (a->probe) {
+    bool loaded;
+    a->result = brj_scan_probe(brj_model_j470dw(), a->host, &a->opts, &loaded,
+                              error, sizeof error);
+  } else {
+    brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_FLATBED);
+    rq.area = SMALL;
+    pages_t pages = {.ok = true};
+    a->result = brj_scan_run(brj_model_j470dw(), a->host, &a->opts, &rq,
+                            on_page, &pages, error, sizeof error);
+    a->pages = pages.pages;
+  }
+  a->elapsed = now_s() - start;
+  atomic_store(&a->done, true);
+  return NULL;
+}
+
+static pthread_t start_attempt(scan_attempt_t *a, int port, int timeout, bool cancelable) {
+  brj_scan_opts_default(&a->opts);
+  a->opts.port = port;
+  a->opts.connect_timeout_ms = timeout;
+  if (cancelable) {
+    a->opts.canceled = cancel_attempt;
+    a->opts.cancel_ctx = a;
+  }
+  pthread_t thread;
+  if (pthread_create(&thread, NULL, scan_attempt_main, a) != 0)
+    abort();
+  return thread;
+}
+
+static void scan_held_resolver(bool cancel, bool probe) {
+  fake_t *f = fake_new();
+  pthread_t server = fake_start(f);
+  hold_resolver();
+  scan_attempt_t a = {.host = HELD_HOST, .probe = probe};
+  pthread_t thread = start_attempt(&a, f->port, cancel ? 5000 : 250, cancel);
+  bool entered = wait_for_resolvers(1);
+  atomic_store(&a.cancel, cancel);
+  bool returned_while_held = wait_for_flag(&a.done, 800);
+  release_resolver();
+  pthread_join(thread, NULL);
+  fake_stop(f, server);
+  int connections = atomic_load(&f->nconn);
+  free(f);
+
+  ASSERT_TRUE(entered);
+  ASSERT_TRUE(returned_while_held);
+  ASSERT_EQ_INT(a.result, cancel ? BRJ_SCAN_ERR_CANCELED : BRJ_SCAN_ERR_TIMEOUT);
+  if (!cancel)
+    ASSERT_TRUE(a.elapsed >= 0.20 && a.elapsed < 0.8);
+  ASSERT_EQ_INT(a.pages, 0);
+  ASSERT_EQ_INT(connections, 0);
+}
+
+TEST(scan_cancel_during_resolution) { scan_held_resolver(true, false); }
+TEST(scan_timeout_during_resolution) { scan_held_resolver(false, false); }
+TEST(scan_probe_timeout_during_resolution) { scan_held_resolver(false, true); }
+
+// Track the connecting socket in its owning thread while the listen queue is full.
+static atomic_int blocked_port;
+static atomic_bool dial_started, dial_closed, wait_for_late_ready, dial_ready;
+static _Thread_local int blocked_fd = -1;
+
+int __real_connect(int, const struct sockaddr *, socklen_t);
+int __real_close(int);
+int __real_poll(struct pollfd *, nfds_t, int);
+
+int __wrap_connect(int fd, const struct sockaddr *addr, socklen_t len) {
+  int rc = __real_connect(fd, addr, len);
+  if (rc < 0 && errno == EINPROGRESS && addr->sa_family == AF_INET &&
+      ntohs(((const struct sockaddr_in *)addr)->sin_port) == atomic_load(&blocked_port)) {
+    blocked_fd = fd;
+  }
+  return rc;
+}
+
+int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout) {
+  if (count != 1 || fds[0].fd != blocked_fd)
+    return __real_poll(fds, count, timeout);
+  atomic_store(&dial_started, true);
+  // Let the test drive a late ready event, including the loopback SYN retry.
+  // Normal tests use the actual timeout passed by production.
+  if (!atomic_load(&wait_for_late_ready))
+    return __real_poll(fds, count, timeout);
+  int rc = __real_poll(fds, count, 2700);
+  atomic_store(&dial_ready, rc > 0);
+  return rc;
+}
+
+int __wrap_close(int fd) {
+  int rc = __real_close(fd);
+  if (fd == blocked_fd) {
+    blocked_fd = -1;
+    atomic_store(&dial_closed, true);
+  }
+  return rc;
+}
+
+static void blocked_dial_case(bool late_ready) {
+  int filler, port;
+  int listener = blocked_connect_listener(&filler, &port);
+  ASSERT_TRUE(listener >= 0);
+  atomic_store(&blocked_port, port);
+  atomic_store(&dial_started, false);
+  atomic_store(&dial_closed, false);
+  atomic_store(&dial_ready, false);
+  atomic_store(&wait_for_late_ready, late_ready);
+  scan_attempt_t a = {.host = "127.0.0.1"};
+  pthread_t thread = start_attempt(&a, port, 4000, true);
+  bool entered = wait_for_flag(&dial_started, 800);
+  atomic_store(&a.cancel, true);
+  bool returned = wait_for_flag(&a.done, 800);
+  // Verify a stalled worker closes even when the listen queue stays full.
+  bool closed = !late_ready && wait_for_flag(&dial_closed, 650);
+  close(accept(listener, NULL, NULL));
+  close(filler);
+  bool peer_closed = false;
+  if (late_ready) {
+    closed = wait_for_flag(&dial_closed, 2900);
+    struct pollfd p = {listener, POLLIN, 0};
+    if (poll(&p, 1, 0) > 0) {
+      int peer = accept(listener, NULL, NULL);
+      char byte;
+      if (peer >= 0) {
+        peer_closed = recv(peer, &byte, 1, MSG_DONTWAIT) == 0;
+        close(peer);
+      }
+    }
+  }
+  pthread_join(thread, NULL);
+  atomic_store(&blocked_port, 0);
+
+  fake_t *f = fake_new();
+  f->lfd = listener;
+  put_row(f, 1, 2, 0);
+  put_page_end(f, 1);
+  put_session_end(f);
+  pthread_t server;
+  if (pthread_create(&server, NULL, fake_main, f) != 0)
+    abort();
+  scan_attempt_t next = {.host = "127.0.0.1"};
+  pthread_join(start_attempt(&next, port, 1000, false), NULL);
+  fake_stop(f, server);
+  int requests = f->nreq;
+  free(f);
+
+  ASSERT_TRUE(entered);
+  ASSERT_TRUE(returned);
+  ASSERT_TRUE(closed);
+  if (late_ready) {
+    ASSERT_TRUE(atomic_load(&dial_ready));
+    ASSERT_TRUE(peer_closed); // EOF without any scanner request bytes
+  }
+  ASSERT_EQ_INT(a.result, BRJ_SCAN_ERR_CANCELED);
+  ASSERT_EQ_INT(a.pages, 0);
+  ASSERT_EQ_INT(next.result, BRJ_SCAN_OK);
+  ASSERT_EQ_INT(next.pages, 1);
+  ASSERT_EQ_INT(requests, 4); // query, lease, feeder check, start
+}
+
+TEST(scan_cancel_blocked_dial_then_scan_again) { blocked_dial_case(false); }
+TEST(scan_late_dial_readiness_cannot_deliver_a_request) { blocked_dial_case(true); }
 
 RUN_TESTS()

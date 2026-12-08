@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "devlock.h"
 #include "escl.h"
+#include "held_resolver.h"
 #include "test.h"
 
 #include <dirent.h>
@@ -483,5 +484,81 @@ TEST(new_sweeps_stale_spool) {
   ASSERT_TRUE(f.core);
   ASSERT_TRUE(empty(f.spool));
 }
+
+int __wrap_getaddrinfo(const char *node, const char *service,
+                       const struct addrinfo *hints, struct addrinfo **result) {
+  return held_getaddrinfo(node, service, hints, result, false);
+}
+
+static bool held_host(void *ctx, char *host, size_t size) {
+  (void)ctx;
+  return snprintf(host, size, "%s", HELD_HOST) < (int)size;
+}
+
+static bool gone_during_resolution(void *ctx) {
+  (void)ctx;
+  pthread_mutex_lock(&resolver_lock);
+  bool entered = resolver_entered > 0;
+  pthread_mutex_unlock(&resolver_lock);
+  return entered;
+}
+
+typedef struct {
+  brj_escl_t *core;
+  atomic_bool done;
+} shutdown_t;
+
+static void *shutdown_core(void *arg) {
+  shutdown_t *s = arg;
+  brj_escl_free(s->core);
+  atomic_store(&s->done, true);
+  return NULL;
+}
+
+static void escl_abandon_resolution(bool shutdown) {
+  fixture_t f __attribute__((cleanup(cleanup))) = {.spool = "/tmp/brj-escl-test-XXXXXX"};
+  ASSERT_TRUE(mkdtemp(f.spool));
+  brj_escl_cfg_t cfg;
+  brj_escl_cfg_default(&cfg);
+  cfg.spool_dir = f.spool;
+  cfg.get_host = held_host;
+  cfg.start_timeout_ms = 1000;
+  f.core = brj_escl_new(&cfg);
+  ASSERT_TRUE(f.core);
+
+  hold_resolver();
+  char uuid[37], error[160];
+  int status = brj_escl_start_job(f.core, glass, strlen(glass), gone_during_resolution,
+                                  NULL, uuid, error, sizeof error);
+  shutdown_t s = {.core = f.core};
+  pthread_t thread;
+  if (shutdown && pthread_create(&thread, NULL, shutdown_core, &s) != 0)
+    abort();
+
+  bool stopped_while_held = shutdown && wait_for_flag(&s.done, 800);
+  int64_t until = now_ms() + 800;
+  bool acquired;
+  do {
+    acquired = brj_devlock_try(BRJ_DEV_PRINT);
+    if (!acquired)
+      pause_ms(5);
+  } while (!acquired && now_ms() < until);
+  if (acquired)
+    brj_devlock_release();
+
+  release_resolver();
+  if (shutdown) {
+    pthread_join(thread, NULL);
+    f.core = NULL;
+  }
+  ASSERT_EQ_INT(status, 503);
+  ASSERT_TRUE(strstr(error, "Scan start canceled"));
+  ASSERT_TRUE(acquired);
+  if (shutdown)
+    ASSERT_TRUE(stopped_while_held);
+}
+
+TEST(start_abandonment_releases_device_while_resolving) { escl_abandon_resolution(false); }
+TEST(shutdown_completes_while_resolving) { escl_abandon_resolution(true); }
 
 RUN_TESTS()

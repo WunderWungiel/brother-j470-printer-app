@@ -77,9 +77,18 @@ test('hbp_writer', executable('test_hbp_writer', 'tests/test_hbp_writer.c',
   include_directories: test_inc,
   dependencies: libbrj_dep), timeout: 120)
 
+resolver_wrap = ['-Wl,--wrap=getaddrinfo']
+connect_test_wraps = {
+  'net': resolver_wrap + [
+    '-Wl,--wrap=freeaddrinfo,--wrap=connect,--wrap=poll,--wrap=getsockopt,--wrap=pthread_create',
+  ],
+  'scan': resolver_wrap + ['-Wl,--wrap=connect,--wrap=close,--wrap=poll'],
+  'hbp_job': resolver_wrap,
+}
 foreach t : ['net', 'hbp_job', 'scan']
   test(t, executable('test_' + t, 'tests/test_' + t + '.c',
     include_directories: test_inc,
+    link_args: connect_test_wraps.get(t, []),
     dependencies: [libbrj_dep, threads_dep]), timeout: 120)
 endforeach
 
@@ -108,6 +117,7 @@ test('devlock', executable('test_devlock', 'tests/test_devlock.c', 'src/devlock.
 
 test('escl_core', executable('test_escl_core', 'tests/test_escl_core.c',
   'src/escl.c', 'src/devlock.c',
+  link_args: resolver_wrap,
   include_directories: [test_inc, include_directories('src')],
   dependencies: [libbrj_dep, threads_dep]))
 

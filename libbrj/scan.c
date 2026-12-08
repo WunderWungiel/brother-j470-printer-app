@@ -120,10 +120,17 @@ static brj_scan_result_t send_req(conn_t *c, const uint8_t *req, size_t n, const
 // Connects and reads the greeting line (scan.md §6, §7).
 static brj_scan_result_t open_conn(conn_t *c, const char *host) {
   c->len = 0;
-  c->fd = brj_net_connect(host, c->o->port, c->o->connect_timeout_ms);
-  if (c->fd < 0)
-    return fail(c, BRJ_SCAN_ERR_CONNECT, "cannot connect to %s port %d: %s", host, c->o->port,
-                strerror(errno));
+  c->fd = brj_net_connect_cancelable(host, c->o->port, c->o->connect_timeout_ms,
+                                     c->o->canceled, c->o->cancel_ctx);
+  if (c->fd < 0) {
+    int error = errno;
+    if (error == ECANCELED)
+      return fail(c, BRJ_SCAN_ERR_CANCELED, "canceled");
+    brj_scan_result_t result = error == ETIMEDOUT ? BRJ_SCAN_ERR_TIMEOUT
+                                                  : BRJ_SCAN_ERR_CONNECT;
+    return fail(c, result, "cannot connect to %s port %d: %s", host, c->o->port,
+                strerror(error));
+  }
   long long deadline = now_ms() + c->o->reply_timeout_ms;
   uint8_t *lf;
   while (!(lf = memchr(c->buf, '\n', c->len))) {
