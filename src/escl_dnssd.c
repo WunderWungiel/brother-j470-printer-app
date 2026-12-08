@@ -7,6 +7,7 @@
 #include <avahi-common/error.h>
 #include <avahi-common/malloc.h>
 #include <avahi-common/thread-watch.h>
+#include <avahi-common/timeval.h>
 #include <net/if.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -15,7 +16,7 @@
 struct brj_escl_dnssd_s {
   AvahiThreadedPoll *thread;
   const AvahiPoll *poll;
-  AvahiTimeout *cleanup;
+  AvahiTimeout *retry;
   AvahiClient *client;
   AvahiEntryGroup *group;
   void (*log)(void *, int, const char *);
@@ -24,40 +25,38 @@ struct brj_escl_dnssd_s {
   char uuid[256], icon[256], admin[64];
   AvahiIfIndex interface;
   int port;
-  bool running, failed;
+  bool running, failed, unavailable;
 };
 
 static void release_client(brj_escl_dnssd_t *d) {
-  if (d->cleanup) {
-    d->poll->timeout_free(d->cleanup);
-    d->cleanup = NULL;
-  }
   if (d->client) {
+    // Avahi owns and frees the client's entry group as well.
     avahi_client_free(d->client);
     d->client = NULL;
     d->group = NULL;
   }
 }
 
-static void cleanup_timeout(AvahiTimeout *timeout, void *ctx) {
-  (void)timeout;
-  release_client(ctx);
+static void report_unavailable(brj_escl_dnssd_t *d, const char *reason) {
+  if (d->unavailable)
+    return;
+  d->unavailable = true;
+  if (d->log) {
+    char message[256];
+    snprintf(message, sizeof(message), "eSCL DNS-SD unavailable: %s.", reason);
+    d->log(d->log_ctx, 2, message);
+  }
 }
 
 static void report_failure(brj_escl_dnssd_t *d, const char *reason) {
   if (d->failed)
     return;
   d->failed = true;
-  if (d->log) {
-    char message[256];
-    snprintf(message, sizeof(message), "eSCL DNS-SD unavailable: %s.", reason);
-    d->log(d->log_ctx, 2, message);
-  }
-  // Avahi can still be dispatching an event for the client and group.
-  if (d->running) {
-    struct timeval now = { 0 };
-    d->cleanup = d->poll->timeout_new(d->poll, &now, cleanup_timeout, d);
-  }
+  report_unavailable(d, reason);
+  // Avahi can still be dispatching a client or group event. Retire that
+  // client from the timer, with the same backoff for every failed attempt.
+  struct timeval next;
+  d->poll->timeout_update(d->retry, avahi_elapse_time(&next, 5000, 0));
 }
 
 static bool rename_service(brj_escl_dnssd_t *d) {
@@ -104,6 +103,10 @@ static void group_event(AvahiEntryGroup *group, AvahiEntryGroupState state, void
       publish(d, group);
   } else if (state == AVAHI_ENTRY_GROUP_FAILURE) {
     report_failure(d, avahi_strerror(avahi_client_errno(avahi_entry_group_get_client(group))));
+  } else if (state == AVAHI_ENTRY_GROUP_ESTABLISHED && d->unavailable) {
+    d->unavailable = false;
+    if (d->log)
+      d->log(d->log_ctx, 1, "eSCL DNS-SD advertisement established.");
   }
 }
 
@@ -113,6 +116,8 @@ static void client_event(AvahiClient *client, AvahiClientState state, void *ctx)
     return;
   if (state == AVAHI_CLIENT_FAILURE) {
     report_failure(d, avahi_strerror(avahi_client_errno(client)));
+  } else if (state == AVAHI_CLIENT_CONNECTING) {
+    report_unavailable(d, "waiting for Avahi");
   } else if (state == AVAHI_CLIENT_S_RUNNING) {
     if (!d->group)
       d->group = avahi_entry_group_new(client, group_event, d);
@@ -126,6 +131,18 @@ static void client_event(AvahiClient *client, AvahiClientState state, void *ctx)
     if (rc < 0)
       report_failure(d, avahi_strerror(rc));
   }
+}
+
+static void retry_timeout(AvahiTimeout *timeout, void *ctx) {
+  (void)timeout;
+  brj_escl_dnssd_t *d = ctx;
+  release_client(d);
+  d->failed = false;
+  int error;
+  // client_event may run here before avahi_client_new returns.
+  d->client = avahi_client_new(d->poll, AVAHI_CLIENT_NO_FAIL, client_event, d, &error);
+  if (!d->client)
+    report_failure(d, avahi_strerror(error));
 }
 
 brj_escl_dnssd_t *brj_escl_dnssd_start(const char *name, int port, const char *uuid,
@@ -143,36 +160,37 @@ brj_escl_dnssd_t *brj_escl_dnssd_start(const char *name, int port, const char *u
   d->port = port;
   d->interface = (AvahiIfIndex)if_nametoindex("lo");
   if (!d->interface) {
-    report_failure(d, "loopback interface is unavailable");
+    report_unavailable(d, "loopback interface is unavailable");
     goto fail;
   }
   d->name = avahi_strdup(name);
   d->thread = avahi_threaded_poll_new();
   if (!d->name || !d->thread) {
-    report_failure(d, "out of memory");
+    report_unavailable(d, "out of memory");
     goto fail;
   }
   if (snprintf(d->uuid, sizeof(d->uuid), "uuid=%s", uuid) >= (int)sizeof(d->uuid) ||
       snprintf(d->icon, sizeof(d->icon), "representation=http://localhost:%d%s",
                admin_port, icon_path) >= (int)sizeof(d->icon)) {
-    report_failure(d, "TXT record exceeds 255 bytes");
+    report_unavailable(d, "TXT record exceeds 255 bytes");
     goto fail;
   }
   snprintf(d->admin, sizeof(d->admin), "adminurl=http://localhost:%d/", admin_port);
 
-  int error;
+  // Allocate the sole retry timer before any client callback can run.
+  // Its first dispatch creates the client without delaying the HTTP service.
+  const struct timeval now = { 0 };
   d->poll = avahi_threaded_poll_get(d->thread);
-  d->client = avahi_client_new(d->poll, 0, client_event, d, &error);
-  if (!d->client)
-    report_failure(d, avahi_strerror(error));
-  if (d->failed)
-    goto fail;
-  d->running = true;
-  if (avahi_threaded_poll_start(d->thread) < 0) {
-    d->running = false;
-    report_failure(d, "cannot start the Avahi poll thread");
+  d->retry = d->poll->timeout_new(d->poll, &now, retry_timeout, d);
+  if (!d->retry) {
+    report_unavailable(d, "cannot create the Avahi retry timer");
     goto fail;
   }
+  if (avahi_threaded_poll_start(d->thread) < 0) {
+    report_unavailable(d, "cannot start the Avahi poll thread");
+    goto fail;
+  }
+  d->running = true;
   return d;
 
 fail:
@@ -185,6 +203,8 @@ void brj_escl_dnssd_stop(brj_escl_dnssd_t *d) {
     return;
   if (d->running)
     avahi_threaded_poll_stop(d->thread);
+  if (d->retry)
+    d->poll->timeout_free(d->retry);
   release_client(d);
   if (d->thread)
     avahi_threaded_poll_free(d->thread);

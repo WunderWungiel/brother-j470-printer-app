@@ -4,7 +4,8 @@
 
 typedef struct brj_escl_dnssd_s brj_escl_dnssd_t;
 
-// Returns NULL after logging a warning if Avahi cannot be initialized.
+// Returns NULL after logging a warning if the discovery poll cannot be set up.
+// The poll handles Avahi and D-Bus availability asynchronously.
 brj_escl_dnssd_t *brj_escl_dnssd_start(const char *name, int port, const char *uuid,
     int admin_port, const char *icon_path, void (*log)(void *, int, const char *),
     void *log_ctx);

@@ -126,6 +126,11 @@ test('escl_http_host', executable('test_escl_http_host', 'tests/test_escl_http_h
   include_directories: [test_inc, include_directories('src')],
   dependencies: [libbrj_dep, threads_dep]))
 
+test('escl_dnssd', executable('test_escl_dnssd', 'tests/test_escl_dnssd.c',
+  'src/escl_dnssd.c',
+  include_directories: [test_inc, include_directories('src')],
+  dependencies: avahi_dep))
+
 brj = executable('brj', 'src/brj.c', dependencies: libbrj_dep, install: true)
 
 # Our encoder against Brother's captures; skips without fixtures/private/hbp or gs.
