@@ -130,6 +130,8 @@ bool brj_scan_page_add(brj_scan_page_t *pg, const brj_scan_chunk_t *c) {
 typedef struct {
   struct jpeg_error_mgr pub;
   jmp_buf jb;
+  int warnings;
+  char warning[JMSG_LENGTH_MAX];
 } jerr_t;
 
 static void jerr_exit(j_common_ptr ci) {
@@ -138,48 +140,111 @@ static void jerr_exit(j_common_ptr ci) {
 }
 
 static void jerr_emit(j_common_ptr ci, int level) {
-  (void)ci;
-  (void)level;
+  if (level >= 0)
+    return;
+  jerr_t *e = (jerr_t *)ci->err;
+  e->warnings++;
+  e->pub.format_message(ci, e->warning);
 }
 
 static void jerr_init(struct jpeg_decompress_struct *di, jerr_t *e) {
   di->err = jpeg_std_error(&e->pub);
   e->pub.error_exit = jerr_exit;
   e->pub.emit_message = jerr_emit;
+  e->warnings = 0;
+  e->warning[0] = '\0';
 }
 
-// SOF dimensions of buf; false if the header does not parse.
-static bool jpeg_dims(const uint8_t *buf, size_t len, unsigned *w, unsigned *h) {
+// Checks a colour page before it can reach a sink: header, requested geometry,
+// EOI, and at least `rows` decodable rows. Decoding is streaming (one row of
+// storage) and warnings are inspected. A full-height claim must decode without
+// a warning, or libjpeg has synthesized rows we would otherwise deliver. A
+// cropped ADF page keeps only the rows below the device's counter, where the
+// documented terminal "premature end of data segment" warning is harmless.
+static bool jpeg_validate(const brj_scan_page_t *pg, unsigned rows, bool *intact) {
+  *intact = false;
+  if (!pg->jpeg || pg->jpeg_len < 4 || rows == 0 ||
+      pg->jpeg[pg->jpeg_len - 2] != 0xff || pg->jpeg[pg->jpeg_len - 1] != 0xd9)
+    return false;
+
   struct jpeg_decompress_struct di;
   jerr_t e;
+  uint8_t *row = NULL;
+  bool ok = false;
   jerr_init(&di, &e);
   jpeg_create_decompress(&di);
-  if (setjmp(e.jb)) {
-    jpeg_destroy_decompress(&di);
-    return false;
-  }
-  jpeg_mem_src(&di, buf, (unsigned long)len);
+  if (setjmp(e.jb))
+    goto done;
+  jpeg_mem_src(&di, pg->jpeg, (unsigned long)pg->jpeg_len);
   jpeg_read_header(&di, TRUE);
-  *w = di.image_width;
-  *h = di.image_height;
+  // scan.md §4.1: SOF dimensions equal the requested A extent.
+  if (di.image_width != pg->width || di.image_height != pg->req_height ||
+      rows > di.image_height)
+    goto done;
+  di.out_color_space = JCS_RGB;
+  jpeg_start_decompress(&di);
+  row = malloc(pg->row_bytes ? pg->row_bytes : 1);
+  if (!row)
+    goto done;
+  for (unsigned y = 0; y < rows; y++) {
+    JSAMPROW rp = row;
+    if (jpeg_read_scanlines(&di, &rp, 1) != 1)
+      goto done;
+  }
+  if (e.warnings) {
+    // Only the ADF terminal short-image warning is tolerated, and only below
+    // the requested height; any warning on a full-height claim means rows
+    // were synthesized.
+    if (rows == pg->req_height ||
+        !strstr(e.warning, "premature end of data segment"))
+      goto done;
+  }
+  *intact = rows == pg->req_height && e.warnings == 0;
+  ok = true;
+done:
+  free(row);
   jpeg_destroy_decompress(&di);
-  return true;
+  return ok;
 }
 
-void brj_scan_page_finish(brj_scan_page_t *pg) {
+// RLENGTH: every row chunk must decode to at least one sample. An empty raw
+// row or a PackBits row of no-ops has nothing to deliver.
+static bool rows_have_data(const brj_scan_page_t *pg) {
+  const brj_scan_page_priv_t *p = pg->priv;
+  if (p->nrows == 0)
+    return false;
+  uint8_t *row = malloc(pg->row_bytes ? pg->row_bytes : 1);
+  if (!row)
+    return false;
+  bool ok = true;
+  for (size_t i = 0; i < p->nrows && ok; i++) {
+    const row_ref_t *r = &p->rows[i];
+    size_t got;
+    if (r->packed)
+      got = brj_packbits_decode(p->data + r->off, r->len, row, pg->row_bytes);
+    else
+      got = r->len < pg->row_bytes ? r->len : pg->row_bytes;
+    if (got == 0)
+      ok = false;
+  }
+  free(row);
+  return ok;
+}
+
+bool brj_scan_page_finish(brj_scan_page_t *pg) {
   brj_scan_page_priv_t *p = pg->priv;
   size_t sent = pg->mode == BRJ_SCAN_COLOR ? p->last_rows_done : p->nrows;
   pg->rows_sent = sent < pg->req_height ? (unsigned)sent : pg->req_height;
   pg->height = pg->from_adf ? pg->rows_sent : pg->req_height;
   pg->jpeg_intact = false;
-  if (pg->mode == BRJ_SCAN_COLOR) {
-    pg->jpeg = p->data;
-    pg->jpeg_len = p->len;
-    unsigned w, h;
-    pg->jpeg_intact = p->len > 0 && pg->rows_sent == pg->req_height &&
-                      jpeg_dims(p->data, p->len, &w, &h) && w == pg->width &&
-                      h == pg->req_height;
-  }
+  if (pg->mode != BRJ_SCAN_COLOR)
+    return rows_have_data(pg);
+  pg->jpeg = p->data;
+  pg->jpeg_len = p->len;
+  // The device's row counter can round up one MCU past a sub-area's height
+  // (fb-colour-100/200/400-sub all report +1). The page is still the
+  // requested size, so cap as before rather than reject that report.
+  return jpeg_validate(pg, pg->rows_sent, &pg->jpeg_intact);
 }
 
 void brj_scan_page_free(brj_scan_page_t *pg) {

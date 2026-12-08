@@ -188,6 +188,13 @@ static void put(fake_t *f, const void *p, size_t n) {
   f->stream_len += n;
 }
 
+static void put_data(fake_t *f, uint8_t id, unsigned page, const void *p, size_t n) {
+  uint8_t h[12] = {id, 0x07, 0x00, (uint8_t)page, (uint8_t)(page >> 8), 0x84,
+                   0, 0, 0, 0, (uint8_t)n, (uint8_t)(n >> 8)};
+  put(f, h, sizeof h);
+  put(f, p, n);
+}
+
 static void put_row(fake_t *f, unsigned page, size_t n, uint8_t v) {
   uint8_t h[12] = {0x40, 0x07, 0x00, (uint8_t)page, (uint8_t)(page >> 8), 0x84,
                    0, 0, 0, 0, (uint8_t)n, (uint8_t)(n >> 8)};
@@ -604,6 +611,111 @@ TEST(scan_no_pages_fails) {
   ASSERT_EQ_INT(r.r, BRJ_SCAN_ERR_DEVICE);
   ASSERT_TRUE(strstr(r.err, "no pages") != NULL);
   free(f);
+}
+
+// A page end with no image chunks used to be delivered as a padded blank
+// image. It has no usable row, so it is a protocol error and reaches no sink.
+TEST(scan_empty_flatbed_page_fails) {
+  fake_t *f = fake_new();
+  put_page_end(f, 1);
+  put_session_end(f);
+  brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_FLATBED);
+  rq.area = SMALL;
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  pages_t pg = {.ok = true};
+  run_t r = run(f, &rq, &o, &pg);
+  ASSERT_EQ_INT(r.r, BRJ_SCAN_ERR_PROTOCOL);
+  ASSERT_EQ_INT(pg.pages, 0);
+  ASSERT_TRUE(strstr(r.err, "page 1") != NULL);
+  free(f);
+}
+
+// A complete first page is kept; the empty second page rejects the batch.
+TEST(scan_batch_empty_second_page_keeps_first) {
+  fake_t *f = fake_new();
+  f->lease_adf = 1;
+  f->lease_h = 0;
+  put_row(f, 1, 16, 0);
+  put_page_end(f, 1);
+  put_page_end(f, 2);
+  put_session_end(f);
+  brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_ADF);
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  pages_t pg = {.ok = true};
+  run_t r = run(f, &rq, &o, &pg);
+  ASSERT_EQ_INT(r.r, BRJ_SCAN_ERR_PROTOCOL);
+  ASSERT_EQ_INT(pg.pages, 1);
+  ASSERT_EQ_INT(pg.number[0], 1);
+  ASSERT_TRUE(strstr(r.err, "page 2") != NULL);
+  free(f);
+}
+
+TEST(scan_zero_length_raw_row_fails) {
+  fake_t *f = fake_new();
+  put_row(f, 1, 0, 0);
+  put_page_end(f, 1);
+  put_session_end(f);
+  brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_FLATBED);
+  rq.area = SMALL;
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  pages_t pg = {.ok = true};
+  run_t r = run(f, &rq, &o, &pg);
+  ASSERT_EQ_INT(r.r, BRJ_SCAN_ERR_PROTOCOL);
+  ASSERT_EQ_INT(pg.pages, 0);
+  ASSERT_TRUE(strstr(r.err, "page 1") != NULL);
+  free(f);
+}
+
+TEST(scan_packbits_noop_row_fails) {
+  fake_t *f = fake_new();
+  static const uint8_t noops[] = {0x80, 0x80, 0x80, 0x80};
+  put_data(f, 0x42, 1, noops, sizeof noops);
+  put_page_end(f, 1);
+  put_session_end(f);
+  brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_FLATBED);
+  rq.area = SMALL;
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  pages_t pg = {.ok = true};
+  run_t r = run(f, &rq, &o, &pg);
+  ASSERT_EQ_INT(r.r, BRJ_SCAN_ERR_PROTOCOL);
+  ASSERT_EQ_INT(pg.pages, 0);
+  ASSERT_TRUE(strstr(r.err, "page 1") != NULL);
+  free(f);
+}
+
+// A rejected page while more data may follow aborts the session with ESC R;
+// the original protocol error survives and a later scan still works.
+TEST(scan_rejected_page_aborts_and_recovers) {
+  fake_t *f = fake_new();
+  put_page_end(f, 1); // no session end: the device is still streaming
+  brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_FLATBED);
+  rq.area = SMALL;
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  pages_t pg = {.ok = true};
+  run_t r = run(f, &rq, &o, &pg);
+  ASSERT_EQ_INT(r.r, BRJ_SCAN_ERR_PROTOCOL);
+  ASSERT_EQ_INT(pg.pages, 0);
+  ASSERT_TRUE(strstr(r.err, "page 1") != NULL);
+  ASSERT_EQ_INT(f->after_x_len, 2);
+  ASSERT_TRUE(memcmp(f->after_x, "\x1bR", 2) == 0);
+  free(f);
+
+  fake_t *g = fake_new();
+  put_row(g, 1, 16, 0);
+  put_page_end(g, 1);
+  put_session_end(g);
+  brj_scan_opts_t o2;
+  brj_scan_opts_default(&o2);
+  pages_t pg2 = {.ok = true};
+  run_t r2 = run(g, &rq, &o2, &pg2);
+  ASSERT_EQ_INT(r2.r, BRJ_SCAN_OK);
+  ASSERT_EQ_INT(pg2.pages, 1);
+  free(g);
 }
 
 // A flatbed lease with no height would make an empty A: refuse before X.

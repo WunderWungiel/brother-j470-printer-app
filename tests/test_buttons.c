@@ -163,10 +163,8 @@ static brj_scan_result_t run_one_page_then_fail(const brj_model_t *model, const 
   brj_scan_chunk_t chunk = {BRJ_CHUNK_RAW_ROW, 0x40, 1, 0, row, sizeof(row), 12 + sizeof(row)};
   brj_scan_page_t *page = brj_scan_page_new(1, BRJ_SCAN_GRAY, 300, &area, false);
   bool ok = page && brj_scan_page_add(page, &chunk);
-  if (ok) {
-    brj_scan_page_finish(page);
-    ok = sink && sink(ctx, page);
-  }
+  if (ok)
+    ok = brj_scan_page_finish(page) && sink && sink(ctx, page);
   brj_scan_page_free(page);
   snprintf(err, errlen, "read error");
   return ok ? BRJ_SCAN_ERR_IO : BRJ_SCAN_ERR_SINK;

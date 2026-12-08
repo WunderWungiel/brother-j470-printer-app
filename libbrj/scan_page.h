@@ -35,8 +35,10 @@ brj_scan_page_t *brj_scan_page_new(unsigned number, brj_scan_mode_t m, int dpi,
 // bytes past row_bytes·req_height + 1 MiB, or out of memory. The caller
 // handles PAGE_END by calling brj_scan_page_finish.
 bool brj_scan_page_add(brj_scan_page_t *pg, const brj_scan_chunk_t *c);
-// Sets rows_sent, height, jpeg, jpeg_len and jpeg_intact.
-void brj_scan_page_finish(brj_scan_page_t *pg);
+// Sets rows_sent, height, jpeg, jpeg_len and jpeg_intact. false when the
+// assembled page has no usable image data for its mode (no rows, empty rows,
+// or a colour stream that is not a complete, matching JPEG).
+bool brj_scan_page_finish(brj_scan_page_t *pg);
 void brj_scan_page_free(brj_scan_page_t *pg);
 
 // Streams `height` rows of `row_bytes` each, top to bottom. Pixels: 0 = black

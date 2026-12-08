@@ -64,6 +64,13 @@ static uint8_t *slurp(const char *p, size_t *len) {
   return b;
 }
 
+static void finish_ok(brj_scan_page_t *pg) {
+  if (!brj_scan_page_finish(pg)) {
+    fprintf(stderr, "a valid test page was rejected\n");
+    abort();
+  }
+}
+
 static brj_scan_page_t *grey_page(void) {
   brj_scan_px_area_t a = {0, 0, 16, 4};
   brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_GRAY, 300, &a, false);
@@ -73,7 +80,7 @@ static brj_scan_page_t *grey_page(void) {
       row[x] = (uint8_t)(y * 16 + x);
     add_row(pg, false, row, sizeof row);
   }
-  brj_scan_page_finish(pg);
+  finish_ok(pg);
   return pg;
 }
 
@@ -83,7 +90,7 @@ static brj_scan_page_t *lineart_page(void) {
   static const uint8_t rows[3][2] = {{0x80, 0x00}, {0xff, 0xc0}, {0x55, 0x40}};
   for (int y = 0; y < 3; y++)
     add_row(pg, false, rows[y], 2);
-  brj_scan_page_finish(pg);
+  finish_ok(pg);
   return pg;
 }
 
@@ -92,7 +99,7 @@ static brj_scan_page_t *jpeg_page(unsigned final_rows, uint8_t **jpeg, size_t *l
   brj_scan_px_area_t a = {0, 0, 64, 48};
   brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_COLOR, 300, &a, false);
   feed_jpeg(pg, *jpeg, *len, 500, final_rows);
-  brj_scan_page_finish(pg);
+  finish_ok(pg);
   return pg;
 }
 
@@ -375,7 +382,7 @@ TEST(out_decode_error_leaves_nothing) {
   brj_scan_px_area_t a = {0, 0, 64, 48};
   brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_COLOR, 300, &a, false);
   feed_jpeg(pg, j, len, 500, 40);
-  brj_scan_page_finish(pg);
+  ASSERT_TRUE(!brj_scan_page_finish(pg));
   for (int f = BRJ_OUT_PNM; f <= BRJ_OUT_JPEG; f++) {
     const char *p = tmp_path("bad.out");
     char err[256] = "";

@@ -72,11 +72,11 @@ static brj_scan_result_t run(const brj_model_t *model, const char *host,
     unsigned number = script.skip_page_number ? i + 1 : i;
     brj_scan_chunk_t chunk = {BRJ_CHUNK_RAW_ROW, 0x40, number, 0, row, sizeof row, 12 + sizeof row};
     brj_scan_page_t *pg = brj_scan_page_new(number, BRJ_SCAN_GRAY, 300, &area, adf);
-    if (!pg || !brj_scan_page_add(pg, &chunk) || !brj_scan_page_add(pg, &chunk)) {
+    if (!pg || !brj_scan_page_add(pg, &chunk) || !brj_scan_page_add(pg, &chunk) ||
+        !brj_scan_page_finish(pg)) {
       brj_scan_page_free(pg);
       return BRJ_SCAN_ERR_SINK;
     }
-    brj_scan_page_finish(pg);
     bool ok = sink(ctx, pg);
     brj_scan_page_free(pg);
     if (!ok)

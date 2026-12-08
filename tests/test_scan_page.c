@@ -82,7 +82,7 @@ TEST(page_rlength_grey) {
   brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_GRAY, 300, &a, false);
   ASSERT_TRUE(pg);
   add_grey_rows(pg);
-  brj_scan_page_finish(pg);
+  ASSERT_TRUE(brj_scan_page_finish(pg));
   ASSERT_EQ_INT(pg->row_bytes, 8);
   ASSERT_EQ_INT(pg->rows_sent, 4);
   ASSERT_EQ_INT(pg->height, 4);
@@ -100,7 +100,7 @@ TEST(page_rlength_short_padded) {
   brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_GRAY, 300, &a, false);
   ASSERT_TRUE(pg);
   add_grey_rows(pg);
-  brj_scan_page_finish(pg);
+  ASSERT_TRUE(brj_scan_page_finish(pg));
   ASSERT_EQ_INT(pg->rows_sent, 4);
   ASSERT_EQ_INT(pg->height, 6);
   uint8_t buf[6 * 8];
@@ -118,7 +118,7 @@ TEST(page_rlength_adf_cropped) {
   brj_scan_page_t *pg = brj_scan_page_new(2, BRJ_SCAN_GRAY, 300, &a, true);
   ASSERT_TRUE(pg);
   add_grey_rows(pg);
-  brj_scan_page_finish(pg);
+  ASSERT_TRUE(brj_scan_page_finish(pg));
   ASSERT_EQ_INT(pg->rows_sent, 4);
   ASSERT_EQ_INT(pg->height, 4);
   uint8_t buf[6 * 8];
@@ -139,7 +139,7 @@ TEST(page_rlength_row_lengths) {
   static const uint8_t lng[] = {0xf5, 7}; // 12 × 7
   ASSERT_TRUE(add_row(pg, true, shrt, sizeof shrt));
   ASSERT_TRUE(add_row(pg, true, lng, sizeof lng));
-  brj_scan_page_finish(pg);
+  ASSERT_TRUE(brj_scan_page_finish(pg));
   uint8_t buf[2 * 8];
   collect_t c = {buf, 8, 0, 2};
   char err[128] = "";
@@ -156,7 +156,7 @@ TEST(page_lineart_rows) {
   ASSERT_EQ_INT(pg->row_bytes, 2);
   static const uint8_t r0[] = {0xf0, 0xc0};
   ASSERT_TRUE(add_row(pg, false, r0, sizeof r0));
-  brj_scan_page_finish(pg);
+  ASSERT_TRUE(brj_scan_page_finish(pg));
   ASSERT_EQ_INT(pg->height, 3);
   uint8_t buf[3 * 2];
   collect_t c = {buf, 2, 0, 3};
@@ -172,7 +172,7 @@ TEST(page_stop_on_callback_false) {
   brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_GRAY, 300, &a, false);
   ASSERT_TRUE(pg);
   add_grey_rows(pg);
-  brj_scan_page_finish(pg);
+  ASSERT_TRUE(brj_scan_page_finish(pg));
   uint8_t buf[2 * 8];
   collect_t c = {buf, 8, 0, 2}; // refuses the third row
   char err[128] = "";
@@ -210,7 +210,7 @@ TEST(page_jpeg_intact) {
   brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_COLOR, 300, &a, false);
   ASSERT_TRUE(pg);
   ASSERT_TRUE(feed_jpeg(pg, j, len, 300, 48));
-  brj_scan_page_finish(pg);
+  ASSERT_TRUE(brj_scan_page_finish(pg));
   ASSERT_TRUE(pg->jpeg_intact);
   ASSERT_EQ_INT(pg->jpeg_len, len);
   ASSERT_TRUE(memcmp(pg->jpeg, j, len) == 0);
@@ -236,7 +236,7 @@ static void jpeg_short(bool adf) {
   brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_COLOR, 300, &a, adf);
   ASSERT_TRUE(pg);
   ASSERT_TRUE(feed_jpeg(pg, j, len, 300, 40));
-  brj_scan_page_finish(pg);
+  ASSERT_TRUE(brj_scan_page_finish(pg));
   ASSERT_TRUE(!pg->jpeg_intact);
   ASSERT_EQ_INT(pg->rows_sent, 40);
   ASSERT_EQ_INT(pg->height, adf ? 40 : 48);
@@ -270,13 +270,108 @@ TEST(page_jpeg_corrupt) {
   brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_COLOR, 300, &a, false);
   ASSERT_TRUE(pg);
   ASSERT_TRUE(feed_jpeg(pg, j, len, 300, 48));
-  brj_scan_page_finish(pg);
+  ASSERT_TRUE(!brj_scan_page_finish(pg));
   uint8_t *buf = malloc(64 * 3 * 48);
   collect_t c = {buf, 64 * 3, 0, 48};
   char err[128] = "";
   ASSERT_TRUE(!brj_scan_page_rows(pg, collect, &c, err, sizeof err));
   ASSERT_TRUE(err[0] != '\0');
   free(buf);
+  free(j);
+  brj_scan_page_free(pg);
+}
+
+// A header and EOI around truncated entropy data: the stream must not be
+// delivered as if it held every requested row.
+static uint8_t *jpeg_cut_eoi(const uint8_t *j, size_t cut, size_t *out_len) {
+  uint8_t *t = malloc(cut + 2);
+  memcpy(t, j, cut);
+  t[cut] = 0xff;
+  t[cut + 1] = 0xd9;
+  *out_len = cut + 2;
+  return t;
+}
+
+static size_t jpeg_sos_end(const uint8_t *j, size_t len) {
+  for (size_t i = 0; i + 1 < len; i++)
+    if (j[i] == 0xff && j[i + 1] == 0xda)
+      return i + 2;
+  return 0;
+}
+
+TEST(page_jpeg_missing_eoi_fails) {
+  size_t len;
+  uint8_t *j = make_jpeg(64, 48, &len);
+  brj_scan_px_area_t a = area(64, 48);
+  brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_COLOR, 300, &a, false);
+  ASSERT_TRUE(pg);
+  ASSERT_TRUE(feed_jpeg(pg, j, len - 2, 300, 48));
+  ASSERT_TRUE(!brj_scan_page_finish(pg));
+  ASSERT_TRUE(!pg->jpeg_intact);
+  free(j);
+  brj_scan_page_free(pg);
+}
+
+TEST(page_jpeg_no_payload_fails) {
+  brj_scan_px_area_t a = area(64, 48);
+  brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_COLOR, 300, &a, false);
+  ASSERT_TRUE(pg);
+  ASSERT_TRUE(!brj_scan_page_finish(pg));
+  ASSERT_TRUE(!pg->jpeg_intact);
+  ASSERT_EQ_INT(pg->jpeg_len, 0);
+  brj_scan_page_free(pg);
+}
+
+TEST(page_jpeg_bad_header_fails) {
+  static const uint8_t junk[] = {'n', 'o', 't', ' ', 'j', 'p', 'e', 'g'};
+  brj_scan_px_area_t a = area(64, 48);
+  brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_COLOR, 300, &a, false);
+  ASSERT_TRUE(pg);
+  ASSERT_TRUE(feed_jpeg(pg, junk, sizeof junk, 300, 48));
+  ASSERT_TRUE(!brj_scan_page_finish(pg));
+  ASSERT_TRUE(!pg->jpeg_intact);
+  brj_scan_page_free(pg);
+}
+
+TEST(page_jpeg_truncated_entropy_claims_all_fails) {
+  size_t len;
+  uint8_t *j = make_jpeg(64, 48, &len);
+  size_t sos = jpeg_sos_end(j, len);
+  ASSERT_TRUE(sos > 0 && sos < len);
+  size_t cut = sos + (len - sos) / 2;
+  uint8_t *t = jpeg_cut_eoi(j, cut, &len);
+  brj_scan_px_area_t a = area(64, 48);
+  brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_COLOR, 300, &a, false);
+  ASSERT_TRUE(pg);
+  ASSERT_TRUE(feed_jpeg(pg, t, len, 300, 48));
+  ASSERT_TRUE(!brj_scan_page_finish(pg));
+  ASSERT_TRUE(!pg->jpeg_intact);
+  free(t);
+  free(j);
+  brj_scan_page_free(pg);
+}
+
+// The observed ADF shape: entropy stops early, a valid EOI remains, and the
+// device's row counter is below the requested height. Keep the crop and rows.
+TEST(page_jpeg_adf_entropy_short_ok) {
+  size_t len;
+  uint8_t *j = make_jpeg(64, 48, &len);
+  uint8_t *t = jpeg_cut_eoi(j, len - 16, &len);
+  brj_scan_px_area_t a = area(64, 48);
+  brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_COLOR, 300, &a, true);
+  ASSERT_TRUE(pg);
+  ASSERT_TRUE(feed_jpeg(pg, t, len, 300, 40));
+  ASSERT_TRUE(brj_scan_page_finish(pg));
+  ASSERT_TRUE(!pg->jpeg_intact);
+  ASSERT_EQ_INT(pg->rows_sent, 40);
+  ASSERT_EQ_INT(pg->height, 40);
+  uint8_t *buf = malloc(64 * 3 * 40);
+  collect_t c = {buf, 64 * 3, 0, 40};
+  char err[128] = "";
+  ASSERT_TRUE(brj_scan_page_rows(pg, collect, &c, err, sizeof err));
+  ASSERT_EQ_INT(c.rows, 40);
+  free(buf);
+  free(t);
   free(j);
   brj_scan_page_free(pg);
 }
@@ -288,7 +383,7 @@ TEST(page_jpeg_width_mismatch) {
   brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_COLOR, 300, &a, false);
   ASSERT_TRUE(pg);
   ASSERT_TRUE(feed_jpeg(pg, j, len, 300, 48));
-  brj_scan_page_finish(pg);
+  ASSERT_TRUE(!brj_scan_page_finish(pg));
   ASSERT_TRUE(!pg->jpeg_intact);
   uint8_t *buf = malloc(80 * 3 * 48);
   collect_t c = {buf, 80 * 3, 0, 48};

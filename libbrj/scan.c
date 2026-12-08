@@ -190,6 +190,22 @@ static void cancel_scan(conn_t *c) {
 
 static bool is_canceled(const brj_scan_opts_t *o) { return o->canceled && o->canceled(o->cancel_ctx); }
 
+// True if the buffered data already holds the session's 0x80, so a failed
+// page must not send ESC R after the device has finished.
+static bool buffered_session_end(const conn_t *c) {
+  size_t off = 0;
+  for (;;) {
+    brj_scan_chunk_t ch;
+    brj_scan_next_chunk(c->buf + off, c->len - off, &ch);
+    if (ch.kind == BRJ_CHUNK_SESSION_END)
+      return true;
+    if (ch.kind == BRJ_CHUNK_NEED_MORE || ch.kind == BRJ_CHUNK_UNKNOWN ||
+        ch.consumed == 0 || ch.consumed > c->len - off)
+      return false;
+    off += ch.consumed;
+  }
+}
+
 // Rule 7: X sent; chunks until 0x80.
 static brj_scan_result_t receive(conn_t *c, const brj_scan_request_t *rq,
                                  const brj_scan_px_area_t *a, bool from_adf,
@@ -234,7 +250,18 @@ static brj_scan_result_t receive(conn_t *c, const brj_scan_request_t *rq,
                  pg->number);
         break;
       }
-      brj_scan_page_finish(pg);
+      if (!brj_scan_page_finish(pg)) {
+        r = fail(c, BRJ_SCAN_ERR_PROTOCOL,
+                 "page %u: incomplete or invalid image data", pg->number);
+        brj_scan_page_free(pg);
+        pg = NULL;
+        consume(c, ch.consumed);
+        // More pages or data may follow; abort and drain as for a cancel.
+        // If the buffered session already ended, no request is needed.
+        if (!buffered_session_end(c))
+          cancel_scan(c);
+        break;
+      }
       bool ok = on_page(ctx, pg);
       delivered++;
       brj_scan_page_free(pg);
