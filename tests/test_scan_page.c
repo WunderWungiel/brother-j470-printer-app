@@ -376,6 +376,37 @@ TEST(page_jpeg_adf_entropy_short_ok) {
   brj_scan_page_free(pg);
 }
 
+// A stream that warned about something other than the terminal short-image
+// warning must be rejected even when the premature-end warning comes last
+// and a valid EOI closes the page. The stuffed FF 00 bytes decode to
+// one-bits, so libjpeg warns about bad Huffman codes inside the delivered
+// rows before the cut entropy ends in the tolerated terminal warning.
+TEST(page_jpeg_adf_earlier_warning_fails) {
+  size_t len;
+  uint8_t *j = make_jpeg(64, 48, &len);
+  uint8_t *t = jpeg_cut_eoi(j, len - 16, &len);
+  size_t sos = jpeg_sos_end(t, len);
+  // SOS body: Ls(2) Ns(1) specs(2*Ns) Ss Se AhAl(3); entropy data follows.
+  size_t ins = sos + 6 + 2 * t[sos + 2] + 8;
+  ASSERT_TRUE(sos > 0 && ins + 8 < len);
+  static const uint8_t stuff[] = {0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00};
+  uint8_t *f = malloc(len + sizeof stuff);
+  ASSERT_TRUE(f);
+  memcpy(f, t, ins);
+  memcpy(f + ins, stuff, sizeof stuff);
+  memcpy(f + ins + sizeof stuff, t + ins, len - ins);
+  brj_scan_px_area_t a = area(64, 48);
+  brj_scan_page_t *pg = brj_scan_page_new(1, BRJ_SCAN_COLOR, 300, &a, true);
+  ASSERT_TRUE(pg);
+  ASSERT_TRUE(feed_jpeg(pg, f, len + sizeof stuff, 300, 40));
+  ASSERT_TRUE(!brj_scan_page_finish(pg));
+  ASSERT_TRUE(!pg->jpeg_intact);
+  free(f);
+  free(t);
+  free(j);
+  brj_scan_page_free(pg);
+}
+
 TEST(page_jpeg_width_mismatch) {
   size_t len;
   uint8_t *j = make_jpeg(64, 48, &len);

@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include <jpeglib.h>
+#include <jerror.h> // JWRN_HIT_MARKER and the other warning codes
 
 typedef struct {
   size_t off, len;
@@ -131,6 +132,7 @@ typedef struct {
   struct jpeg_error_mgr pub;
   jmp_buf jb;
   int warnings;
+  bool bad; // a warning other than the tolerated terminal short-image one
   char warning[JMSG_LENGTH_MAX];
 } jerr_t;
 
@@ -144,6 +146,10 @@ static void jerr_emit(j_common_ptr ci, int level) {
     return;
   jerr_t *e = (jerr_t *)ci->err;
   e->warnings++;
+  // The delivered page may keep its last warning, so an earlier warning must
+  // not be masked by the tolerated terminal one.
+  if (e->pub.msg_code != JWRN_HIT_MARKER)
+    e->bad = true;
   e->pub.format_message(ci, e->warning);
 }
 
@@ -152,6 +158,7 @@ static void jerr_init(struct jpeg_decompress_struct *di, jerr_t *e) {
   e->pub.error_exit = jerr_exit;
   e->pub.emit_message = jerr_emit;
   e->warnings = 0;
+  e->bad = false;
   e->warning[0] = '\0';
 }
 
@@ -169,8 +176,10 @@ static bool jpeg_validate(const brj_scan_page_t *pg, unsigned rows, bool *intact
 
   struct jpeg_decompress_struct di;
   jerr_t e;
-  uint8_t *row = NULL;
-  bool ok = false;
+  // Read after a longjmp from the libjpeg error handler, so both must be
+  // volatile or their values are indeterminate (C17 7.13.2.1).
+  uint8_t *volatile row = NULL;
+  volatile bool ok = false;
   jerr_init(&di, &e);
   jpeg_create_decompress(&di);
   if (setjmp(e.jb))
@@ -183,6 +192,8 @@ static bool jpeg_validate(const brj_scan_page_t *pg, unsigned rows, bool *intact
     goto done;
   di.out_color_space = JCS_RGB;
   jpeg_start_decompress(&di);
+  // Scan has no out-of-memory error code, so a failed row allocation is
+  // reported as an invalid page: rare, and never delivered half-valid.
   row = malloc(pg->row_bytes ? pg->row_bytes : 1);
   if (!row)
     goto done;
@@ -194,8 +205,8 @@ static bool jpeg_validate(const brj_scan_page_t *pg, unsigned rows, bool *intact
   if (e.warnings) {
     // Only the ADF terminal short-image warning is tolerated, and only below
     // the requested height; any warning on a full-height claim means rows
-    // were synthesized.
-    if (rows == pg->req_height ||
+    // were synthesized. An earlier warning must not be masked by the last.
+    if (rows == pg->req_height || e.bad ||
         !strstr(e.warning, "premature end of data segment"))
       goto done;
   }
@@ -213,6 +224,8 @@ static bool rows_have_data(const brj_scan_page_t *pg) {
   const brj_scan_page_priv_t *p = pg->priv;
   if (p->nrows == 0)
     return false;
+  // Scan has no out-of-memory error code, so a failed row allocation is
+  // reported as an invalid page: rare, and never delivered half-valid.
   uint8_t *row = malloc(pg->row_bytes ? pg->row_bytes : 1);
   if (!row)
     return false;
