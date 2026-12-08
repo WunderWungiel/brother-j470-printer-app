@@ -99,12 +99,12 @@ wait_for 10 python3 -c "import socket; socket.create_connection(('127.0.0.1', $R
 wait_for 5 test -e "$TMP/raw-out/job-1.hbp" || fail "fake 9100 did not record the probe"
 rm -f "$TMP/raw-out/job-1.hbp"
 
-# start_service <state dir> <spool dir>: runs the service, sets SVC_PID/URI.
+# start_service <state dir> <spool dir> [eSCL on/off]: sets SVC_PID, PORT and URI.
 start_service() {
   PORT=$(free_port)
   TMPDIR="$TMP" SNAP_COMMON="$TMP" \
     BRJ_DEVICE_HOST=127.0.0.1 BRJ_DEVICE_IPP_PORT=$FAKE_PORT BRJ_DEVICE_RAW_PORT=$RAW_PORT \
-    BRJ_DEVICE_SCAN_PORT=$SCAN_PORT BRJ_ESCL_PORT=$ESCL_PORT BRJ_ESCL=on BRJ_BUTTONS=off \
+    BRJ_DEVICE_SCAN_PORT=$SCAN_PORT BRJ_ESCL_PORT=$ESCL_PORT BRJ_ESCL="${3:-on}" BRJ_BUTTONS=off \
     BRJ_LISTEN_PORT=$PORT BRJ_STATE_DIR="$1" BRJ_SPOOL_DIR="$2" \
     "$SERVICE" server -o log-level=debug -o log-file="$TMP/service.log" &
   SVC_PID=$!
@@ -118,11 +118,98 @@ stop_service() {
   SVC_PID=
 }
 
+expect_start_failure() {
+  local port=$1 spool=$2 diagnostic=$3
+  local status=0
+  TMPDIR="$TMP" SNAP_COMMON="$TMP" BRJ_DEVICE_HOST=127.0.0.1 \
+    BRJ_DEVICE_IPP_PORT=$FAKE_PORT BRJ_DEVICE_RAW_PORT=$RAW_PORT \
+    BRJ_ESCL=off BRJ_BUTTONS=off BRJ_LISTEN_PORT=$port \
+    BRJ_STATE_DIR="$TMP/contender-state" BRJ_SPOOL_DIR="$spool" \
+    timeout 8 "$SERVICE" server -o log-file=- >"$TMP/contender.log" 2>&1 || status=$?
+  [[ $status == 1 ]] && grep -Fq "$diagnostic" "$TMP/contender.log" ||
+    fail "contender using $spool exited $status, expected '$diagnostic': $(cat "$TMP/contender.log")"
+}
+
+# Isolate spool ownership from the scanner and listener ports.
+OWNED="$TMP/owned-spool"
+start_service "$TMP/owner-state" "$OWNED" off
+CLI_PRINTERS=$(TMPDIR="$TMP" SNAP_COMMON="$TMP" BRJ_SPOOL_DIR="$OWNED" \
+  timeout 8 "$SERVICE" printers) || fail "PAPPL CLI could not reach the running server"
+[[ $CLI_PRINTERS == *MFC-J470DW* ]] || fail "PAPPL CLI did not list the running queue"
+OTHER_PORT=$(free_port)
+[[ $OTHER_PORT != "$PORT" ]] || fail "contender must have a distinct IPP port"
+printf 'native spool\n' >"$OWNED/hbp/brj-job-active"
+printf 'pass-through spool\n' >"$OWNED/passthru/brj-job-active"
+printf 'keep me\n' >"$OWNED/hbp/keep-me"
+CLI_DRIVERS=$(TMPDIR="$TMP" SNAP_COMMON="$TMP" BRJ_SPOOL_DIR="$OWNED" \
+  BRJ_LISTEN_PORT=$OTHER_PORT timeout 8 "$SERVICE" drivers) ||
+  fail "PAPPL CLI could not list drivers with an active spool owner"
+[[ $CLI_DRIVERS == *brother_mfcj470dw* ]] || fail "PAPPL CLI did not list the Brother driver"
+
+expect_start_failure "$PORT" "$TMP/same-port-spool" "Unable to listen on localhost:$PORT"
+expect_start_failure "$OTHER_PORT" "$OWNED" "spool directory '$OWNED' is already owned"
+ln -s "$OWNED" "$TMP/root-alias"
+expect_start_failure "$OTHER_PORT" "$TMP/root-alias/." "is already owned"
+touch "$TMP/invalid-spool"
+expect_start_failure "$OTHER_PORT" "$TMP/invalid-spool" "cannot open spool directory '$TMP/invalid-spool'"
+
+mkdir -p "$TMP/aliased-spool/passthru"
+touch "$TMP/aliased-spool/passthru/brj-job-before-alias"
+ln -s "$OWNED/hbp" "$TMP/aliased-spool/hbp"
+expect_start_failure "$OTHER_PORT" "$TMP/aliased-spool" \
+  "cannot open spool directory '$TMP/aliased-spool/hbp'"
+[[ -f $TMP/aliased-spool/passthru/brj-job-before-alias ]] ||
+  fail "contender swept a child before validating the remaining children"
+
+# Move the directory into a second root so its inode is reachable through
+# a real child directory, without requiring bind-mount privileges.
+mkdir -p "$TMP/moved-spool/passthru"
+touch "$TMP/moved-spool/passthru/brj-job-before-conflict"
+mv "$OWNED/hbp" "$TMP/moved-spool/hbp"
+expect_start_failure "$OTHER_PORT" "$TMP/moved-spool" \
+  "spool directory '$TMP/moved-spool/hbp' is already owned"
+[[ -f $TMP/moved-spool/passthru/brj-job-before-conflict ]] ||
+  fail "contender swept a child before taking the remaining locks"
+mv "$TMP/moved-spool/hbp" "$OWNED/hbp"
+[[ $(cat "$OWNED/hbp/brj-job-active") == 'native spool' &&
+   $(cat "$OWNED/passthru/brj-job-active") == 'pass-through spool' ]] ||
+  fail "contender changed the active owner's spool"
+
+# Probe the actual directory locks while the owner is running. This also
+# checks PAPPL's jobs directory, which the libbrj sweep never visits.
+python3 -I - "$OWNED" <<'PY' || fail "a live spool directory could be locked"
+import fcntl
+import os
+import sys
+
+for child in ("jobs", "passthru", "hbp"):
+    fd = os.open(os.path.join(sys.argv[1], child), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pass
+    else:
+        sys.exit(f"{child} is unlocked")
+    finally:
+        os.close(fd)
+PY
+
+# Simulate an interrupted job and prove kernel ownership expires on exit.
+kill -KILL "$SVC_PID"
+wait "$SVC_PID" 2>/dev/null || true
+SVC_PID=
+start_service "$TMP/contender-state" "$OWNED" off
+[[ ! -e $OWNED/hbp/brj-job-active && ! -e $OWNED/passthru/brj-job-active ]] ||
+  fail "restart did not sweep the stale spool files"
+[[ $(cat "$OWNED/hbp/keep-me") == 'keep me' ]] || fail "restart changed an unrelated file"
+stop_service
+
 # 2. Service.
 mkdir -p "$TMP/state" "$TMP/spool/passthru" "$TMP/spool/hbp"
 # Left behind by a killed service; startup must remove them.
 touch "$TMP/spool/passthru/brj-job-stale" "$TMP/spool/hbp/brj-job-stale"
-start_service "$TMP/state" "$TMP/spool"
+ln -s "$TMP/spool" "$TMP/spool-link"
+start_service "$TMP/state" "$TMP/spool-link"
 
 # 3. Attributes.
 ATTRS=$(ipptool -tv "$URI" get-printer-attributes.test)
@@ -201,6 +288,8 @@ TEST
 }
 
 # 4. A fresh queue sends the default job through IPP.
+# Print jobs must still use the directories opened and locked at startup.
+ln -sfn "$TMP/invalid-spool" "$TMP/spool-link"
 "$MKPWG" "$TMP/page.pwg"
 ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
   fail "fresh default Print-Job failed"
@@ -220,6 +309,7 @@ wait_for 20 has_raw 1 || fail "no HBP job reached the fake 9100 within 20 s"
 check_hbp "$TMP/raw-out/job-2.hbp" 1
 (($(num_output) == 1)) || fail "the native job also reached the IPP fake"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the native job"
+ln -sfn "$TMP/spool" "$TMP/spool-link"
 
 # 5. PAPPL does not repeat PWG raster pages per copy; the HBP job must.
 set_rendering native

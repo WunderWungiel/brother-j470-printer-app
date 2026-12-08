@@ -63,37 +63,56 @@ static bool make_dirs(const char *path) {
 }
 
 // $<override>, else $<xdg>/brother-j470<suffix>, else ~/<fallback>/brother-j470<suffix>.
-static void pick_dir(char *buf, size_t len, const char *override,
-                     const char *xdg, const char *fallback, const char *suffix) {
+static int pick_dir(char *buf, size_t len, const char *override,
+                    const char *xdg, const char *fallback, const char *suffix) {
   const char *v = getenv(override);
-  if (v && *v) {
-    snprintf(buf, len, "%s", v);
-    return;
-  }
+  if (v && *v)
+    return snprintf(buf, len, "%s", v);
   v = getenv(xdg);
   if (v && *v)
-    snprintf(buf, len, "%s/brother-j470%s", v, suffix);
-  else
-    snprintf(buf, len, "%s/%s/brother-j470%s", env_or("HOME", "/tmp"),
-             fallback, suffix);
+    return snprintf(buf, len, "%s/brother-j470%s", v, suffix);
+  return snprintf(buf, len, "%s/%s/brother-j470%s", env_or("HOME", "/tmp"),
+                  fallback, suffix);
 }
 
 static void pick_state_dir(char *buf, size_t len) {
   pick_dir(buf, len, "BRJ_STATE_DIR", "XDG_STATE_HOME", ".local/state", "");
 }
 
-// Deletes spool files left by a killed service.
-static void sweep_spool(const char *dir) {
-  DIR *d = opendir(dir);
-  if (!d)
+static int lock_spool_dir(int parent, const char *name, const char *path, int flags) {
+  int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | flags);
+  if (fd < 0) {
+    fprintf(stderr, "brother-j470: cannot open spool directory '%s': %s\n",
+            path, strerror(errno));
+    return -1;
+  }
+  if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
+    if (errno == EWOULDBLOCK)
+      fprintf(stderr, "brother-j470: spool directory '%s' is already owned by another service\n",
+              path);
+    else
+      fprintf(stderr, "brother-j470: cannot lock spool directory '%s': %s\n",
+              path, strerror(errno));
+    close(fd);
+    return -1;
+  }
+  return fd;
+}
+
+// Deletes spool files left by a killed service from the directory we locked.
+static void sweep_spool(int fd) {
+  int scan_fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+  if (scan_fd < 0)
     return;
+  DIR *d = fdopendir(scan_fd);
+  if (!d) {
+    close(scan_fd);
+    return;
+  }
   struct dirent *e;
   while ((e = readdir(d))) {
-    if (strncmp(e->d_name, "brj-job-", 8) != 0)
-      continue;
-    char path[2048];
-    if (snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) < (int)sizeof(path))
-      unlink(path);
+    if (strncmp(e->d_name, "brj-job-", 8) == 0)
+      unlinkat(fd, e->d_name, 0);
   }
   closedir(d);
 }
@@ -245,24 +264,74 @@ static brj_buttons_t *start_buttons(pappl_system_t *system, brj_buttons_web_t **
   return buttons;
 }
 
-pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
-                              void *data) {
+pappl_system_t *brj_cli_system_cb(int num_options, cups_option_t *options,
+                                  void *data) {
   (void)data;
-  char state_dir[STATE_DIR_SIZE], spool_dir[900], jobs_dir[1024];
+  // PAPPL uses this object to list the driver table for the CLI.
+  const char *logfile = cupsGetOption("log-file", num_options, options);
+  return papplSystemCreate(PAPPL_SOPTIONS_NONE, "Brother MFC-J470DW", 0, NULL,
+                           papplGetTempDir(), logfile ? logfile : "-",
+                           parse_loglevel(cupsGetOption("log-level", num_options, options)),
+                           NULL, false);
+}
+
+static pappl_system_t *create_service_system(int num_options, cups_option_t *options) {
+  char state_dir[STATE_DIR_SIZE], spool_dir[900];
   pick_state_dir(state_dir, sizeof(state_dir));
-  pick_dir(spool_dir, sizeof(spool_dir), "BRJ_SPOOL_DIR", "XDG_CACHE_HOME",
-           ".cache", "/spool");
-  // PAPPL keeps its own job files apart from libbrj's spools.
-  snprintf(jobs_dir, sizeof(jobs_dir), "%s/jobs", spool_dir);
-  snprintf(brj_passthru_spool_dir, sizeof(brj_passthru_spool_dir),
-           "%s/passthru", spool_dir);
-  snprintf(brj_hbp_spool_dir, sizeof(brj_hbp_spool_dir), "%s/hbp", spool_dir);
-  snprintf(state_file, sizeof(state_file), "%s/state.conf", state_dir);
-  if (!make_dirs(state_dir) || !make_dirs(jobs_dir) ||
-      !make_dirs(brj_passthru_spool_dir) || !make_dirs(brj_hbp_spool_dir)) {
-    fprintf(stderr, "brother-j470: cannot create %s or %s: %s\n", state_dir,
+  int len = pick_dir(spool_dir, sizeof(spool_dir), "BRJ_SPOOL_DIR",
+                     "XDG_CACHE_HOME", ".cache", "/spool");
+  if (len < 0 || (size_t)len >= sizeof(spool_dir)) {
+    fprintf(stderr, "brother-j470: spool directory path is too long: '%s'\n",
+            env_or("BRJ_SPOOL_DIR", spool_dir));
+    return NULL;
+  }
+  if (!make_dirs(spool_dir)) {
+    fprintf(stderr, "brother-j470: cannot create spool directory '%s': %s\n",
             spool_dir, strerror(errno));
     return NULL;
+  }
+  int spool_fd = lock_spool_dir(AT_FDCWD, spool_dir, spool_dir, 0);
+  if (spool_fd < 0)
+    return NULL;
+
+  enum { JOBS, PASSTHRU, HBP };
+  struct {
+    const char *name;
+    int fd;
+  } children[] = {
+    [JOBS] = { "jobs", -1 },
+    [PASSTHRU] = { "passthru", -1 },
+    [HBP] = { "hbp", -1 },
+  };
+  size_t child_count = sizeof(children) / sizeof(children[0]);
+  pappl_system_t *system = NULL;
+  for (size_t i = 0; i < child_count; i++) {
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/%s", spool_dir, children[i].name);
+    if (mkdirat(spool_fd, children[i].name, 0700) && errno != EEXIST) {
+      fprintf(stderr, "brother-j470: cannot create spool directory '%s': %s\n",
+              path, strerror(errno));
+      goto fail;
+    }
+    children[i].fd = lock_spool_dir(spool_fd, children[i].name, path, O_NOFOLLOW);
+    if (children[i].fd < 0)
+      goto fail;
+  }
+
+  // PAPPL and libbrj take paths. Keep job access anchored to the locked
+  // directories even when a configured path is renamed or repointed.
+  char jobs_dir[32];
+  snprintf(jobs_dir, sizeof(jobs_dir), "/proc/self/fd/%d", children[JOBS].fd);
+  snprintf(brj_passthru_spool_dir, sizeof(brj_passthru_spool_dir),
+           "/proc/self/fd/%d", children[PASSTHRU].fd);
+  snprintf(brj_hbp_spool_dir, sizeof(brj_hbp_spool_dir),
+           "/proc/self/fd/%d", children[HBP].fd);
+
+  snprintf(state_file, sizeof(state_file), "%s/state.conf", state_dir);
+  if (!make_dirs(state_dir)) {
+    fprintf(stderr, "brother-j470: cannot create state directory '%s': %s\n",
+            state_dir, strerror(errno));
+    goto fail;
   }
 
   const char *logfile = cupsGetOption("log-file", num_options, options);
@@ -275,22 +344,20 @@ pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
   brj_raw_port = env_int("BRJ_DEVICE_RAW_PORT", DEFAULT_RAW_PORT);
 
   // Global PAPPL authentication would also require credentials for Print-Job.
-  pappl_system_t *system = papplSystemCreate(
+  system = papplSystemCreate(
     PAPPL_SOPTIONS_MULTI_QUEUE | PAPPL_SOPTIONS_WEB_INTERFACE,
     "Brother MFC-J470DW", port, "_print,_universal", jobs_dir,
     logfile ? logfile : "-", loglevel, NULL, false);
   if (!system)
-    return NULL;
+    goto fail;
   if (!papplSystemAddListeners(system, "localhost")) {
     papplLog(system, PAPPL_LOGLEVEL_FATAL,
              "Unable to listen on localhost:%d.", port);
-    papplSystemDelete(system);
-    return NULL;
+    goto fail;
   }
-  // Only after the port is ours, so a second instance cannot delete the
-  // files of a running one.
-  sweep_spool(brj_passthru_spool_dir);
-  sweep_spool(brj_hbp_spool_dir);
+  // PAPPL manages its own jobs directory. Sweep only libbrj's spools.
+  sweep_spool(children[PASSTHRU].fd);
+  sweep_spool(children[HBP].fd);
 
   brj_device_register_scheme();
   papplSystemSetPrinterDrivers(system, 1, brj_drivers, brj_autoadd_cb, NULL,
@@ -306,8 +373,7 @@ pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
       papplLog(system, PAPPL_LOGLEVEL_FATAL,
                "No printer configured: set BRJ_DEVICE_HOST to the printer's "
                "hostname (e.g. BRWxxxxxxxxxxxx.local).");
-      papplSystemDelete(system);
-      return NULL;
+      goto fail;
     }
     char uri[1024];
     brj_device_uri(uri, sizeof(uri), brj_device_host, device_port);
@@ -317,8 +383,7 @@ pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
     if (!printer) {
       papplLog(system, PAPPL_LOGLEVEL_FATAL, "Unable to create printer: %s",
                strerror(errno));
-      papplSystemDelete(system);
-      return NULL;
+      goto fail;
     }
     papplSystemSetDefaultPrinterID(system, papplPrinterGetID(printer));
     created = true;
@@ -331,7 +396,18 @@ pappl_system_t *brj_system_cb(int num_options, cups_option_t *options,
              state_file);
   papplSystemAddTimerCallback(system, time(NULL), BRJ_STATUS_TICK,
                               brj_status_timer_cb, NULL);
+  // The process owns the lock fds after startup. PAPPL's detached HTTP
+  // threads can still use the spool after papplSystemRun returns.
   return system;
+
+fail:
+  if (system)
+    papplSystemDelete(system);
+  for (size_t i = 0; i < child_count; i++)
+    if (children[i].fd >= 0)
+      close(children[i].fd);
+  close(spool_fd);
+  return NULL;
 }
 
 static int read_server_options(const char *path, int count, cups_option_t **options) {
@@ -355,7 +431,7 @@ static int read_server_options(const char *path, int count, cups_option_t **opti
 }
 
 static pappl_system_t *create_server(const char *base_name, int num_options,
-                                    cups_option_t *options, void *data) {
+                                    cups_option_t *options) {
   // Preserve PAPPL's command-line and configuration-file precedence.
   cups_option_t *settings = NULL;
   int count = 0;
@@ -378,7 +454,7 @@ static pappl_system_t *create_server(const char *base_name, int num_options,
     count = read_server_options(path, count, &settings);
   }
 
-  pappl_system_t *system = brj_system_cb(count, settings, data);
+  pappl_system_t *system = create_service_system(count, settings);
   cupsFreeOptions(count, settings);
   return system;
 }
@@ -386,11 +462,12 @@ static pappl_system_t *create_server(const char *base_name, int num_options,
 int brj_server_cb(const char *base_name, int num_options, cups_option_t *options,
                   int num_files, char **files, void *data) {
   (void)files;
+  (void)data;
   if (num_files) {
     fprintf(stderr, "%s: The server command takes no files.\n", base_name);
     return 1;
   }
-  pappl_system_t *system = create_server(base_name, num_options, options, data);
+  pappl_system_t *system = create_server(base_name, num_options, options);
   if (!system)
     return 1;
 
