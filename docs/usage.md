@@ -169,6 +169,53 @@ own rendering for now. Native is one switch away, per job or as the
 default; see [Colour calibration](#colour-calibration) for what is
 measured.
 
+### What each path actually prints
+
+The queue accepts the same options on both paths. What reaches the paper
+differs:
+
+| | `printer` | `native` |
+|---|---|---|
+| input resolution | the queue advertises 300 and 600 dpi, default 600 | same |
+| resolution sent | 300 dpi PWG: a 600 dpi job is averaged down 2×2 | 600×300 (plain paper) or 1200×2400 HQ (photo/inkjet media), from 300 or 600 dpi input |
+| `print-quality` | `normal` and `high` passed on; `draft` prints `normal` | draft scales ink × 0.8; high prints one direction on plain paper |
+| `brother-ink-save` | ignored | ink × 0.7 |
+| `brother-quality=photographic` | ignored | no effect on output (see below) |
+| `media-type` | the printer's IPP knows only three: `stationery-heavyweight` → `stationery`; `stationery-inkjet`, `photographic-matte` and `transparency` → `stationery-inkjet`; `photographic-high-gloss` → `photographic-glossy`; anything else → `stationery` | all seven types, each with its own mode and ink limit |
+| borderless (margins 0) | passed on for A4, Letter, A6, 4×6, 5×7, 5×8 and Photo L; other sizes print with borders | the same sizes, except on transparency; see [Combinations the printer can't do](#combinations-the-printer-cant-do) |
+| duplex | passed on | plain paper on A4, Letter, Executive or A5, not borderless |
+
+`brother-quality=photographic` stays for compatibility only. Brother's Linux
+filter produced byte-identical streams for its Normal, Photo and Best
+settings on the same photo or inkjet media (`md-glossy-{fast,photo,best}`
+share one hash; inkjet Normal equals Photo). That equality was measured
+with Brother's **Linux** filter; the Windows driver's Natural/Vivid and
+outline ink-save settings were not compared.
+
+When the path changes what was asked for — a fallback from native to
+printer, the 600 to 300 dpi reduction, a media mapping, an ignored option,
+borderless the path can't do, or a native combination limit — the job log
+has a warning and the queue's job message (`job-state-message`, shown by
+CUPS and the web interface) lists the changes after the delivery note, for
+example:
+
+```
+Sent to the printer. Changes: Reduced 600 dpi to 300 dpi for the printer's own rendering.
+```
+
+A native job's message always keeps `Check the device for physical
+completion.` A transport error or an unconfirmed delivery replaces the
+notes: the job log still has them. A job PAPPL aborts before sending (for
+example a raster whose last page is cut short) sends nothing and keeps its
+error.
+
+Not yet checked on paper: borderless 4×6 glossy and DL envelopes on the
+native path (no stock was available in Phases 2 and 6), and borderless and
+the media mapping on the printer path
+([Phase 6 acceptance](acceptance/phase6.md)). The tables above for those
+cases come from the captured Brother layouts and the printer's advertised
+capabilities.
+
 **Firewall:** nothing to open. The service connects *out* to the printer's
 port 9100 (and 631); nothing connects in except on `localhost:8631`.
 
@@ -221,7 +268,8 @@ Brother's driver would put down.
 ### Combinations the printer can't do
 
 A job asking for one of these still prints, with the nearest setting the
-printer can do. The job log gets a warning saying what changed:
+printer can do. The job log gets a warning saying what changed, and the
+job message lists it:
 
 | request | prints as |
 |---|---|

@@ -6,6 +6,7 @@
 
 #include <brj.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -220,7 +221,55 @@ typedef struct {
   unsigned full_width, bpp;   // full-res pixels, bytes per pixel
   bool have_prev;
   unsigned prev_y;
+  unsigned lines;             // lines written to the current page
+  // Set when a driver callback failed. PAPPL ignores rwriteline's result,
+  // and its image filters call rendjob before marking the job aborted.
+  bool failed;
+  // Where the effective job differs from the request: one sentence each,
+  // published as job-state-message when the job is handed off.
+  char notes[640];
+  bool notes_cut;             // a note did not fit (it is in the job log)
 } brj_job_t;
+
+// Logs a warning and keeps it for the job message. Returns false if the job
+// already has this note (a per-page fact is reported once).
+static bool job_note(pappl_job_t *job, brj_job_t *bj, const char *fmt, ...)
+  _PAPPL_FORMAT(3, 4);
+static bool job_note(pappl_job_t *job, brj_job_t *bj, const char *fmt, ...) {
+  char text[sizeof(bj->notes)];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(text, sizeof(text), fmt, ap);
+  va_end(ap);
+  if (strstr(bj->notes, text))
+    return false;
+  papplLogJob(job, PAPPL_LOGLEVEL_WARN, "%s", text);
+  size_t len = strlen(bj->notes);
+  if (len + (len ? 1 : 0) + strlen(text) >= sizeof(bj->notes))
+    bj->notes_cut = true;
+  else
+    snprintf(bj->notes + len, sizeof(bj->notes) - len, "%s%s", len ? " " : "",
+             text);
+  return true;
+}
+
+// A callback failure that leaves nothing to send: log it and make it the
+// job's message, which rendjob then keeps.
+static bool job_fail(pappl_job_t *job, brj_job_t *bj, const char *fmt, ...)
+  _PAPPL_FORMAT(3, 4);
+static bool job_fail(pappl_job_t *job, brj_job_t *bj, const char *fmt, ...) {
+  char text[512];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(text, sizeof(text), fmt, ap);
+  va_end(ap);
+  if (!bj->failed) {
+    bj->failed = true;
+    papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "%s", text);
+    papplJobSetMessage(job, "%s", text);
+  }
+  return false;
+}
 
 static void job_free(brj_job_t *bj) {
   if (!bj)
@@ -275,14 +324,19 @@ static bool passthru_borderless(const pappl_media_col_t *mc) {
 }
 
 // Pass-through can't do what only our pipeline does; say so in the job log
-// rather than drop it silently.
-static void warn_passthru_ignored(pappl_job_t *job, pappl_pr_options_t *o,
-                                  ipp_t *pattrs) {
+// and message rather than drop it silently.
+static void warn_passthru_ignored(pappl_job_t *job, brj_job_t *bj,
+                                  pappl_pr_options_t *o, ipp_t *pattrs) {
   const char *type = o->media.type[0] ? o->media.type : NULL;
   const char *dev = brj_passthru_media_type(type);
   if (type && strcmp(type, dev) != 0)
-    papplLogJob(job, PAPPL_LOGLEVEL_WARN,
-                "The printer's own rendering has no %s; using %s.", type, dev);
+    job_note(job, bj, "The printer's own rendering has no %s; using %s.", type,
+             dev);
+  if (margins_zero(&o->media) && !passthru_borderless(&o->media))
+    job_note(job, bj,
+             "The printer's own rendering can't print %s borderless; "
+             "printing with borders.",
+             o->media.size_name[0] ? o->media.size_name : "this size");
   char ignored[128] = "";
   if (vendor_is(o, pattrs, "brother-ink-save", "on"))
     strcat(ignored, ", ink-save");
@@ -291,8 +345,8 @@ static void warn_passthru_ignored(pappl_job_t *job, pappl_pr_options_t *o,
   if (vendor_is(o, pattrs, "brother-quality", "photographic"))
     strcat(ignored, ", photographic quality");
   if (ignored[0])
-    papplLogJob(job, PAPPL_LOGLEVEL_WARN,
-                "Ignored with brother-rendering=printer: %s.", ignored + 2);
+    job_note(job, bj, "Ignored with brother-rendering=printer: %s.",
+             ignored + 2);
 }
 
 static bool start_passthru(pappl_job_t *job, pappl_pr_options_t *o,
@@ -355,11 +409,11 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
   bool native = !vendor_is(o, pattrs, "brother-rendering", "printer");
   brj_hbp_settings_t s;
   if (native && !native_raster_ok(&o->header)) {
-    papplLogJob(job, PAPPL_LOGLEVEL_WARN,
-                "Raster (%u bpp, colour space %d, %ux%u dpi) can't be "
-                "printed natively; passing through.",
-                o->header.cupsBitsPerPixel, (int)o->header.cupsColorSpace,
-                o->header.HWResolution[0], o->header.HWResolution[1]);
+    job_note(job, bj,
+             "Raster (%u bpp, colour space %d, %ux%u dpi) can't be "
+             "printed natively; passing through.",
+             o->header.cupsBitsPerPixel, (int)o->header.cupsColorSpace,
+             o->header.HWResolution[0], o->header.HWResolution[1]);
     native = false;
   }
   if (native) {
@@ -376,17 +430,17 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     };
     char err[256] = "";
     if (!brj_hbp_resolve(brj_model_j470dw(), &rq, &s, err, sizeof(err))) {
-      papplLogJob(job, PAPPL_LOGLEVEL_WARN, "%s; passing through.", err);
+      job_note(job, bj, "%s; passing through.", err);
       native = false;
     }
   }
   if (!native)
-    warn_passthru_ignored(job, o, pattrs);
+    warn_passthru_ignored(job, bj, o, pattrs);
   ippDelete(pattrs);
 
   if (native) {
     if (s.warning[0])
-      papplLogJob(job, PAPPL_LOGLEVEL_WARN, "%s", s.warning);
+      job_note(job, bj, "%s", s.warning);
     brj_hbp_cfg_t cfg = {
       .host = host, .port = brj_raw_port,
       .spool_dir = brj_hbp_spool_dir,
@@ -419,35 +473,41 @@ static bool rstartpage(pappl_job_t *job, pappl_pr_options_t *o,
                        pappl_device_t *device, unsigned page) {
   (void)device;
   brj_job_t *bj = papplJobGetData(job);
-  if (!bj)
+  if (!bj || bj->failed)
     return false;
+  bj->lines = 0;
   // PAPPL counts pages from 0; libbrj from 1 (and tracks sides itself).
   if (bj->hbp)
-    return brj_hbp_start_page(bj->hbp, &o->header, page + 1);
+    return brj_hbp_start_page(bj->hbp, &o->header, page + 1) ||
+           job_fail(job, bj, "Unable to spool page %u for the printer.",
+                    page + 1);
   bool at600 = o->header.HWResolution[0] == 600 &&
                o->header.HWResolution[1] == 600;
   bj->halve = at600 && brj_halve_header(&o->header, &bj->half);
-  if (at600 && !bj->halve) {
+  if (at600 && !bj->halve)
     // The printer's IPP takes 300 dpi only; don't send what it can't print.
-    papplLogJob(job, PAPPL_LOGLEVEL_ERROR,
-                "Can't reduce this 600 dpi raster (%u bpp) to 300 dpi for "
-                "the printer's own rendering.", o->header.cupsBitsPerPixel);
-    return false;
-  }
+    return job_fail(job, bj,
+                    "Can't reduce this 600 dpi raster (%u bpp) to 300 dpi for "
+                    "the printer's own rendering.",
+                    o->header.cupsBitsPerPixel);
   bj->have_prev = false;
-  if (!bj->halve)
-    return brj_passthru_start_page(bj->pt, &o->header, page + 1);
-  bj->full_width = o->header.cupsWidth;
-  bj->bpp = o->header.cupsBitsPerPixel / 8;
-  free(bj->prev);
-  free(bj->out);
-  bj->prev = malloc(o->header.cupsBytesPerLine);
-  bj->out = malloc(bj->half.cupsBytesPerLine);
-  if (!bj->prev || !bj->out) {
-    papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Out of memory.");
-    return false;
+  const cups_page_header2_t *h = &o->header;
+  if (bj->halve) {
+    job_note(job, bj,
+             "Reduced 600 dpi to 300 dpi for the printer's own rendering.");
+    bj->full_width = o->header.cupsWidth;
+    bj->bpp = o->header.cupsBitsPerPixel / 8;
+    free(bj->prev);
+    free(bj->out);
+    bj->prev = malloc(o->header.cupsBytesPerLine);
+    bj->out = malloc(bj->half.cupsBytesPerLine);
+    if (!bj->prev || !bj->out)
+      return job_fail(job, bj, "Out of memory.");
+    h = &bj->half;
   }
-  return brj_passthru_start_page(bj->pt, &bj->half, page + 1);
+  return brj_passthru_start_page(bj->pt, h, page + 1) ||
+         job_fail(job, bj, "Unable to spool page %u for the printer.",
+                  page + 1);
 }
 
 // Writes half-res line y / 2 from the stored even line and `line` (or the
@@ -464,34 +524,59 @@ static bool rwriteline(pappl_job_t *job, pappl_pr_options_t *o,
                        const unsigned char *line) {
   (void)device;
   brj_job_t *bj = papplJobGetData(job);
-  if (!bj)
+  if (!bj || bj->failed)
     return false;
+  bj->lines++;
+  bool ok;
   if (bj->hbp)
-    return brj_hbp_write_line(bj->hbp, y, line);
-  if (!bj->halve)
-    return brj_passthru_write_line(bj->pt, y, line);
-  if (bj->have_prev && y / 2 != bj->prev_y / 2 && !halve_flush(bj, NULL))
-    return false;
-  if (y % 2 == 0 || !bj->have_prev) {
+    ok = brj_hbp_write_line(bj->hbp, y, line);
+  else if (!bj->halve)
+    ok = brj_passthru_write_line(bj->pt, y, line);
+  else if (bj->have_prev && y / 2 != bj->prev_y / 2 && !halve_flush(bj, NULL))
+    ok = false;
+  else if (y % 2 == 0 || !bj->have_prev) {
     memcpy(bj->prev, line, o->header.cupsBytesPerLine);
     bj->prev_y = y;
     bj->have_prev = true;
-    return y % 2 == 0 || halve_flush(bj, NULL);
-  }
-  return halve_flush(bj, line);
+    ok = y % 2 == 0 || halve_flush(bj, NULL);
+  } else
+    ok = halve_flush(bj, line);
+  return ok || job_fail(job, bj, "Unable to spool raster line %u.", y);
 }
 
 static bool rendpage(pappl_job_t *job, pappl_pr_options_t *o,
                      pappl_device_t *device, unsigned page) {
-  (void)o; (void)device; (void)page;
+  (void)device;
   brj_job_t *bj = papplJobGetData(job);
-  if (!bj)
+  if (!bj || bj->failed)
     return false;
+  // PAPPL skips the rest of a page cut short in a PWG stream and carries
+  // on as if it were complete.
+  if (bj->lines < o->header.cupsHeight && !job_canceled(job))
+    return job_fail(job, bj,
+                    "Page %u is incomplete (%u of %u lines); nothing was "
+                    "sent to the printer.",
+                    page + 1, bj->lines, o->header.cupsHeight);
+  bool ok;
   if (bj->hbp)
-    return brj_hbp_end_page(bj->hbp);
-  if (bj->halve && bj->have_prev && !halve_flush(bj, NULL))
-    return false;
-  return brj_passthru_end_page(bj->pt);
+    ok = brj_hbp_end_page(bj->hbp);
+  else
+    ok = (!bj->halve || !bj->have_prev || halve_flush(bj, NULL)) &&
+         brj_passthru_end_page(bj->pt);
+  return ok || job_fail(job, bj, "Unable to spool page %u for the printer.",
+                        page + 1);
+}
+
+// The message for a job handed off without a transport error.
+static void publish_handoff(pappl_job_t *job, const brj_job_t *bj) {
+  const char *handoff =
+    bj->hbp ? "Sent to the printer. Check the device for physical completion."
+            : "Sent to the printer.";
+  if (bj->notes[0])
+    papplJobSetMessage(job, "%s Changes: %s%s", handoff, bj->notes,
+                       bj->notes_cut ? " More in the job log." : "");
+  else if (bj->hbp)
+    papplJobSetMessage(job, "%s", handoff);
 }
 
 static bool rendjob(pappl_job_t *job, pappl_pr_options_t *o,
@@ -504,7 +589,10 @@ static bool rendjob(pappl_job_t *job, pappl_pr_options_t *o,
   bool ok = true;
   char err[512] = "";
   bool locked = false;
-  if (!job_canceled(job)) {
+  // PAPPL calls rendjob to clean up after it aborts a raster job too: send
+  // nothing then, and keep the error that ended the job.
+  bool aborted = bj->failed || papplJobGetState(job) == IPP_JSTATE_ABORTED;
+  if (!aborted && !job_canceled(job)) {
     locked = brj_devlock_try(BRJ_DEV_PRINT);
     if (!locked) {
       papplLogJob(job, PAPPL_LOGLEVEL_INFO, "Waiting for the scanner.");
@@ -527,11 +615,16 @@ static bool rendjob(pappl_job_t *job, pappl_pr_options_t *o,
   } else {
     brj_passthru_abort(bj->pt);
   }
-  if (err[0]) {
+  if (aborted) {
+    papplLogJob(job, PAPPL_LOGLEVEL_INFO,
+                "Job aborted before it was sent; spool discarded.");
+    ok = false;
+  } else if (err[0]) {
+    // Transport errors and uncertain delivery outrank option notices.
     papplJobSetMessage(job, "%s", err);
     papplLogJob(job, ok ? PAPPL_LOGLEVEL_WARN : PAPPL_LOGLEVEL_ERROR, "%s", err);
-  } else if (locked && bj->hbp && !job_canceled(job)) {
-    papplJobSetMessage(job, "Sent to the printer. Check the device for physical completion.");
+  } else if (locked && !job_canceled(job)) {
+    publish_handoff(job, bj);
   }
   job_free(bj);
   request_query(papplJobGetPrinter(job), true);

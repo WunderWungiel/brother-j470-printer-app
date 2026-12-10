@@ -287,6 +287,42 @@ TEST
     fail "Set-Printer-Attributes brother-rendering-default=$1 failed"
 }
 
+cat >"$TMP/job-attrs.test" <<'TEST'
+{
+  OPERATION Get-Job-Attributes
+  GROUP operation-attributes-tag
+  ATTR charset attributes-charset utf-8
+  ATTR language attributes-natural-language en
+  ATTR uri printer-uri $uri
+  ATTR integer job-id $job_id
+  STATUS successful-ok
+}
+TEST
+# submit <file> <test> [ipptool option]: Print-Job; sets JOB_ID from the
+# IPP response.
+submit() {
+  local out
+  out=$(ipptool -tv -T 60 ${3:+"$3"} -f "$1" -d filetype=image/pwg-raster "$URI" "$2") ||
+    fail "Print-Job with $2 failed: $out"
+  JOB_ID=$(awk '/job-id \(integer\) = / {print $NF; exit}' <<<"$out")
+  [[ $JOB_ID =~ ^[0-9]+$ ]] || fail "Print-Job with $2 returned no job ID: $out"
+}
+# job_status <job-id>: sets STATE and MESSAGE from Get-Job-Attributes.
+job_status() {
+  local out
+  out=$(ipptool -tv -d job_id="$1" "$URI" "$TMP/job-attrs.test") ||
+    fail "Get-Job-Attributes for job $1 failed: $out"
+  STATE=$(sed -n 's/^ *job-state (enum) = //p' <<<"$out")
+  MESSAGE=$(sed -n 's/^ *job-state-message ([^)]*) = //p' <<<"$out")
+}
+# job_test <file> <extra attribute lines...>: print-job.test plus attributes.
+job_test() {
+  local out=$1; shift
+  awk -v extra="$(printf '    %s\n' "$@")" \
+    '{ print } /ATTR integer copies 1/ { print extra }' "$PRINT_TEST" >"$out"
+}
+PRINT_TEST="$(dirname "$(command -v ipptool)")/../share/cups/ipptool/print-job.test"
+
 # 4. A fresh queue sends the default job through IPP.
 # Print jobs must still use the directories opened and locked at startup.
 ln -sfn "$TMP/invalid-spool" "$TMP/spool-link"
@@ -298,18 +334,44 @@ wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the fresh def
 (( $(num_raw) == 0 )) || fail "fresh default job reached the fake 9100"
 
 # An explicit native job overrides the fresh queue's printer default.
-PRINT_TEST="$(dirname "$(command -v ipptool)")/../share/cups/ipptool/print-job.test"
-sed '/ATTR integer copies 1/a\    ATTR keyword brother-rendering native' \
-  "$PRINT_TEST" >"$TMP/native.test"
-RESULT=$(ipptool -tv -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" "$TMP/native.test") ||
-  fail "explicit native Print-Job failed: $RESULT"
-grep -q 'Sent to the printer. Check the device for physical completion.' <<<"$RESULT" ||
-  fail "native delivery message missing: $RESULT"
+job_test "$TMP/native.test" 'ATTR keyword brother-rendering native'
+submit "$TMP/page.pwg" "$TMP/native.test"
+# A plain native job changes nothing it was asked for: only the handoff note.
+job_status "$JOB_ID"
+[[ $MESSAGE == 'Sent to the printer. Check the device for physical completion.' ]] ||
+  fail "plain native job message is '$MESSAGE'"
 wait_for 20 has_raw 1 || fail "no HBP job reached the fake 9100 within 20 s"
 check_hbp "$TMP/raw-out/job-2.hbp" 1
 (($(num_output) == 1)) || fail "the native job also reached the IPP fake"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the native job"
 ln -sfn "$TMP/spool" "$TMP/spool-link"
+
+# 4b. PAPPL streams PWG raster and pads or skips a page cut short, so the
+# driver must refuse to send a job whose last page is incomplete.
+"$MKPWG" "$TMP/two.pwg" 2
+python3 -I - "$TMP/page.pwg" "$TMP/two.pwg" "$TMP/cut.pwg" <<'PY'
+import os, sys
+one, two, out = sys.argv[1:]
+page = os.path.getsize(one) - 4 - 1796      # sync word, then header + data
+size = 4 + 2 * (1796 + page)
+assert os.path.getsize(two) == size, (os.path.getsize(two), size)
+data = open(two, "rb").read(4 + 1796 + page + 1796 + page // 2)
+open(out, "wb").write(data)
+PY
+for route in native printer; do
+  job_test "$TMP/cut-$route.test" "ATTR keyword brother-rendering $route"
+  outputs=$(num_output) raws=$(num_raw)
+  # Content-Length: with chunking PAPPL waits out its HTTP timeout for the
+  # rest of the page before the driver sees it.
+  submit "$TMP/cut.pwg" "$TMP/cut-$route.test" -L
+  job_status "$JOB_ID"
+  [[ $STATE == aborted ]] || fail "truncated $route job ended '$STATE' ($MESSAGE)"
+  [[ $MESSAGE != *'Sent to the printer'* ]] ||
+    fail "truncated $route job reported delivery: $MESSAGE"
+  (($(num_output) == outputs && $(num_raw) == raws)) ||
+    fail "truncated $route job reached a device"
+  wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the truncated $route job"
+done
 
 # 5. PAPPL does not repeat PWG raster pages per copy; the HBP job must.
 set_rendering native
@@ -335,8 +397,10 @@ wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the pass-thro
 # The device takes 300 dpi PWG only; a 600 dpi job is passed on halved.
 set_rendering printer
 "$MKPWG" "$TMP/page600.pwg" 1 600
-ipptool -q -f "$TMP/page600.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
-  fail "600 dpi pass-through Print-Job to the service failed"
+submit "$TMP/page600.pwg" "$PRINT_TEST"
+job_status "$JOB_ID"
+[[ $MESSAGE == 'Sent to the printer. Changes: Reduced 600 dpi to 300 dpi for the printer'"'"'s own rendering.' ]] ||
+  fail "600 dpi pass-through job message is '$MESSAGE'"
 wait_for 20 has_outputs 3 || fail "600 dpi pass-through job did not reach the IPP fake within 20 s"
 newest=$(ls -t "$TMP"/fake-out/* | head -n 1)
 # PWG header: HWResolution at byte 276 after the 4-byte sync word; width at 372.
@@ -350,6 +414,26 @@ print(x, y, w, h)' "$newest")
 (($(num_raw) == 2)) || fail "the 600 dpi pass-through job reached the fake 9100"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the 600 dpi pass-through job"
 
+# 6a. Pass-through maps matte to the device's inkjet type and cannot apply
+# draft or ink-save. The device gets the effective options; the queue says so.
+job_test "$TMP/substitute.test" 'ATTR enum print-quality 3' \
+  'ATTR keyword brother-ink-save on' \
+  'ATTR collection media-col { MEMBER keyword media-type photographic-matte }'
+FAKE_LINES=$(wc -l <"$TMP/fake.log")
+submit "$TMP/page.pwg" "$TMP/substitute.test"
+job_status "$JOB_ID"
+[[ $MESSAGE == 'Sent to the printer. Changes: The printer'"'"'s own rendering has no photographic-matte; using stationery-inkjet. Ignored with brother-rendering=printer: ink-save, draft quality (printing normal).' ]] ||
+  fail "substituted pass-through job message is '$MESSAGE'"
+wait_for 20 has_outputs 4 || fail "substituted pass-through job did not reach the IPP fake"
+FORWARDED=$(tail -n +"$((FAKE_LINES + 1))" "$TMP/fake.log")
+grep -q 'media-type=stationery-inkjet' <<<"$FORWARDED" &&
+  grep -q '^ *print-quality (enum) normal$' <<<"$FORWARDED" ||
+  fail "the device did not get media-type stationery-inkjet and normal quality: $FORWARDED"
+! grep -q 'photographic-matte\|brother-ink-save\|print-quality (enum) draft' <<<"$FORWARDED" ||
+  fail "a requested-only option reached the device: $FORWARDED"
+(($(num_raw) == 2)) || fail "the substituted pass-through job reached the fake 9100"
+wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the substituted pass-through job"
+
 # 6b. A state.conf written by the Phase 1 service works unchanged: it keeps
 # Phase 1's pass-through (the default), and switches to native on request.
 stop_service
@@ -359,7 +443,7 @@ sed -e "s/@HOST@/127.0.0.1/" -e "s/@PORT@/$FAKE_PORT/" \
 start_service "$TMP/state1" "$TMP/spool1"
 ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
   fail "Print-Job to the Phase 1 upgraded service failed"
-wait_for 20 has_outputs 4 || fail "upgraded Phase 1 install did not pass through within 20 s"
+wait_for 20 has_outputs 5 || fail "upgraded Phase 1 install did not pass through within 20 s"
 (($(num_raw) == 2)) || fail "the upgraded install's default job reached the fake 9100"
 wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the upgraded install's job"
 set_rendering native
@@ -367,7 +451,7 @@ ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test
   fail "native Print-Job to the Phase 1 upgraded service failed"
 wait_for 20 has_raw 3 || fail "upgraded Phase 1 install did not print natively within 20 s"
 check_hbp "$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)" 1
-(($(num_output) == 4)) || fail "the upgraded install's native job reached the IPP fake"
+(($(num_output) == 5)) || fail "the upgraded install's native job reached the IPP fake"
 wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the upgraded install's native job"
 
 # 7. The real device's mDNS name, when one is configured (warning only).
@@ -485,10 +569,17 @@ XML
   RAW_PID=$!
   wait_for 5 grep -q '^listening ' "$TMP/raw-unconfirmed.log" ||
     fail "slow-close fake did not start"
-  RESULT=$(ipptool -tv -T 40 -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" "$TMP/native.test") ||
-    fail "uncertain Print-Job request failed: $RESULT"
-  JOB_ID=$(awk '/job-id \(integer\) = / {print $NF; exit}' <<<"$RESULT")
-  [[ $JOB_ID =~ ^[0-9]+$ ]] || fail "missing job ID: $RESULT"
+  # Duplex on glossy also draws a resolver warning, which must not displace
+  # the delivery uncertainty in the queue.
+  job_test "$TMP/glossy-duplex.test" 'ATTR keyword brother-rendering native' \
+    'ATTR keyword sides two-sided-long-edge' \
+    'ATTR collection media-col { MEMBER keyword media-type photographic-glossy }'
+  submit "$TMP/page.pwg" "$TMP/glossy-duplex.test"
+  grep -q "\[Job $JOB_ID\] two-sided printing needs plain paper; printing one-sided\." \
+    "$TMP/service.log" || fail "the glossy duplex job logged no resolver warning"
+  job_status "$JOB_ID"
+  [[ $MESSAGE != *two-sided* && $MESSAGE != *Changes* ]] ||
+    fail "a print-option notice displaced the delivery message: $MESSAGE"
   cat >"$TMP/get-job.test" <<'TEST'
 {
   OPERATION Get-Job-Attributes

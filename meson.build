@@ -183,7 +183,7 @@ test('hbp-cli', python3,
 test('service-smoke', find_program('tests/integration/service-smoke.sh'),
   args: [brother_j470, mkpwg],
   depends: [brother_j470, mkpwg],
-  timeout: 220)
+  timeout: 300)
 
 if get_option('manual')
   executable('status_live', 'tests/manual/status_live.c',
