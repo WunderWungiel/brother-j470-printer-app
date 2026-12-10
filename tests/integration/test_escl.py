@@ -316,7 +316,7 @@ class EsclServiceTest(unittest.TestCase):
     def test_scanimage_airscan(self):
         scanimage = shutil.which("scanimage")
         if not scanimage:
-            self.skipTest("scanimage is unavailable")
+            self.skipTest("scanimage (SANE) is unavailable")
         self.start()
         config = self.s.dir / "sane"
         config.mkdir()
@@ -329,7 +329,7 @@ class EsclServiceTest(unittest.TestCase):
                                  text=True, timeout=30)
         device = "airscan:e0:Test"
         if device not in listing.stdout:
-            self.skipTest("scanimage -L did not list the configured airscan device")
+            self.skipTest("sane-airscan backend unavailable: scanimage -L did not list the configured airscan device")
         output = self.s.dir / "out.png"
         result = subprocess.run(
             [scanimage, "-d", device, "--mode", "Gray", "--resolution", "300",

@@ -139,11 +139,25 @@ test('escl_dnssd', executable('test_escl_dnssd', 'tests/test_escl_dnssd.c',
 brj = executable('brj', 'src/brj.c', dependencies: libbrj_dep, install: true)
 
 # Our encoder against Brother's captures; skips without fixtures/private/hbp or gs.
+# Python suites run with verbosity=2 so every skipped case and its reason
+# appears in meson-logs/testlog.txt.
 python3 = find_program('python3')
 test('pages', python3,
   args: ['-I', meson.project_source_root() / 'tests' / 'tools' / 'test_pages.py'])
 test('measure', python3,
   args: ['-I', meson.project_source_root() / 'tests' / 'tools' / 'test_measure.py'])
+
+# Capture-tool decoders: synthetic cases always run; cases that replay
+# fixtures/private/{hbp,scan,skey} are logged as skipped (with the reason)
+# when those captures are absent.
+# hbpdump decodes every HBP capture (~2.5 min with fixtures present).
+foreach t : [['hbpdump', 'test_hbpdump.py', 600],
+             ['scandump', 'test_scandump.py', 120],
+             ['skey-probe', 'test_skey_probe.py', 30]]
+  test(t[0], python3,
+    args: ['-I', meson.project_source_root() / 'tests' / 'tools' / t[1]],
+    timeout: t[2])
+endforeach
 
 test('hbp-encoder', python3,
   args: ['-I', meson.project_source_root() / 'tests' / 'tools' / 'test_hbp_encoder.py'],
