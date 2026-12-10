@@ -3,8 +3,8 @@
 What `brother-j470` covers compared with Brother's own driver packages for
 the MFC-J470DW, where its reference data came from, and what is left out.
 For day-to-day behaviour see the [user guide](usage.md), in particular
-[what each path actually prints](usage.md#what-each-path-actually-prints)
-and [current limitations](usage.md#current-limitations).
+[the two ways to print](usage.md#two-ways-to-print)
+and [known limitations](usage.md#known-limitations).
 
 ## Hardware and connection
 

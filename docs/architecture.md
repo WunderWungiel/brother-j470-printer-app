@@ -98,7 +98,7 @@ printing and scanning always talk to the same device.
 |---|---|---|
 | PAPPL | Printer, device URI, saved print defaults (including `brother-rendering` and the other vendor attributes) | `$XDG_STATE_HOME/brother-j470/state.conf` (`BRJ_STATE_DIR`) |
 | `src/buttons_conf.c` | Button folder, LCD name, per-button settings and post-scan commands; mode 0600 | `$XDG_STATE_HOME/brother-j470/buttons.conf` |
-| Environment | Device host (first start only), ports, eSCL and button switches, eSCL timeouts, PAM service | systemd unit drop-in; the full table is in the [user guide](usage.md#environment-overrides) |
+| Environment | Device host (first start only), ports, eSCL and button switches, eSCL timeouts, PAM service | systemd unit drop-in; the full table is in the [user guide](usage.md#environment-variables) |
 | `src/system.c` | Spool: `jobs/` (PAPPL), `passthru/` and `hbp/` (libbrj), `escl/` (eSCL) | `$XDG_CACHE_HOME/brother-j470/spool/` (`BRJ_SPOOL_DIR`) |
 
 `BRJ_DEVICE_HOST` matters only when no printer exists yet; after that the
@@ -148,9 +148,9 @@ events to UDP 54925.
 
 PAPPL's own web pages are unauthenticated. Turning on PAPPL's login made
 it demand credentials for Print-Job too, which CUPS does not send, and
-PAPPL 1.4 has no per-resource exemption. The owner therefore approved
-(2026-12-06) a login on `/buttons` only, the one page that can set
-commands to run. `src/webauth.c` checks the password through PAM (service
+PAPPL 1.4 has no per-resource exemption. The login is therefore limited
+to `/buttons`, the one page that can set commands to run (a deliberate
+choice, made 2026-12-06). `src/webauth.c` checks the password through PAM (service
 `login`, or `BRJ_AUTH_SERVICE`) and accepts only the account the service
 runs as.
 
@@ -183,7 +183,15 @@ exit path, and tell the user when the outcome is uncertain.
   post-scan command. No partial page file is left behind.
 - **File output** is atomic: `brj hbp`, `brj scan` and button pages write a
   staging file in the destination directory and rename it into place, so
-  a failed encode or scan never damages an existing file.
+  a failed encode or scan never damages an existing file. `brj hbp`
+  refuses symbolic links and special files as its output. A new file gets
+  mode 0644 less the umask; a replaced file keeps its permission bits but
+  gets a new inode, so other hard links keep the old content. Ownership,
+  ACLs and extended attributes are not preserved.
+- **Button scans** never overwrite: a name collision inserts `_2`, `_3`, …
+  before the page number. The post-scan command runs as
+  `/bin/sh -c '<command>' brother-j470 <pages…>` in the output folder,
+  is not waited for, and stops with the unit's cgroup.
 - **Unknown device states** (an unknown scan status byte, a silent
   device) are reported by value or as a timeout, not guessed.
 - **Avahi absent or restarting** affects discovery only; eSCL keeps
@@ -198,6 +206,16 @@ which start the real service against fakes: `fake9100.py` (raw port),
 `fake54921.py` (scanner), `fakeskey.py` (SNMP registrar) and `ippeveprinter` as
 the printer's IPP endpoint. Skipped cases and their reasons are in
 `build/meson-logs/testlog.txt`.
+
+Optional tools; without them the listed checks are skipped:
+
+| Tool | Package (Arch) | Used by |
+|---|---|---|
+| `ippeveprinter`, `ipptool` | `cups` | `service-smoke` (skipped as a whole) |
+| `gs` (Ghostscript) | `ghostscript` | `hbp-encoder` comparison against Brother's captures |
+| `djpeg` | `libjpeg-turbo` | `scandump` JPEG page checks |
+| `scanimage` with the `airscan` backend | `sane`, `sane-airscan` | `escl-service` `test_scanimage_airscan` |
+| private captures under `fixtures/private/` | not distributed | `hbpdump`, `scandump`, `skey-probe`, `hbp-encoder`, `scan-cli` replay cases |
 
 Committed test data is our own: `tests/data/j470dw-printer-attrs.txt` (the
 device's Get-Printer-Attributes reply with the name anonymised; the
@@ -220,7 +238,7 @@ skipped. To regenerate it (development only; nothing here is installed):
    `fixtures/private/hbp/`.
 4. Scan and buttons: `tools/rig/scan/capture-matrix.sh` and
    `tools/rig/skey/capture.sh` capture live traffic with the device
-   (`BRJ_DEVICE_HOST`; the owner loads paper and presses buttons) into
+   (`BRJ_DEVICE_HOST`; someone loads paper and presses buttons) into
    `fixtures/private/scan/` and `fixtures/private/skey/`.
 
 **Colour calibration.** `libbrj/color_calibration.h` is generated, never
@@ -228,6 +246,9 @@ edited. Its inputs are `docs/calibration/phase6-stationery.json` and
 `phase6-stationery-dark.json`, measured from Brother's filter output with
 `tools/rig/print/measure.py`
 ([method and results](acceptance/recovery-and-calibration.md#native-colour-calibration-2026-12-06)).
+The table covers native plain colour; it was measured on `stationery` at
+normal quality, and the other plain media reuse it with their own ink
+limits. HQ colour and mono use the uncalibrated conversion.
 Regenerate with `python3 tools/rig/print/gen-color-table.py` and check
 that the header is byte-identical (`git diff --exit-code
 libbrj/color_calibration.h`) unless the measurements changed on purpose.

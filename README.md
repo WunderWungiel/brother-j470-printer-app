@@ -1,70 +1,66 @@
 # brother-j470
 
-A Linux printer application for the Brother MFC-J470DW. It runs as your
-user, presents the printer to CUPS as an IPP Everywhere queue on
-`localhost:8631` and the scanner to SANE (sane-airscan) as an eSCL scanner
-on `localhost:8632`, and handles the panel's **Scan → to PC** buttons. It
-does not need Brother's Linux drivers.
+Printing, scanning and scan buttons for the **Brother MFC-J470DW** on
+Linux, without Brother's drivers.
 
-## Scope
+`brother-j470` is a small service that runs as your user and gives you:
 
-- **Printing** through the service, two ways per job: the printer's own IPP
-  endpoint (PWG raster, the default) or Brother's native raster format
-  (HBP) on raw port 9100. Native rendering adds 600 dpi input, draft and
-  high quality, every Brother media type, borderless where allowed,
-  duplex and ink-save.
-- **Scanning** from desktop apps over eSCL, from the command line
-  (`brj scan`), and from the panel's scan buttons.
-- **Status:** ink levels and printer state, polled every 30 s.
-- The command-line tool `brj` encodes PWG raster to HBP, sends HBP files,
-  scans and queries status.
+- **A print queue.** CUPS sees an IPP Everywhere printer at
+  `localhost:8631`. Jobs go to the printer's own renderer by default, or
+  through Brother's native raster format, which adds 600 dpi, draft and
+  high quality, all seven Brother media types, borderless, duplex and
+  ink-save.
+- **A scanner** for Simple Scan and other SANE apps, through sane-airscan,
+  plus `brj scan` on the command line. Both the glass and the document
+  feeder work.
+- **The panel's Scan → to PC buttons.** Each press saves the scan to a
+  folder and can run a command of your choice.
+- **Ink levels and printer status** in the desktop printer settings.
 
-## Supported hardware
-
-The Brother **MFC-J470DW** on Wi-Fi or Ethernet, reached by its mDNS name
-(`BRWxxxxxxxxxxxx.local`). USB is not supported. Other Brother models are
-not supported: the model tables, calibration and protocol limits are
-measured on this printer only.
+It works only with the MFC-J470DW, over Wi-Fi or Ethernet. USB and other
+models are not supported.
 
 ## Quick start
 
-On Arch Linux (see the [user guide](docs/usage.md#requirements) for other
-distributions and the full dependency list):
+On Arch Linux:
 
 ```sh
 sudo pacman -S --needed base-devel meson pappl pam avahi nss-mdns
 meson setup build --prefix ~/.local
 meson compile -C build
 meson install -C build
+
 systemctl --user daemon-reload
-systemctl --user edit brother-j470      # [Service] Environment=BRJ_DEVICE_HOST=BRWxxxxxxxxxxxx.local
+systemctl --user edit brother-j470
+#   [Service]
+#   Environment=BRJ_DEVICE_HOST=BRWxxxxxxxxxxxx.local
 systemctl --user enable --now brother-j470
+
 lpadmin -p MFC-J470DW-native -E \
   -v ipp://localhost:8631/ipp/print/MFC-J470DW -m everywhere
 ```
 
-`meson test -C build` runs the test suites; tests that need private
-captures or optional tools are logged as skipped (with the reason) in
-`build/meson-logs/testlog.txt`.
+Replace `BRWxxxxxxxxxxxx.local` with your printer's name. The
+[user guide](docs/usage.md#find-your-printers-name) shows how to find it.
 
 ## Documentation
 
-- [User guide](docs/usage.md): install, configuration, rendering paths,
-  scanning, scan buttons, troubleshooting and current limitations. It is
-  also installed as `<prefix>/share/doc/brother-j470/usage.md`.
-- Protocol notes: [HBP printing](docs/protocol/hbp.md),
-  [scanning](docs/protocol/scan.md),
-  [scan buttons](docs/protocol/buttons.md) and
-  [prior art](docs/protocol/prior-art.md).
-- [Architecture](docs/architecture.md): components, state and lock
-  ownership, failure semantics, tests and fixture regeneration.
-- [Compatibility](docs/compatibility.md): coverage against Brother's
-  Windows and Linux packages, reference data and exclusions.
-- [Live acceptance](docs/acceptance/README.md) on the printer, with the
-  outstanding hardware checks.
+- **[User guide](docs/usage.md):** installing, printing, scanning, the
+  scan buttons, troubleshooting and known limitations. It is also
+  installed as `share/doc/brother-j470/usage.md`.
+- **For developers:** [architecture](docs/architecture.md),
+  [compatibility with Brother's drivers](docs/compatibility.md), protocol
+  notes for [printing](docs/protocol/hbp.md), [scanning](docs/protocol/scan.md)
+  and [scan buttons](docs/protocol/buttons.md), and the
+  [tests on the real printer](docs/acceptance/README.md).
+
+`meson test -C build` runs the test suite. Tests that need optional tools
+or private captures are skipped, and the reason is recorded in
+`build/meson-logs/testlog.txt`.
 
 ## License
 
-The repository has no license file yet. The owner has not chosen a
-license; until they do, no license is granted, and a public release
-waits on that decision.
+GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+This project is not affiliated with Brother. It does not include or load
+any Brother software or data.

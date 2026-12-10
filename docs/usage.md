@@ -1,617 +1,481 @@
-# brother-j470 — usage
+# brother-j470 user guide
 
-`brother-j470` is a printer application for the Brother MFC-J470DW. It runs
-as your user and presents the printer to CUPS (and anything else that speaks
-IPP) as an IPP Everywhere printer on `localhost:8631`.
+`brother-j470` lets Linux print to, scan from and react to the panel
+buttons of a Brother MFC-J470DW, without Brother's drivers. It runs as
+your user under systemd and talks to the printer over the network.
 
-The service can print two ways, chosen per job by `brother-rendering`
-(see [Rendering](#rendering-native-or-printer)):
+- [Install](#install)
+- [Printing](#printing)
+- [Scanning](#scanning)
+- [Scan buttons](#scan-buttons)
+- [Settings](#settings)
+- [Troubleshooting](#troubleshooting)
+- [Known limitations](#known-limitations)
+- [Uninstall](#uninstall)
 
-- **`printer`** (the default): the job goes to the printer's own IPP endpoint
-  as PWG raster, with the same print quality as a direct driverless queue.
-- **`native`**: the service renders the page itself and sends Brother's raster
-  format (HBP) to the printer's raw port 9100. That unlocks 600 dpi input,
-  draft and high quality, every Brother media type, borderless on the sizes
-  that allow it, duplex and ink-save. Plain colour on plain paper is now
-  calibrated from Brother's filter output. It is still marginally less vivid
-  than the `printer` path, but the owner accepted it in Phase 6. HQ composite
-  colour and plain mono keep the Phase 2 path.
+## Install
 
-Ink levels are read from the printer every 30 s.
+### Requirements
 
-## Requirements
+To run:
 
-### Runtime
+- PAPPL 1.4 or later, and CUPS 2.4 or later
+- libjpeg (libjpeg-turbo), libpng, libxml2 2.13 or later, and libpam 1.4 or
+  later
+- Avahi, with `avahi-daemon` running, and `nss-mdns`, so that `.local`
+  names resolve
+- for scanning from desktop apps: `sane-airscan` and a SANE app such as
+  Simple Scan
 
-- PAPPL >= 1.4 and libcups (CUPS 2.4 or later)
-- libjpeg (libjpeg-turbo), libpng and libxml2 >= 2.13
-- libpam >= 1.4, for the `/buttons` login
-- the Avahi client library and a running `avahi-daemon`, for the eSCL
-  scanner advertisement
-- mDNS name resolution for `.local` hosts (Avahi + `nss-mdns`), because the
-  service reaches the printer by its mDNS name, which keeps working when its
-  DHCP address changes. Brother names it `BRW` followed by the printer's
-  MAC address without colons (`BRWxxxxxxxxxxxx.local`); the printer's
-  network settings page or `avahi-browse -rt _ipp._tcp` shows it. Check
-  with `getent hosts BRWxxxxxxxxxxxx.local`.
-- CUPS, to add the print queue; `sane-airscan` and a SANE client to scan
-  from desktop apps (see [Scanning from desktop apps](#scanning-from-desktop-apps))
+To build: meson 1.3 or later, ninja, pkg-config, a C17 compiler, the
+development headers of the libraries above, and Python 3 for the tests.
 
-### Build
+On Arch Linux, this installs everything:
 
-- meson >= 1.3, ninja, pkg-config and a C17 compiler
-- the development headers of every runtime library above (on Arch they
-  ship with the library packages)
-- POSIX threads
-- Python 3, which runs the test suites
+```sh
+sudo pacman -S --needed base-devel meson pappl pam avahi nss-mdns \
+  libjpeg-turbo libpng libxml2 python
+```
 
-On Arch: `pacman -S --needed base-devel meson pappl pam avahi nss-mdns
-libjpeg-turbo libpng libxml2 python`.
+On other distributions, install the same libraries and their `-dev` or
+`-devel` packages.
 
-### Optional test tools
+### Build and install
 
-`meson test` runs without these; the checks that need them are reported
-as skipped, with the reason, in `build/meson-logs/testlog.txt`.
-
-| Tool | Package (Arch) | Used by |
-|---|---|---|
-| `ippeveprinter`, `ipptool` | `cups` | `service-smoke` (skips as a whole without them) |
-| `gs` (Ghostscript) | `ghostscript` | `hbp-encoder` comparison against Brother's captures |
-| `djpeg` | `libjpeg-turbo` | `scandump` JPEG page checks |
-| `scanimage` with the `airscan` backend | `sane`, `sane-airscan` | `escl-service` `test_scanimage_airscan` |
-| private captures under `fixtures/private/` | not distributed | `hbpdump`, `scandump`, `skey-probe`, `hbp-encoder`, `scan-cli` replay cases |
-
-## Build and install
-
-Into your home directory (no root needed):
+To install into your home directory, without root:
 
 ```sh
 meson setup build --prefix ~/.local
 meson compile -C build
-meson test -C build          # optional
+meson test -C build      # optional
 meson install -C build
 ```
 
-This installs:
+This installs the service `brother-j470`, the command-line tool `brj`, a
+systemd user unit, and this guide in `~/.local/share/doc/brother-j470/`.
 
-- `~/.local/bin/brother-j470`
-- `~/.local/bin/brj` (command-line tool: encode a PWG raster file to HBP,
-  send an HBP file, query status)
-- `~/.local/share/systemd/user/brother-j470.service`
-- `~/.local/share/doc/brother-j470/usage.md`
+For a system-wide install, use `--prefix /usr` and run `meson install` as
+root. Each user still runs their own service. To put the unit file
+elsewhere, add `-Dsystemd_user_unit_dir=<dir>`.
 
-For a system-wide install use `--prefix /usr` (or `/usr/local`) and run
-`meson install` as root; the unit then goes to
-`<prefix>/share/systemd/user/`. Override the unit location with
-`-Dsystemd_user_unit_dir=<dir>`.
+### Find your printer's name
 
-## Run the service
+The service reaches the printer by its network name, which keeps working
+when its IP address changes. Brother names it `BRW` followed by the
+printer's MAC address without colons, for example `BRW0123456789AB.local`.
+Find it with:
 
-Tell the service which printer to use (replace the hostname with yours):
+```sh
+avahi-browse -rt _ipp._tcp
+```
+
+The printer's network settings page also shows it. Check that it
+resolves:
+
+```sh
+getent hosts BRW0123456789AB.local
+```
+
+### Start the service
+
+Tell the service which printer to use, then start it:
 
 ```sh
 systemctl --user daemon-reload
 systemctl --user edit brother-j470
-# add:
-#   [Service]
-#   Environment=BRJ_DEVICE_HOST=BRWxxxxxxxxxxxx.local
-systemctl --user enable --now brother-j470
-systemctl --user status brother-j470
-journalctl --user -u brother-j470 -f     # logs
 ```
 
-To keep it running while you are logged out (e.g. so other users or a
-remote session can print):
+In the editor, add:
+
+```ini
+[Service]
+Environment=BRJ_DEVICE_HOST=BRW0123456789AB.local
+```
+
+Then run:
 
 ```sh
-loginctl enable-linger $USER
+systemctl --user enable --now brother-j470
+systemctl --user status brother-j470
 ```
 
-The service listens on `localhost` only.
+The logs are in `journalctl --user -u brother-j470`.
 
-### Files
+To keep the service running when you are logged out, run
+`loginctl enable-linger $USER`.
 
-| What | Where |
-|---|---|
-| state (printer config, saved settings) | `$XDG_STATE_HOME/brother-j470/state.conf` (default `~/.local/state/brother-j470/`) |
-| scan-button settings (mode 0600) | `$XDG_STATE_HOME/brother-j470/buttons.conf` (default `~/.local/state/brother-j470/`) |
-| spool (deleted after each job) | `$XDG_CACHE_HOME/brother-j470/spool/` (default `~/.cache/brother-j470/spool/`) |
-
-### Environment overrides
-
-Set these with `systemctl --user edit brother-j470` (`[Service]`
-`Environment=NAME=value`):
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `BRJ_DEVICE_HOST` | none (required) | printer hostname; `brj` also uses it as the default `--host` |
-| `BRJ_DEVICE_IPP_PORT` | `631` | printer IPP port |
-| `BRJ_DEVICE_RAW_PORT` | `9100` | printer raw port for native jobs (the host is always the device URI's) |
-| `BRJ_LISTEN_PORT` | `8631` | port the service listens on |
-| `BRJ_ESCL_PORT` | `8632` | eSCL scanner port on localhost |
-| `BRJ_ESCL` | `on` | set to `off` to disable eSCL and its scanner advertisement |
-| `BRJ_ESCL_UNSERVED_TIMEOUT_MS` | `120000` | milliseconds a page can wait for retrieval before the service cancels a running scan |
-| `BRJ_ESCL_FINISHED_TTL_MS` | `300000` | milliseconds the service retains a finished scan job |
-| `BRJ_BUTTONS` | `on` | set to `off` to disable scan-button registration, the UDP listener and the `/buttons` page |
-| `BRJ_BUTTON_PORT` | `54925` | UDP port the printer sends scan-button events to |
-| `BRJ_AUTH_SERVICE` | `login` | PAM service that checks the `/buttons` login; `off` disables the login |
-| `BRJ_STATE_DIR` | see above | state directory |
-| `BRJ_SPOOL_DIR` | see above | spool directory |
-
-Both eSCL durations accept positive decimal millisecond values up to
-`2147483647` (`INT_MAX`). Unset, empty, or invalid values use the defaults.
-
-`BRJ_DEVICE_HOST`/`BRJ_DEVICE_IPP_PORT` only apply when the printer is
-first created; without `BRJ_DEVICE_HOST` the service refuses to start
-until it has a printer. After that the device URI is kept in `state.conf`; delete
-that file (with the service stopped) to re-create the printer.
-
-## Add the CUPS queue
+### Add the print queue
 
 ```sh
 lpadmin -p MFC-J470DW-native -E \
   -v ipp://localhost:8631/ipp/print/MFC-J470DW -m everywhere
-lpoptions -d MFC-J470DW-native     # optional: make it your default
+lpoptions -d MFC-J470DW-native     # optional: make it the default printer
 ```
 
-GNOME/KDE printer settings then show the queue. Its four ink levels show
-up after the first job has gone through the queue, because CUPS only learns
-supply levels while it is talking to the printer during a job. Until then it
-says "marker levels are not reported".
+The queue then appears in GNOME's and KDE's printer settings. Ink levels
+show up after the first job, because CUPS only reads them while it prints.
 
-CUPS generates the queue's PPD only when it creates the queue. Running
-`lpadmin -p … -m everywhere` again on an existing queue does **not**
-refresh it, so after upgrading the service, delete and re-add the queue:
-`lpadmin -x MFC-J470DW-native`, then the `lpadmin -p` command above. Check
-the colour default with `lpoptions -p MFC-J470DW-native -l | grep ColorModel`.
-It should read `Gray *RGB`.
+**After upgrading `brother-j470`, delete and re-add the queue**, so that
+CUPS sees any new options:
 
-## Web interface
+```sh
+lpadmin -x MFC-J470DW-native
+```
 
-Open <http://localhost:8631>. It shows the printer, its ink levels and jobs.
-Its "Printing Defaults" page sets the default media, quality, duplex and the
-three Brother options below.
+Then run the `lpadmin -p` command above again.
 
-## Rendering: native or printer
+If you already have a driverless queue that prints straight to the
+printer, you can keep it alongside this one. Only the new queue has
+native printing, desktop scanning and the scan buttons. `lpstat -v`
+lists your queues.
 
-`brother-rendering` picks how a job is printed:
+## Printing
 
-| value | path | when to use |
+### Two ways to print
+
+Each job is printed one of two ways, chosen by the `brother-rendering`
+option:
+
+| | `printer` (default) | `native` |
 |---|---|---|
-| `printer` (default) | PWG raster to the printer's IPP (`ipp://<host>:631/ipp/print`) | photos and colour; the printer's own colour tables |
-| `native` | HBP rendered by the service, sent to `<host>:9100` | 600 dpi text, draft, high, ink-save, Brother media types, borderless, envelopes; plain colour on plain paper is calibrated |
+| Who renders the page | the printer, from a 300 dpi image | `brother-j470`, in Brother's own format |
+| Best for | photos and colour | sharp text, draft and high quality, special media |
+| 600 dpi input | reduced to 300 dpi | kept |
+| Quality | normal and high | draft, normal and high |
+| Media types | 3; the rest are mapped to the nearest one | all 7 |
+| Ink-save | no | yes |
+| Borderless | A4, Letter, A6, 4×6, 5×7, 5×8, Photo L | the same, except on transparency |
+| Two-sided | yes | plain paper, on A4, Letter, Executive or A5 |
 
-Set the default in the web UI (Printing Defaults → brother-rendering), or
-per job with the IPP job attribute `brother-rendering` (for example from
-`ipptool`). The Brother-specific options below only take effect on native
-jobs; media size, borderless and `sides` are also passed through to the
-device's own renderer. A job also falls back to `printer` if its raster is
-not 8-bit sRGB/grey at 300 or 600 dpi, or its size has no native layout.
-The log says which path each job took (`Native HBP to …` or `Passing
-through to …`).
+Native colour on plain paper is calibrated against Brother's driver and
+comes out slightly less vivid than `printer`. Native photo-paper colour
+is not calibrated yet. For photos, stay with `printer`.
 
-The default is still `printer`. Phase 6 calibrated native plain colour on
-plain paper and the owner accepted the result, but the remaining media
-checks (borderless 4×6 glossy and DL envelopes) and the default-job
-regression are not closed, so the shipped default stays on the printer's
-own rendering for now. Native is one switch away, per job or as the
-default; see [Colour calibration](#colour-calibration) for what is
-measured.
+To change the default, open <http://localhost:8631>, go to **Printing
+Defaults** and set **brother-rendering**. The same page sets the default
+paper size, quality and two-sided printing. To choose for a single job,
+set the IPP job attribute `brother-rendering`, for example with `ipptool`.
 
-### What each path actually prints
+A `native` job is printed the `printer` way instead if its page size has
+no native layout, or if the image is not 8-bit colour or grey at 300 or
+600 dpi.
 
-The queue accepts the same options on both paths. What reaches the paper
-differs:
+### Native options
 
-| | `printer` | `native` |
+These options take effect on `native` jobs:
+
+| Option | Values | Effect |
 |---|---|---|
-| input resolution | the queue advertises 300 and 600 dpi, default 600 | same |
-| resolution sent | 300 dpi PWG: a 600 dpi job is averaged down 2×2 | 600×300 (plain paper) or 1200×2400 HQ (photo/inkjet media), from 300 or 600 dpi input |
-| `print-quality` | `normal` and `high` passed on; `draft` prints `normal` | draft scales ink × 0.8; high prints one direction on plain paper |
-| `brother-ink-save` | ignored | ink × 0.7 |
-| `brother-quality=photographic` | ignored | no effect on output (see below) |
-| `media-type` | the printer's IPP knows only three: `stationery-heavyweight` → `stationery`; `stationery-inkjet`, `photographic-matte` and `transparency` → `stationery-inkjet`; `photographic-high-gloss` → `photographic-glossy`; anything else → `stationery` | all seven types, each with its own mode and ink limit |
-| borderless (margins 0) | passed on for A4, Letter, A6, 4×6, 5×7, 5×8 and Photo L; other sizes print with borders | the same sizes, except on transparency; see [Combinations the printer can't do](#combinations-the-printer-cant-do) |
-| duplex | passed on | plain paper on A4, Letter, Executive or A5, not borderless |
+| `print-quality` | `draft`, `normal`, `high` | see the next table |
+| `media-type` | `stationery`, `stationery-heavyweight`, `stationery-inkjet`, `photographic-matte`, `photographic-glossy`, `photographic-high-gloss`, `transparency` | print mode and maximum ink, matching Brother's driver |
+| `printer-resolution` | 300, 600 dpi | 600 dpi gives sharper text |
+| `brother-ink-save` | `off`, `on` | uses 30% less ink |
+| `brother-quality` | `standard`, `photographic` | no effect; accepted for compatibility |
 
-`brother-quality=photographic` stays for compatibility only. Brother's Linux
-filter produced byte-identical streams for its Normal, Photo and Best
-settings on the same photo or inkjet media (`md-glossy-{fast,photo,best}`
-share one hash; inkjet Normal equals Photo). That equality was measured
-with Brother's **Linux** filter; the Windows driver's Natural/Vivid and
-outline ink-save settings were not compared.
+How quality and media combine:
 
-When the path changes what was asked for — a fallback from native to
-printer, the 600 to 300 dpi reduction, a media mapping, an ignored option,
-borderless the path can't do, or a native combination limit — the job log
-has a warning and the queue's job message (`job-state-message`, shown by
-CUPS and the web interface) lists the changes after the delivery note, for
-example:
+| Media | `draft` | `normal` | `high` |
+|---|---|---|---|
+| plain and heavyweight plain | 600×300 dpi, 20% less ink | 600×300 dpi | 600×300 dpi, one direction (sharper, slower) |
+| inkjet, matte, glossy, high-gloss, transparency | 1200×2400 dpi, 20% less ink | 1200×2400 dpi | 1200×2400 dpi |
+
+### When a request can't be met
+
+A job that asks for something the chosen path can't do still prints,
+with the nearest setting. The job log has a warning, and the job's status
+message in CUPS and in the web interface lists what changed, for example:
 
 ```
 Sent to the printer. Changes: Reduced 600 dpi to 300 dpi for the printer's own rendering.
 ```
 
-A native job's message always keeps `Check the device for physical
-completion.` A transport error or an unconfirmed delivery replaces the
-notes: the job log still has them. A job PAPPL aborts before sending (for
-example a raster whose last page is cut short) sends nothing and keeps its
-error.
+On the `native` path:
 
-Not yet checked on paper: borderless 4×6 glossy and DL envelopes on the
-native path (no stock was available in Phases 2 and 6), and borderless and
-the media mapping on the printer path
-([media checks](https://github.com/WunderWungiel/brother-j470-printer-app/blob/main/docs/acceptance/recovery-and-calibration.md#media-checks-and-usage-guide-2026-12-07)). The tables above for those
-cases come from the captured Brother layouts and the printer's advertised
-capabilities.
-
-**Firewall:** nothing to open. The service connects *out* to the printer's
-port 9100 (and 631); nothing connects in except on `localhost:8631`.
-
-## Colour calibration
-
-Phase 6 calibrated native **plain colour on plain paper** from Brother's own
-filter output, not from a Brother file. The inputs, method and limits are
-in [`docs/protocol/hbp.md` §7.6](https://github.com/WunderWungiel/brother-j470-printer-app/blob/main/docs/protocol/hbp.md#76-ink-limits-per-media);
-the numeric measurements are committed under `docs/calibration/` and the
-live verdict is in the [calibration record](https://github.com/WunderWungiel/brother-j470-printer-app/blob/main/docs/acceptance/recovery-and-calibration.md#native-colour-calibration-2026-12-06).
-
-- **Scope.** The measurements and live comparison cover `stationery` at
-  normal quality. Other native plain-colour settings use the same table
-  with their media ink limits and quality scaling. HQ composite colour
-  and plain mono keep the Phase 2 path.
-- **Result.** The owner compared matched native and printer sheets. The
-  first round was still too pale; after a contrast pre-compensation the
-  second round was accepted as "much closer … still slightly less vivid
-  but okay". Native is accepted for the Phase 2 criterion.
-- **Default.** The shipped default stays `printer` until the remaining
-  media checks and the default-job regression close. Select native per
-  job, or as the default, when you want the calibrated plain-colour path
-  and the native features.
-
-## Native printing options
-
-| option | values | effect |
-|---|---|---|
-| `print-quality` | `draft`, `normal`, `high` | see the table below |
-| `media-type` | `stationery`, `stationery-heavyweight`, `stationery-inkjet`, `photographic-matte`, `photographic-glossy`, `photographic-high-gloss`, `transparency` | Brother media setting, print mode and ink limits |
-| `printer-resolution` | 300, 600 dpi | input resolution; 600 dpi is sharper for text |
-| `sides` | one-sided, two-sided long/short edge | duplex (native or pass-through) |
-| borderless | media with all margins 0 | sizes listed below |
-| `brother-quality` | `standard`, `photographic` | no effect on the output today: Brother's driver sends byte-identical streams for its Normal, Photo and Best settings on photo/inkjet media, and HQ mode comes from the media type. Kept for compatibility; on plain paper it logs a warning |
-| `brother-ink-save` | `off`, `on` | less ink |
-
-How quality and media combine:
-
-| media type | `draft` | `normal` | `high` |
-|---|---|---|---|
-| plain (`stationery`, `-heavyweight`) | 600×300, both directions, ink × 0.8 | 600×300, both directions | 600×300, one direction (sharper, slower) |
-| inkjet, matte, glossy, high-gloss, transparency | 1200×2400 HQ, ink × 0.8 | 1200×2400 HQ | 1200×2400 HQ |
-
-Draft and ink-save do not change the printer's mode; they scale the ink in
-the service's own pipeline (draft × 0.8, ink-save × 0.7, both × 0.56). Each
-media type also has a maximum ink level measured from Brother's driver
-(`docs/protocol/hbp.md` §7.6), so photo media never get more ink than
-Brother's driver would put down.
-
-### Combinations the printer can't do
-
-A job asking for one of these still prints, with the nearest setting the
-printer can do. The job log gets a warning saying what changed, and the
-job message lists it:
-
-| request | prints as |
+| Request | Prints as |
 |---|---|
-| borderless on Executive, A5 or an envelope | with borders (borderless works on A4, Letter, A6, 4×6, 5×7, 5×8 and Photo L) |
-| borderless on transparency | with borders |
-| two-sided on anything but plain paper | one-sided |
-| two-sided on an envelope | one-sided |
-| two-sided (either edge) on anything but A4, Letter, Executive or A5, or when borderless | one-sided |
-| `brother-quality=photographic` on plain paper | standard (warning only) |
-| a photo or inkjet media type on an envelope | plain paper |
-| an unknown media type | plain paper |
+| borderless on Executive, A5, an envelope or transparency | with borders |
+| two-sided on anything but plain A4, Letter, Executive or A5, or with borderless | one-sided |
+| a photo or inkjet media type on an envelope, or an unknown media type | plain paper |
 
-## If a print fails
+On the `printer` path:
 
-The service never resubmits a job once printing may have started: a second
-copy is worse than a missing one. Check the job log (`journalctl --user -u
-brother-j470`) and the printout before sending a replacement.
-
-- **Network outage before the device accepts the job.** Native jobs retry
-  the connection (three attempts); pass-through retries a known refusal.
-  Nothing has printed, so the retry is safe.
-- **Connection lost during submission, or no IPP reply.** The job log
-  reports an uncertain outcome. Pass-through I/O has a 30-second stall
-  timeout and responds to local cancellation. The printer may have
-  received part or all of the job. Check the panel and printout before
-  submitting a replacement.
-- **Paper out.** Load paper and follow the panel prompt. An active native
-  write can wait up to 30 minutes without progress. Once the service hands
-  off all bytes, it waits up to 10 seconds for the raw connection to close
-  cleanly. An open connection at that point is reported as unconfirmed.
-  Even a clean handoff can leave work queued at the printer. Check the
-  panel and any output before submitting a replacement.
-- **Paper jam.** Clear the jam at the panel. The service may already have
-  logged the job as completed and will not resend it. Discard the jammed
-  sheet and submit a new, approved job.
-- **Cancel during a native send.** A cancel can cut the HBP stream
-  mid-page, and the device may keep waiting for the rest. Check the
-  panel, power-cycle if it is stuck, and only then send the follow-up
-  job. The live mid-send cancel behaviour has not been verified on this
-  model; the offline tests cover cancel during send, during a stall and
-  during the retry wait.
-
-A print job sent through `brother-j470` waits for a running desktop scan
-to finish.
-
-## Encoding HBP from the command line
-
-`brj hbp INPUT.pwg OUTPUT.hbp` encodes a PWG raster to a local HBP file.
-Use a new path or a writable regular file in a directory where you can
-create and rename files. The command rejects symbolic links and special
-files. It writes to a temporary file in the destination directory and
-publishes the result atomically after a successful encode and close.
-A failed conversion leaves the destination as it was.
-
-New files use mode `0644` subject to the process umask. Replacement
-preserves the regular file's ordinary permission bits. The new output has
-its own inode, so any other hard links still point to the old file.
-Ownership, ACLs, and extended attributes are outside this guarantee.
-
-## Scanning from the command line
-
-`brj scan` talks to the scanner directly (TCP port 54921), with no Brother
-software:
-
-```
-brj scan [--host H] [--port N] [--source auto|flatbed|adf]
-         [--mode color|gray|lineart] [--resolution DPI]
-         [--area X,Y,W,H] [--brightness N] [--contrast N] -o OUT
-```
-
-| option | default | meaning |
-|---|---|---|
-| `--host H` | `$BRJ_DEVICE_HOST` | the printer, e.g. `BRWxxxxxxxxxxxx.local` |
-| `--port N` | 54921 | only for testing against a fake scanner |
-| `--source` | `auto` | `auto`: the feeder if it has paper, else the glass. `flatbed`: the glass only. `adf`: the feeder only |
-| `--mode` | `color` | `color`, `gray` (256 levels) or `lineart` (black and white) |
-| `--resolution` | 300 | 100, 150, 200, 300, 400 or 600 dpi |
-| `--area X,Y,W,H` | whole glass or page | in mm from the glass's top-left corner; decimals allowed. Clamped to the glass. Glass only: refused when the scan comes from the feeder. Width and height must be above 0 |
-| `--brightness`, `--contrast` | 50 | 0–100; 50 leaves the image as the scanner sends it |
-| `-o OUT` | required | output file; its extension picks the format |
-
-**Formats.** `.jpg`/`.jpeg` (JPEG), `.png`, `.pnm`/`.ppm`/`.pgm`/`.pbm`
-(PNM). Use JPEG for colour: a page the scanner sent whole is saved exactly
-as sent, with no second compression (a short or cropped page is
-re-encoded at quality 90). Use PNG for grey and line-art: they stay
-lossless and small. JPEG can't hold line-art.
-
-**Page names.** The feeder can give several pages:
-
-- if OUT contains `%d`, page *n* goes to OUT with `%d` replaced by *n*
-  (`-o page%d.png` → `page1.png`, `page2.png`, …);
-- otherwise page 1 goes to OUT and page *n* to `<name>-<n>.<ext>`
-  (`-o scan.png` → `scan.png`, `scan-2.png`, …).
-
-Each page prints `page N: WxH, DPI dpi -> FILE` when it is written. A file
-appears only once its page is complete. An existing file of the same name
-is replaced without asking, and a shorter batch leaves the higher-numbered
-files of an earlier one in place: use a fresh name or folder per batch.
-
-**Recovery after a feeder fault.** If the connection drops mid-batch,
-pages already written stay; the page in progress is discarded and later
-pages are not written. The scan is never restarted automatically, because
-it may already have moved paper or emitted a page. Check the panel for a
-jam or an open cover, clear it, and start a fresh `brj scan`.
-
-**Feeder pages are cropped to the paper.** The scanner does not know how
-long a page in the feeder is, so it reads up to legal length and stops
-shortly after the paper ends. `brj scan` keeps exactly the rows the
-scanner sent: an A4 page comes out about 299 mm long in colour and 302 mm
-in grey or line-art, i.e. with a 2–5 mm white strip at the bottom, never a
-grey or legal-length tail. Glass scans always have the requested size.
-
-**Errors** (exit code 1; pages already written stay):
-
-| message | what to do |
+| Request | Prints as |
 |---|---|
-| `scanner busy` | someone is copying, scanning or using the panel. Wait and retry |
-| `document feeder empty` | `--source adf` with no paper in the feeder. Load it, or use `--source flatbed` |
-| `document feeder loaded` (“remove it”) | `--source flatbed` with paper in the feeder: the scanner would feed it instead. Remove it, or use `--source adf` |
-| `cannot connect` | wrong host, printer off or asleep on another network. Check `--host` and that `ping` reaches it |
-| `timed out` | the scanner stopped answering (Wi-Fi dropped, printer busy with an error). Check the panel and retry |
-| `connection lost` | the connection dropped mid-scan; the page in progress is not saved |
-| `canceled` | you pressed Ctrl-C; the scanner is told to stop, and the page in progress is not saved |
-| `invalid request` | an area below the bottom of the glass, or an area with the feeder (the feeder takes whole pages only) |
-| `device error` | the scanner refused or ended the scan without pages; check the panel and retry |
-| `device reported status 0xNN` | an unrecognised device status, for example after a jam or an open cover; check the panel, clear it, then retry |
+| `stationery-heavyweight` | `stationery` |
+| `photographic-matte`, `transparency` | `stationery-inkjet` |
+| `photographic-high-gloss` | `photographic-glossy` |
+| borderless on a size not listed above | with borders |
+| `draft` quality | `normal` |
+| 600 dpi | 300 dpi |
+| `brother-ink-save`, `brother-quality` | ignored |
 
-Exit code 2 means the command line was wrong, and nothing was sent to the
-scanner: an unknown option or format, a resolution the scanner doesn't have,
-brightness or contrast outside 0–100, or an area that is negative, has no
-width or height, or starts right of the glass.
+## Scanning
 
-**Firewall:** nothing to open. `brj scan` only makes outbound TCP
-connections to port 54921.
+The scanner works with paper on the glass or in the document feeder. The
+feeder always scans whole pages, so remove any paper from it before
+scanning from the glass.
 
-## Scanning from desktop apps
+### From desktop apps
 
-Install `sane-airscan` and a SANE client such as Simple Scan (GNOME
-Document Scanner). Install `sane` for the `scanimage` command. On Arch,
-the packages are `sane-airscan`, `simple-scan`, and `sane`.
+Install `sane-airscan` and a scanning app such as Simple Scan. On Arch,
+install the `sane-airscan`, `simple-scan` and `sane` packages.
 
-With Avahi and `brother-j470` running, sane-airscan discovers the scanner
-automatically over loopback. Select the **MFC-J470DW** scanner in Simple
-Scan or run `scanimage -L` to find its `airscan:` device name.
+With Avahi and `brother-j470` running, the scanner appears as
+**MFC-J470DW** in Simple Scan. `scanimage -L` shows its `airscan:` device
+name.
 
-If automatic discovery is unavailable, add the scanner under `[devices]`
-in `/etc/sane.d/airscan.conf`. Use the same port as `BRJ_ESCL_PORT` if
-you changed it from 8632.
+If the scanner does not appear, add it by hand to
+`/etc/sane.d/airscan.conf`:
 
 ```ini
 [devices]
 "Brother MFC-J470DW" = http://localhost:8632/eSCL, eSCL
 ```
 
-The feeder ignores the selected scan area and returns whole pages.
-Remove paper from the feeder before scanning from the glass.
-sane-airscan 0.99.38 offers Color and Gray. For 1-bit line art, use
-`brj scan --mode lineart`.
-Simple Scan's Cancel takes effect only after the current page has been
-transferred, because the app waits for the whole page before it can stop.
-The scan head finishes that page first.
-If the scanner reports that it is busy during a print, try again after
-the print finishes. Print jobs sent through `brother-j470` wait for a
-running desktop scan.
+Things to know:
 
-The scanner listens only on localhost, so desktop apps must run on the
-same machine as the service. There are no firewall ports to open.
-Set `BRJ_ESCL=off` to disable desktop scanning and scanner discovery.
+- Desktop apps offer colour and grey. For black-and-white line art, use
+  `brj scan --mode lineart`.
+- Cancel in Simple Scan takes effect after the current page has finished
+  scanning.
+- The scanner is only reachable from this computer.
+
+### From the command line
+
+`brj scan` talks to the scanner directly:
+
+```sh
+brj scan -o scan.jpg
+brj scan --source adf --mode gray -o page%d.png
+brj scan --area 0,0,100,150 --resolution 600 -o crop.png
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-o OUT` | required | output file; the extension sets the format |
+| `--source` | `auto` | `auto`: the feeder if it holds paper, else the glass. `flatbed`: the glass. `adf`: the feeder |
+| `--mode` | `color` | `color`, `gray` or `lineart` (black and white) |
+| `--resolution` | 300 | 100, 150, 200, 300, 400 or 600 dpi |
+| `--area X,Y,W,H` | the whole glass | in mm from the top-left corner of the glass. Glass only |
+| `--brightness`, `--contrast` | 50 | 0–100; 50 leaves the image unchanged |
+| `--host H` | `$BRJ_DEVICE_HOST` | the printer's name |
+
+**Formats.** `.jpg` or `.jpeg`, `.png`, and `.pnm`, `.ppm`, `.pgm` or
+`.pbm`. Use JPEG for colour: the scanner's own JPEG is saved without
+recompression. Use PNG for grey and line art; JPEG can't hold line art.
+
+**Several pages.** The feeder can scan several pages in one go:
+
+- If OUT contains `%d`, it is replaced by the page number:
+  `-o page%d.png` gives `page1.png`, `page2.png`, and so on.
+- Otherwise the first page goes to OUT and the others get a number:
+  `-o scan.png` gives `scan.png`, `scan-2.png`, and so on.
+
+Existing files with the same names are overwritten, so use a new name or
+folder for each batch.
+
+Feeder pages come out about 2–5 mm longer than the paper, with a white
+strip at the bottom, because the scanner can't measure the page in
+advance.
 
 ## Scan buttons
 
-The printer's panel can start a scan on this computer: **Scan → to PC →
-Image / OCR / E-mail / File → <LCD name> → Start**. The PC's name appears
-on the LCD while the service is running. The name, the output folder, and
-each button's scan settings and command are set on the **Scan buttons**
-page (<http://localhost:8631/buttons>); the panel only chooses which button
-was pressed.
+You can start a scan from the printer's panel: **Scan → to PC → Image,
+OCR, E-mail or File → your computer's name → Start**. Your computer's name
+appears on the printer's display while the service runs.
 
-Each button has a source (automatic: the feeder if it holds paper, else the
-glass; glass; feeder), a mode (colour, grayscale or line art), a
-resolution, a format (JPEG or PNG) and an optional command. The defaults
-are:
+Configure the buttons at <http://localhost:8631/buttons>. Saving the page
+asks for your Linux user name and password.
 
-| button | mode | resolution | format |
+For each button you can set the source (automatic, glass or feeder), mode,
+resolution, file format and an optional command. The defaults:
+
+| Button | Mode | Resolution | Format |
 |---|---|---|---|
 | Image | colour | 300 dpi | JPEG |
-| OCR | grayscale | 300 dpi | PNG |
+| OCR | grey | 300 dpi | PNG |
 | E-mail | colour | 200 dpi | JPEG |
 | File | colour | 300 dpi | JPEG |
 
-All four default to the automatic source.
+Scans are saved in `~/Pictures/Scans` by default, named after the button,
+the date and time, and the page number, for example
+`file-2026-12-06-170527-1.jpg`. Existing files are never overwritten.
 
-Saving the page asks for your Linux user name and password. The service
-checks them through PAM service `login`, and only the account it runs as
-may save; any other account gets 403. `BRJ_AUTH_SERVICE` selects another
-PAM service, and `off` disables the login.
+On the glass, the printer asks **Next page?** after each page. Answer Yes
+to add pages to the same scan, and No to finish. Feeder scans don't ask.
 
-**Security note.** Only `/buttons` asks for this login. PAPPL's built-in
-pages (network, printer settings, jobs) are not authenticated. Enabling
-PAPPL's global authentication also made CUPS print jobs and
-Set-Printer-Attributes demand credentials, which desktop printing cannot
-supply, and PAPPL 1.4 has no per-page exemption. With the owner's
-approval the login was therefore limited to the page that can run
-commands. The web interface listens on localhost, so the exposure is
-limited to local users and their browsers. This is a deliberate
-deviation from the original design; see the Phase 5 note in §7.4 of the
-design document.
+### Running a command after a scan
 
-The folder defaults to `~/Pictures/Scans` and is created with mode 0700.
-Each press writes `<button>-YYYY-MM-DD-HHMMSS-<page>.<ext>`: the button
-name, the local time of the press, and the page number from 1. If that
-stem is already used, `_2`, `_3`, … is inserted before the page number
-(`file-2026-12-06-170527_2-1.jpg`). Existing files are never overwritten.
-
-The command runs only after a scan that finished successfully, with the
-page files as arguments:
-
-```
-/bin/sh -c '<command>' brother-j470 <page-1> <page-2> …
-```
-
-so `"$@"` is every page and `"$1"` the first; `$0` is `brother-j470`.
-`BRJ_BUTTON` holds the button name (`image`, `ocr`, `email` or `file`), the
-working directory is the output folder, and stdout and stderr go to the
-journal (`journalctl --user -u brother-j470`). The service does not wait
-for the command. Stopping the service stops the command too, because
-systemd stops every process in the unit's cgroup.
-
-**Partial batches.** If the feeder drops mid-batch, the pages that
-completed are saved, the press is reported as failed, and the command
-does **not** run: it belongs to the whole press. The staging area is
-cleaned for the next press and the device lock is released, so a new
-press starts normally. The scan is never restarted automatically; check
-the panel for a jam or an open cover first.
+A button's command runs after a scan finishes successfully, with the
+scanned files as its arguments: `"$1"` is the first page and `"$@"` is
+all of them. It runs in the scan folder, `$BRJ_BUTTON` holds the button
+name (`image`, `ocr`, `email` or `file`), and its output goes to the
+service's log.
 
 Examples:
 
-- OCR to a searchable PDF next to the scan:
-  `ocrmypdf --image-dpi 300 "$1" "${1%.png}.pdf"`. `"$1"` is the first
-  page; use `"$@"` to pass every page.
-- E-mail with the scan attached: `xdg-email --attach "$1"`. This needs a
-  desktop mail client that accepts `attach=`, such as Thunderbird. A
-  browser's mailto handler (for example Firefox opening Gmail) drops the
-  attachment, so the composer opens without it. If the service does not
-  have the session's display variables, import them once and restart:
-  `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY`.
+- Make a searchable PDF:
+  `ocrmypdf --image-dpi 300 "$1" "${1%.png}.pdf"`
+- Attach the scan to a new e-mail: `xdg-email --attach "$1"`. This needs
+  a desktop mail app such as Thunderbird; browser-based mail drops the
+  attachment. If no window opens, run
+  `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY` once and
+  restart the service.
 
-On the glass the LCD asks **"Next page?"** after each page. Yes keeps the
-same scan session open and the next page joins the same press: the files
-share one stem, and the command runs only after you answer No. Feeder scans
-do not ask; when the feeder is empty the LCD returns to the scan menu and
-the press ends.
+### Firewall
 
-**Firewall:** the printer sends button events from its own address to UDP
-54925 on this computer, so that port must be reachable from the printer.
-Open UDP 54925 in the firewall if one is active. The service accepts only
-events whose source is the registered printer.
+The printer sends button presses to UDP port **54925** on your computer.
+If you run a firewall, allow incoming UDP 54925 from the printer.
+Printing and scanning need no open ports.
 
-**Only one listener can own UDP 54925.** Brother's `brscan-skey` uses the
-same port. Stop `brscan-skey` (and remove it from autostart) before using
-these buttons. If the port is taken, printing and eSCL keep working;
-`/buttons` says "Not listening", and the log names `brscan-skey`.
+Only one program can use port 54925. If Brother's `brscan-skey` is
+installed, stop it and remove it from autostart. Otherwise the buttons
+page shows **Not listening**, and the log names `brscan-skey`.
 
-`BRJ_BUTTONS=off` turns the registrar and the listener off and removes the
-page; `BRJ_BUTTON_PORT` moves the event port (the printer must be able to
-reach it). Both are in the environment table above.
+## Settings
 
-## Current limitations
+### Environment variables
 
-- **Native colour is calibrated for plain colour on plain paper only.**
-  Stationery plain colour was measured from Brother's filter output and
-  accepted in Phase 6; it remains marginally less vivid than `printer`.
-  HQ composite colour and plain mono keep the Phase 2 path, and other
-  plain media reuse the conversion without their own measurements.
-  `printer` remains the default until the remaining media checks close.
-- **What `printer` rendering can't do.** The printer's own IPP knows only
-  three media types, so the others are sent as the nearest one:
-  heavyweight → plain, matte and transparency → inkjet, high-gloss →
-  glossy. Borderless is passed on as zero margins on the sizes that allow
-  it. Ink-save, draft and `brother-quality=photographic` have no effect.
-  Each of these logs a warning in the job log.
-- **Envelope margins:** on the `printer` path the printer needs about 22 mm
-  at the top and bottom of envelopes but the service advertises 3 mm, so
-  keep content away from those edges. On the native path, Brother's own
-  envelope layout is used. That path is not yet checked on a real
-  envelope.
-- **Not yet printed on paper:** native borderless photo (glossy 4×6) and the
-  DL envelope. Their streams strict-decode with the expected size, media,
-  borderless and envelope headers; the live checks wait for supplies and
-  the owner. Pass-through borderless and media mapping are also unverified
-  on paper.
-- **CUPS queues made before Phase 2** don't offer the new options. Delete and
-  re-add the queue (see above).
+Set these with `systemctl --user edit brother-j470`, as
+`Environment=NAME=value` lines under `[Service]`, then restart the
+service.
 
-## The old direct queue
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRJ_DEVICE_HOST` | required | the printer's name; see the note below |
+| `BRJ_DEVICE_IPP_PORT` | `631` | the printer's IPP port |
+| `BRJ_DEVICE_RAW_PORT` | `9100` | the printer's port for native jobs |
+| `BRJ_LISTEN_PORT` | `8631` | the service's print port and web interface |
+| `BRJ_ESCL_PORT` | `8632` | the service's scanner port; also change `airscan.conf` if you set it there |
+| `BRJ_ESCL` | `on` | `off` turns desktop scanning off |
+| `BRJ_ESCL_UNSERVED_TIMEOUT_MS` | `120000` | how long a scanned page waits for the app before the scan is cancelled |
+| `BRJ_ESCL_FINISHED_TTL_MS` | `300000` | how long a finished scan job is kept |
+| `BRJ_BUTTONS` | `on` | `off` turns the scan buttons and their page off |
+| `BRJ_BUTTON_PORT` | `54925` | UDP port for button presses |
+| `BRJ_AUTH_SERVICE` | `login` | PAM service for the buttons page login; `off` turns the login off |
+| `BRJ_STATE_DIR` | `~/.local/state/brother-j470` | saved settings |
+| `BRJ_SPOOL_DIR` | `~/.cache/brother-j470/spool` | temporary job files |
 
-If you already had a driverless queue that prints straight to the printer
-(for example `MFC-J470DW` with `ipp://BRWxxxxxxxxxxxx.local/ipp/port1`), you
-can:
+`BRJ_DEVICE_HOST` and `BRJ_DEVICE_IPP_PORT` are read only when the
+service first sets up the printer. To switch to another printer later,
+stop the service, delete `~/.local/state/brother-j470/state.conf`, set
+the new name and start the service again.
 
-- **keep it** — both queues work side by side; the native one is the one
-  with Brother-native printing, local desktop scanning and the scan-button
-  service;
-- **remove it** — `lpadmin -x MFC-J470DW`.
+### Files
 
-Check which queues exist with `lpstat -v`.
+| File | Contents |
+|---|---|
+| `~/.local/state/brother-j470/state.conf` | the printer and its print defaults |
+| `~/.local/state/brother-j470/buttons.conf` | scan button settings (readable only by you) |
+| `~/.cache/brother-j470/spool/` | temporary job files, deleted after each job |
+
+These paths follow `XDG_STATE_HOME` and `XDG_CACHE_HOME` if you set them.
+
+### Security
+
+The service listens only on `localhost`, so other computers can't reach
+it. Only the buttons page asks for a password, because it is the one
+page that can set commands to run. The other pages of the web interface
+are open to anyone logged in to this computer. A login there would also
+block printing from CUPS.
+
+## Troubleshooting
+
+### A print failed or didn't come out
+
+The service **never resends a job** once printing may have started,
+because a second copy is worse than a missing one. Check the log and the
+printer before you print again:
+
+```sh
+journalctl --user -u brother-j470
+```
+
+- **Network problem before printing started:** the service retries by
+  itself. Nothing was printed.
+- **Connection lost during printing:** the log says the outcome is
+  uncertain. Part or all of the job may have printed, so check the
+  printer.
+- **Out of paper:** load paper and follow the printer's prompt. The job
+  continues.
+- **Paper jam:** clear it on the printer. The jammed page is not reprinted
+  automatically, so print it again yourself.
+- **Cancelled a native job while it was sending:** the printer may stay
+  waiting for the rest of the page. If it is stuck, turn it off and on
+  before printing again.
+
+A native job's status always ends with "Check the device for physical
+completion", because the printer doesn't report when a native job is
+finished.
+
+A print waits while a desktop scan is running, then continues.
+
+### `brj scan` errors
+
+`brj scan` exits with code 1 on these errors. Pages that finished before
+the error are kept.
+
+| Message | What to do |
+|---|---|
+| `scanner busy` | the printer is copying, scanning or in use at the panel. Wait and try again |
+| `document feeder empty` | load the feeder, or use `--source flatbed` |
+| `document feeder loaded` | remove the paper from the feeder, or use `--source adf` |
+| `cannot connect` | check `--host`, and that the printer is on and reachable |
+| `timed out`, `connection lost` | check the printer's display, then try again |
+| `canceled` | you pressed Ctrl-C |
+| `invalid request` | the area is below the glass, or you asked for an area from the feeder |
+| `device error`, `device reported status 0xNN` | check the printer for a jam or an open cover, then try again |
+
+Exit code 2 means a mistake on the command line; nothing was sent to the
+scanner.
+
+A failed scan is never restarted automatically, because the feeder may
+already have moved paper. Clear any jam, then start a new scan. The same
+holds for the scan buttons: pages that finished are saved, but the
+button's command doesn't run.
+
+### The scanner doesn't appear in Simple Scan
+
+Check that `avahi-daemon` and `brother-j470` are running, and that
+`BRJ_ESCL` is not `off`. If it still doesn't appear, add it to
+`airscan.conf` as shown in [From desktop apps](#from-desktop-apps).
+
+### The scanner is busy during a print
+
+Try again after the print finishes.
+
+## Known limitations
+
+- **Not yet tried on real paper:** borderless photos and DL envelopes on
+  either path, and the `printer` path's media mapping. The native output
+  for these has been checked against Brother's format, but not printed.
+- **Native colour** is calibrated for colour on plain paper only, and is
+  slightly less vivid than `printer`. Photo media and black-and-white
+  printing use an uncalibrated conversion.
+- **Envelopes on the `printer` path:** the printer needs about 22 mm at
+  the top and bottom of an envelope but reports 3 mm, so keep text away
+  from those edges.
+- **Not supported:** USB, fax, other Brother models, and A3 or Tabloid.
+
+## Other `brj` commands
+
+`brj` also has these commands, mainly for testing:
+
+- `brj status`: show the printer's state and ink levels.
+- `brj hbp IN.pwg OUT.hbp [-o key=value …]`: convert a PWG raster file to
+  Brother's native format. Run `brj` without arguments to see the keys.
+- `brj send FILE.hbp`: send a native file to the printer.
 
 ## Uninstall
 
 ```sh
 systemctl --user disable --now brother-j470
 lpadmin -x MFC-J470DW-native
-rm ~/.local/bin/brother-j470 ~/.local/bin/brj ~/.local/share/systemd/user/brother-j470.service
-rm -r ~/.local/share/doc/brother-j470 ~/.local/state/brother-j470 ~/.cache/brother-j470
+rm ~/.local/bin/brother-j470 ~/.local/bin/brj \
+   ~/.local/share/systemd/user/brother-j470.service
+rm -r ~/.local/share/doc/brother-j470 \
+   ~/.local/state/brother-j470 ~/.cache/brother-j470
 systemctl --user daemon-reload
 ```
+
+Your scans in `~/Pictures/Scans` are kept.
