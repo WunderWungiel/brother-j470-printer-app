@@ -21,16 +21,45 @@ Ink levels are read from the printer every 30 s.
 
 ## Requirements
 
-- meson >= 1.3, a C17 compiler
-- PAPPL >= 1.4 and libcups 2.4 (Arch: `pacman -S pappl`)
-- libpam >= 1.4 (Arch: `pacman -S pam`) for the `/buttons` login
-- libxml2 and the Avahi client library for eSCL
+### Runtime
+
+- PAPPL >= 1.4 and libcups (CUPS 2.4 or later)
+- libjpeg (libjpeg-turbo), libpng and libxml2 >= 2.13
+- libpam >= 1.4, for the `/buttons` login
+- the Avahi client library and a running `avahi-daemon`, for the eSCL
+  scanner advertisement
 - mDNS name resolution for `.local` hosts (Avahi + `nss-mdns`), because the
   service reaches the printer by its mDNS name, which keeps working when its
   DHCP address changes. Brother names it `BRW` followed by the printer's
   MAC address without colons (`BRWxxxxxxxxxxxx.local`); the printer's
   network settings page or `avahi-browse -rt _ipp._tcp` shows it. Check
   with `getent hosts BRWxxxxxxxxxxxx.local`.
+- CUPS, to add the print queue; `sane-airscan` and a SANE client to scan
+  from desktop apps (see [Scanning from desktop apps](#scanning-from-desktop-apps))
+
+### Build
+
+- meson >= 1.3, ninja, pkg-config and a C17 compiler
+- the development headers of every runtime library above (on Arch they
+  ship with the library packages)
+- POSIX threads
+- Python 3, which runs the test suites
+
+On Arch: `pacman -S --needed base-devel meson pappl pam avahi nss-mdns
+libjpeg-turbo libpng libxml2 python`.
+
+### Optional test tools
+
+`meson test` runs without these; the checks that need them are reported
+as skipped, with the reason, in `build/meson-logs/testlog.txt`.
+
+| Tool | Package (Arch) | Used by |
+|---|---|---|
+| `ippeveprinter`, `ipptool` | `cups` | `service-smoke` (skips as a whole without them) |
+| `gs` (Ghostscript) | `ghostscript` | `hbp-encoder` comparison against Brother's captures |
+| `djpeg` | `libjpeg-turbo` | `scandump` JPEG page checks |
+| `scanimage` with the `airscan` backend | `sane`, `sane-airscan` | `escl-service` `test_scanimage_airscan` |
+| private captures under `fixtures/private/` | not distributed | `hbpdump`, `scandump`, `skey-probe`, `hbp-encoder`, `scan-cli` replay cases |
 
 ## Build and install
 
@@ -212,7 +241,7 @@ error.
 Not yet checked on paper: borderless 4×6 glossy and DL envelopes on the
 native path (no stock was available in Phases 2 and 6), and borderless and
 the media mapping on the printer path
-([Phase 6 acceptance](acceptance/phase6.md)). The tables above for those
+([Phase 6 acceptance](https://github.com/WunderWungiel/brother-j470-printer-app/blob/main/docs/acceptance/phase6.md)). The tables above for those
 cases come from the captured Brother layouts and the printer's advertised
 capabilities.
 
@@ -223,9 +252,9 @@ port 9100 (and 631); nothing connects in except on `localhost:8631`.
 
 Phase 6 calibrated native **plain colour on plain paper** from Brother's own
 filter output, not from a Brother file. The inputs, method and limits are
-in [`docs/protocol/hbp.md` §7.6](protocol/hbp.md#76-ink-limits-per-media);
+in [`docs/protocol/hbp.md` §7.6](https://github.com/WunderWungiel/brother-j470-printer-app/blob/main/docs/protocol/hbp.md#76-ink-limits-per-media);
 the numeric measurements are committed under `docs/calibration/` and the
-live verdict is in [`docs/acceptance/phase6.md`](acceptance/phase6.md).
+live verdict is in [`docs/acceptance/phase6.md`](https://github.com/WunderWungiel/brother-j470-printer-app/blob/main/docs/acceptance/phase6.md).
 
 - **Scope.** The measurements and live comparison cover `stationery` at
   normal quality. Other native plain-colour settings use the same table
