@@ -13,7 +13,7 @@ own captures and use the projects only as a guide to what to look for.
 |---|---|---|---|---|---|
 | [v0lp3/mfc-j430w](https://github.com/v0lp3/mfc-j430w) | **none** (all rights reserved) | MFC-J430W (brscan4, same J4xx generation as ours) | Go | Partial; no compressed-image decode | Ideas only |
 | [darsto/brother-scand](https://github.com/darsto/brother-scand) → [rumpeltux/brother-scand](https://github.com/rumpeltux/brother-scand) | MIT | DCP-J105 (tested) | C11 | Working; scan + button daemon | Ideas; MIT would allow code reuse with attribution, but we don't need to |
-| [Equidamoid/dcp1610](https://github.com/Equidamoid/dcp1610) | GPL-3.0 | DCP-1610 (laser) | Python | Experimental | Ideas only (GPL is incompatible with copying into our tree) |
+| [Equidamoid/dcp1610](https://github.com/Equidamoid/dcp1610) | GPL-3.0 | DCP-1610 (laser) | Python | Experimental | Ideas only |
 | [jmesmon/brother2](https://github.com/jmesmon/brother2) | none stated | MFC-7820N | C | "Not yet functional" | Ideas only; its `PROTO` notes are the best written description |
 | [davidar/mfc7400c](https://github.com/davidar/mfc7400c) | none stated | MFC-7400C (USB) | C | Working for USB | Ideas only; same message framing over USB |
 | [tristianc/brother-scan](https://github.com/tristianc/brother-scan) | GPL-3.0 | various | Python | Button listener only | Relevant to scan buttons only |
