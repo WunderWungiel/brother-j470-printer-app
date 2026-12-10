@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Tests for tools/hbpdump.py against Brother filter captures.
 
 Captures live in fixtures/private/hbp (gitignored, produced by

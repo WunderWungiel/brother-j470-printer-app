@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Serpentine Floyd-Steinberg to N levels; pixel fields per hbp.md §4.3.
 // Tests: tests/test_halftone.c.
 //

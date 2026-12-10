@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Structure checks for the synthetic PostScript pages used by the capture rig."""
 import os
 import re

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Tests for tools/skey_probe.py (scan-button registration + events).
 
 Capture tests use fixtures/private/skey/buttons-all.pcap (gitignored,

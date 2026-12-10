@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Run Brother's brscan-skey in the brj-rig-skey container and capture its
 # traffic with the device until Ctrl-C.
 #   capture.sh <case> [brscan-skey-exe args...]

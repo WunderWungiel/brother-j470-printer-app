@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Scan area conversion: mm -> device pixels, against docs/protocol/scan.md §5.
 #include <stdint.h>
 #include <string.h>

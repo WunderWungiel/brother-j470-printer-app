@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Native HBP job: PAPPL raster lines -> colour pipeline -> halftone -> HBP
 // pages in a spool file; finish() sends the job to the device's raw port
 // (9100). Mirrors brj_passthru_* so the driver can switch between them.

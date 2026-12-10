@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // HBP stream writer and pass scheduler (hbp.md §4, §7).
 #include "brj.h"
 #include "hbp_compress.h"

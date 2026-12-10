@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise the service over HTTP with a synthetic Brother scanner."""
 import contextlib
 import http.client

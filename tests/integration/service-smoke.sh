@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Service smoke test: brother-j470 in front of an ippeveprinter fake.
 # Usage: service-smoke.sh <brother-j470 binary> <mkpwg binary>
 set -euo pipefail

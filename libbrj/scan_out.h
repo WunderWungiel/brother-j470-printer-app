@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Writes one scanned page to a PNM, PNG or JPEG file, atomically.
 #ifndef BRJ_SCAN_OUT_H
 #define BRJ_SCAN_OUT_H

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Raster helpers: in-place page transforms on a packed, chunky page buffer.
 #ifndef BRJ_RASTER_UTIL_H
 #define BRJ_RASTER_UTIL_H

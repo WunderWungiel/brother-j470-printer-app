@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 project('brother-j470', 'c',
   version: '0.1.0',
   license: 'GPL-3.0-or-later',

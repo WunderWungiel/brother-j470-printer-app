@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Capture one scan case through Brother's brscan4 in the brj-rig-scan container.
 #   capture.sh [--interrupt-after SECONDS] <case> <scanimage args...>
 #   e.g. capture.sh fb-colour-300 --mode '24bit Color[Fast]' --resolution 300

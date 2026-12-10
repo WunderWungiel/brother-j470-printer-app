@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Process-wide lock for use of the printer and scanner.
 #ifndef BRJ_DEVLOCK_H
 #define BRJ_DEVLOCK_H

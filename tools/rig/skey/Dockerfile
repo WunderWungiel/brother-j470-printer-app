@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Dev-only rig: Brother's brscan-skey button daemon (+ brscan4, whose device
 # list it reads) and tcpdump, for capturing the scan-button protocol. Never shipped.
 # Build (debs come from a named build context, never from this directory):

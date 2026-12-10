@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Decode a Brother HBP (MFC-J470DW inkjet) print stream.
 
 usage: hbpdump.py <file.hbp> [--strict] [--json] [--rows] [--summary]

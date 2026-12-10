@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Advertise the local eSCL HTTP listener on Avahi's loopback interface.
 #ifndef BRJ_ESCL_DNSSD_H
 #define BRJ_ESCL_DNSSD_H

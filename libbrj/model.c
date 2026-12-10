@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // MFC-J470DW model table.
 //
 // Every value comes from the device's own IPP Get-Printer-Attributes

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // One scan session (scan.md §6). Mirrors brscan4's dialogue: a Q connection,
 // then I, D ADF (glass only) and X on a second one. Differs where the device
 // silently does the wrong thing: a loaded feeder when the glass was asked, an

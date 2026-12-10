@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Coordinate and sampling math for the offline calibration measurements."""
 import os
 import sys

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Fill a loopback listener's accept queue so the next connect has to wait.
 #ifndef BRJ_TEST_BLOCKED_CONNECT_H
 #define BRJ_TEST_BLOCKED_CONNECT_H

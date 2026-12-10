@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # In-container: register the device, capture all traffic with it, run
 # brscan-skey in the foreground until stopped (Ctrl-C / docker stop).
 #   entry.sh <case>

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // IPP-level job request -> resolved Brother HBP settings.
 //
 // Requests the device can't do are downgraded to the nearest valid setting

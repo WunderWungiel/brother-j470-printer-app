@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Decode a Brother TCP 54921 network-scan capture (dev-only tool).
 
     scandump.py <case.pcap> [--image out.pnm]

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // HBP row compression (hbp.md §4.3, "Row compression").
 //
 // A payload is a sequence of control bytes c, each meaning "emit (c & 0x1F)

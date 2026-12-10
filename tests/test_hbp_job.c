@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // HBP job API: spool, copies, duplex, raw-socket send (libbrj/hbp_job.c).
 #define _GNU_SOURCE
 #include "blocked_connect.h"

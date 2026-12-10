@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Pass-through: buffer PWG raster pages from the service, spool them to a
 // PWG raster file and submit it to the printer's own IPP endpoint with
 // Print-Job, retrying transient failures.

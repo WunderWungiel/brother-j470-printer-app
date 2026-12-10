@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // PAPPL driver for the MFC-J470DW: native HBP printing to the raw port,
 // or PWG pass-through to the device's IPP endpoint.
 #include "driver.h"

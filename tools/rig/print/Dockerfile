@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Dev-only rig: Brother's i386 MFC-J470DW lpd filter, run offline.
 # Build (debs come from a named build context, never from this directory):
 #   docker build --platform linux/386 \

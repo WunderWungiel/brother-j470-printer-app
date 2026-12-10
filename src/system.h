@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // PAPPL callbacks for driver listing and service startup.
 #ifndef BRJ_SVC_SYSTEM_H
 #define BRJ_SVC_SYSTEM_H

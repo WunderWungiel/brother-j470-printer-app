@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // brother-j470: PAPPL printer application for the Brother MFC-J470DW.
 #include "driver.h"
 #include "system.h"

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Raw-socket sink standing in for the printer's port 9100.
 
 usage: fake9100.py <port> <outdir> [close-delay-seconds]

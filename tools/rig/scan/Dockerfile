@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Dev-only rig: Brother's brscan4 SANE backend + tcpdump, for capturing the
 # TCP 54921 scan protocol. Never shipped.
 # netbase: brscan4 dereferences getprotobyname("tcp") unchecked; slim images lack /etc/protocols.

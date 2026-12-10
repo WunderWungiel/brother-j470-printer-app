@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // HBP stream writer and pass scheduler. Stream grammar: docs/protocol/hbp.md
 // §4; pass placement, feeds and page-out: §7.2-7.4. Where hbp.md §5 lists a
 // rule as open, the choice is commented where it is made and pinned by

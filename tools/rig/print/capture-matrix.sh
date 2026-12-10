@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Run Brother's filter over the test-page × option matrix.
 # Output: fixtures/private/hbp/<case>.hbp + manifest.json  (gitignored)
 set -euo pipefail

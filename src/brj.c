@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // brj: command-line front end to libbrj.
 //
 //   brj hbp <in.pwg> <out.hbp> [-o key=value ...]   encode PWG raster to HBP

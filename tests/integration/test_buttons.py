@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise scan-button settings and device events through the service."""
 import base64
 import json

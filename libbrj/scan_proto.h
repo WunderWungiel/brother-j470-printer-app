@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Brother network scan protocol (TCP 54921), docs/protocol/scan.md.
 // Request framing, replies and image chunks (scan.md §2–§4), and the
 // user's scan area in mm -> device pixels (scan.md §5). No I/O here.

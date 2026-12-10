@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # In-container: reset the rc file, apply options, filter stdin (PS/PDF) -> stdout (HBP).
 # Options:
 #   lowercase key = brprintconf_mfcj470dw flag, e.g. md=Plain pt=A4 reso=Best duplex=DuplexNoTumble

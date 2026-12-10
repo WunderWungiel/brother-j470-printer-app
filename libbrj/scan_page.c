@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Page assembly and decoding (scan.md §4). Chunks are kept compressed: the
 // JPEG stream as one buffer, RLENGTH rows as received plus an index. Rows are
 // decoded one at a time in brj_scan_page_rows.

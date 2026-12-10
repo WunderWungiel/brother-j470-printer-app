@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Our HBP encoder (`brj hbp`) against Brother's filter captures.
 
 For each manifest case whose options map to an IPP request, the case's

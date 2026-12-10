@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Loopback HTTP transport for the eSCL job core.
 #ifndef BRJ_ESCL_HTTP_H
 #define BRJ_ESCL_HTTP_H

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // HBP row compression: a zero run (up to 31) then a literal run (up to 7),
 // per control byte. The encoding is Brother's exactly (hbp.md §4.3); it
 // re-encodes every captured row byte for byte (test_hbp_compress):

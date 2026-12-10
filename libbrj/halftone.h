@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Streaming serpentine Floyd-Steinberg error diffusion for one plane, with
 // packing into HBP pixel fields (docs/protocol/hbp.md §4.3).
 #ifndef BRJ_HALFTONE_H

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #ifndef BRJ_BUTTON_ACTION_H
 #define BRJ_BUTTON_ACTION_H
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // HBP row compression (hbp.md §4.3) and the test decoder in hbp_decode.h.
 #include "hbp_compress.h"
 #include "hbp_decode.h"

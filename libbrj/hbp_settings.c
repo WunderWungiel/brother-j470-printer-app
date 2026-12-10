@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Option resolution for native HBP printing. Rules and values come from
 // docs/protocol/hbp.md §2 (valid combinations), §4.2 (header) and §7
 // (layout tables). The rule order is the order of the checks in

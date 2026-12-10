@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Minimal stdlib pcap reader with TCP stream reassembly (dev-only tool).
 
     read_tcp_streams(path, port=None) -> list[Stream]

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Device status: query the printer's own IPP endpoint and parse printer
 // state, state reasons and marker (ink) levels.
 #ifndef BRJ_STATUS_H

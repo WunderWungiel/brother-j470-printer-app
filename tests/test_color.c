@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Colour conversion and resampling (libbrj/color.c, hbp.md §7.6).
 #include "brj.h"
 #include "color.h"

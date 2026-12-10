@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # run-filter.sh <input.ps|pdf> <out.hbp> [KEY=VALUE ...]
 # Runs Brother's lpd filter offline (--network none) in brj-rig-print. See entry.sh for KEY syntax.
 set -euo pipefail

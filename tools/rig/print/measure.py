@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Sample ink coverage from an offline HBP capture of a calibration page.
 
 usage: measure.py <capture.hbp> <out.json> [--layout calibration|calibration-dark|solids]

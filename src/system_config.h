@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #ifndef BRJ_SYSTEM_CONFIG_H
 #define BRJ_SYSTEM_CONFIG_H
 

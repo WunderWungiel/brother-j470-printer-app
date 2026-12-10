@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Error-diffusion halftoning and packing (libbrj/halftone.c, hbp.md §4.3).
 #include "halftone.h"
 #include "test.h"

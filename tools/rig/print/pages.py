@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Generate synthetic PostScript test pages for the HBP capture matrix.
 
 usage: pages.py <name> <out.ps> [--size WxH_pt]

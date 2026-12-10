@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Minimal unit-test harness: TEST(name) registers a test, RUN_TESTS() runs
 // them all and returns non-zero if any assertion failed.
 #ifndef BRJ_TEST_H

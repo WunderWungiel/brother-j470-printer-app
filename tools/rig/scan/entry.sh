@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # In-container: register the device, capture all traffic with it, run scanimage.
 #   entry.sh [--interrupt-after SECONDS] <case> <scanimage args...>
 # Writes /out/<case>.pcap, /out/<case>.pnm, /out/<case>.log

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Link with --wrap=getaddrinfo. Only the test name enters the gate.
 #ifndef BRJ_TEST_HELD_RESOLVER_H
 #define BRJ_TEST_HELD_RESOLVER_H

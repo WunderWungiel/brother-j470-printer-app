@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Page writers: PNM, PNG, JPEG. Each writes <path>.part and renames it into
 // place, so a failed page never leaves a file. libpng and libjpeg report
 // errors by longjmp; each setjmp covers only libpng/libjpeg calls in the same

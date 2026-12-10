@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // HBP stream writer: job framing, page header, pass scheduling and feeds
 // (docs/protocol/hbp.md §4 and §7).
 //

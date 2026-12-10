@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Colour pipeline: a naive composite sRGB -> CMYK for HQ output, and the
 // measured conversion for plain colour (docs/protocol/hbp.md §7.6). Plain mode uses
 // Brother's own filter as a reference: per-plane ink fractions measured on

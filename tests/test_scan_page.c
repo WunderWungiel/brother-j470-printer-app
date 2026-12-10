@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Page assembly and decoding: PackBits, RLENGTH rows, JPEG pages (scan.md §4).
 #include <stdint.h>
 #include <stdio.h>

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Page writers: PNM, PNG, JPEG, and the atomic .part rename.
 #define _XOPEN_SOURCE 700
 #include <ftw.h>

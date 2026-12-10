@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Scan area conversion, docs/protocol/scan.md §5 ("Area rule"):
 //   o = origin_300·dpi/300 px (dpi/12 on the J470DW)
 //   x = round16(mm·dpi/25.4 − o), nearest multiple of 16, ties up

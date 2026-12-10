@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Test-only HBP decoder: parses a whole job from memory against the grammar
 // in docs/protocol/hbp.md §4, strictly. Header-only; include it once per
 // test executable.

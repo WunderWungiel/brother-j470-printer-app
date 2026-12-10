@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Download Brother's Linux packages for the dev-only capture rig.
 # They land in fixtures/private/brother-pkgs/ (gitignored) and are never shipped.
 set -euo pipefail

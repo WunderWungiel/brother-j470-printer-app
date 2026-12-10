@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // eSCL job core shared by the HTTP service and tests.
 #ifndef BRJ_ESCL_H
 #define BRJ_ESCL_H

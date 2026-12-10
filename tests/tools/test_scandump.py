@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Tests for tools/scandump.py against brscan4 network-scan captures.
 
 Captures live in fixtures/private/scan (gitignored, produced by

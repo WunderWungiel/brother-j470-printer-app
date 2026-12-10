@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Stand-in for the scanner's TCP 54921 (docs/protocol/scan.md).
 
     fake54921.py --port P replay <case.pcap>

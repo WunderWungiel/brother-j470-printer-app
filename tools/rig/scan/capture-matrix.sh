@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Run the flatbed scan matrix (or a named subset) through capture.sh.
 #   capture-matrix.sh            # all flatbed cases
 #   capture-matrix.sh adf        # ADF: owner loads 3 pages first

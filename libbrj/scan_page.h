@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // One scanned page: collects its chunks (scan.md §4) compressed, then streams
 // the decoded rows. Never holds a decoded frame.
 #ifndef BRJ_SCAN_PAGE_H

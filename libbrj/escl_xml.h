@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // eSCL capabilities, status and ScanSettings for the model's scanner.
 #ifndef BRJ_ESCL_XML_H
 #define BRJ_ESCL_XML_H

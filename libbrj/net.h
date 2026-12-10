@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // TCP connection setup and I/O for printing and scanning.
 #ifndef BRJ_NET_H
 #define BRJ_NET_H

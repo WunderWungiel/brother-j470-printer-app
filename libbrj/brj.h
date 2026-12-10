@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // libbrj public umbrella header.
 #ifndef BRJ_H
 #define BRJ_H

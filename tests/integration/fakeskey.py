@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """A loopback SNMPv1 fake for scan-button registration tests."""
 import argparse
 import importlib.util

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Brother scan-to-PC button probe (dev-only, stdlib only, no Brother code).
 
     skey_probe.py --host BRWxxxxxxxxxxxx.local --name <LCD name>

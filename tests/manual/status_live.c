@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Manual check: query the real printer's status (read-only) and print it.
 // Built only with -Dmanual=true. Usage: status_live [host] (default $BRJ_DEVICE_HOST)
 #include <stdio.h>

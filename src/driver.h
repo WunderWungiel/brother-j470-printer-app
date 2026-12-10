@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // PAPPL driver for the MFC-J470DW: driver data from the libbrj model
 // table, raster callbacks onto brj_hbp_* (native) or brj_passthru_*, and
 // device status refresh.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // One scan session over TCP 54921 (scan.md §6): Q connection, then I,
 // D ADF (glass only), X and the image chunks. Pages go to a callback.
 #ifndef BRJ_SCAN_H

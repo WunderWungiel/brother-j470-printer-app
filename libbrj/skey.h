@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #ifndef BRJ_SKEY_H
 #define BRJ_SKEY_H
 

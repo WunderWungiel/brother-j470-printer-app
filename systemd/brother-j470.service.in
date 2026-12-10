@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 [Unit]
 Description=Brother MFC-J470DW printer application (IPP Everywhere on localhost:8631)
 Documentation=file://@DOCDIR@/usage.md

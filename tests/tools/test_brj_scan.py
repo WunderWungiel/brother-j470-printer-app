@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """`brj scan` against tests/integration/fake54921.py.
 
 Synthetic tests always run: the fake plays a scripted grey device.

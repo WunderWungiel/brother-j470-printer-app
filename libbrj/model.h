@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // MFC-J470DW data tables: media sizes, media types, margins, resolutions.
 #ifndef BRJ_MODEL_H
 #define BRJ_MODEL_H

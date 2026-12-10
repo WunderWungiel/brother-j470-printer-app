@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Writes an N-page (default 1) A4 sRGB 8-bit PWG raster at 300 dpi (or
 // argv[3] dpi) to argv[1]: a colour gradient, enough for the service smoke test to print
 // through.

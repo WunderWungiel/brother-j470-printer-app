@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Synthetic scan pages for the scan_page and scan_out tests.
 #ifndef BRJ_TEST_SCAN_UTIL_H
 #define BRJ_TEST_SCAN_UTIL_H
