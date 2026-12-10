@@ -22,13 +22,11 @@ models are not supported.
 
 ## Quick start
 
-On Arch Linux:
+On Arch Linux, build and install the package from this checkout:
 
 ```sh
-sudo pacman -S --needed base-devel meson pappl pam avahi nss-mdns
-meson setup build --prefix ~/.local
-meson compile -C build
-meson install -C build
+sudo pacman -S --needed base-devel nss-mdns
+cd packaging/arch && makepkg -si && cd ../..
 
 systemctl --user daemon-reload
 systemctl --user edit brother-j470
@@ -43,11 +41,14 @@ lpadmin -p MFC-J470DW-native -E \
 Replace `BRWxxxxxxxxxxxx.local` with your printer's name. The
 [user guide](docs/usage.md#find-your-printers-name) shows how to find it.
 
+To build without a package, into `~/.local`, see
+[Build and install](docs/usage.md#build-and-install).
+
 ## Documentation
 
 - **[User guide](docs/usage.md):** installing, printing, scanning, the
   scan buttons, troubleshooting and known limitations. It is also
-  installed as `share/doc/brother-j470/usage.md`.
+  installed as `/usr/share/doc/brother-j470/usage.md`.
 - **For developers:** [architecture](docs/architecture.md),
   [compatibility with Brother's drivers](docs/compatibility.md), protocol
   notes for [printing](docs/protocol/hbp.md), [scanning](docs/protocol/scan.md)

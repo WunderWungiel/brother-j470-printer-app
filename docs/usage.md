@@ -40,9 +40,35 @@ sudo pacman -S --needed base-devel meson pappl pam avahi nss-mdns \
 On other distributions, install the same libraries and their `-dev` or
 `-devel` packages.
 
+### Arch Linux package
+
+On Arch Linux, build a pacman package from your checkout and install it:
+
+```sh
+sudo pacman -S --needed base-devel
+cd packaging/arch
+makepkg -si
+```
+
+`makepkg` installs the build dependencies, runs the test suite and
+installs `brother-j470`, `brj`, the systemd user unit and this guide
+under `/usr`. pacman then shows the next steps. Install `nss-mdns`,
+and for desktop scanning `sane-airscan` and `simple-scan`, if you don't
+have them.
+
+If you installed into `~/.local` before, remove that copy first (see
+[Uninstall](#uninstall), but keep `~/.local/state/brother-j470` to keep
+your settings): its binaries and unit take precedence over the package's.
+
+To upgrade, pull the new version and run `makepkg -si` again. Then run
+`systemctl --user restart brother-j470`, and delete and re-add the print
+queue as described in [Add the print queue](#add-the-print-queue). To
+uninstall, see [Uninstall](#uninstall).
+
 ### Build and install
 
-To install into your home directory, without root:
+On other distributions, or to install into your home directory without
+root:
 
 ```sh
 meson setup build --prefix ~/.local
@@ -467,6 +493,17 @@ Try again after the print finishes.
 - `brj send FILE.hbp`: send a native file to the printer.
 
 ## Uninstall
+
+If you installed the Arch package:
+
+```sh
+systemctl --user disable --now brother-j470
+lpadmin -x MFC-J470DW-native
+sudo pacman -R brother-j470
+rm -r ~/.local/state/brother-j470 ~/.cache/brother-j470
+```
+
+If you installed into `~/.local` with meson:
 
 ```sh
 systemctl --user disable --now brother-j470

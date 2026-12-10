@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Builds the checkout this file lives in: cd packaging/arch && makepkg -si
+pkgname=brother-j470
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Printer application for the Brother MFC-J470DW: native printing, eSCL scanning and scan buttons'
+arch=('x86_64')
+url='https://github.com/WunderWungiel/brother-j470-printer-app'
+license=('GPL-3.0-or-later')
+depends=('pappl' 'cups' 'pam' 'avahi' 'libjpeg-turbo' 'libpng' 'libxml2')
+makedepends=('meson' 'python')
+optdepends=("nss-mdns: resolve the printer's .local name (needed in practice)"
+            'sane-airscan: scan from desktop apps'
+            'simple-scan: desktop scanning app')
+install=brother-j470.install
+source=()
+sha256sums=()
+
+_srcroot="$startdir/../.."
+
+build() {
+  arch-meson "$_srcroot" build \
+    -Dwerror=false \
+    -Dsystemd_user_unit_dir=/usr/lib/systemd/user
+  meson compile -C build
+}
+
+check() {
+  meson test -C build --print-errorlogs
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir"
+  install -Dm644 "$_srcroot/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname/"
+}
