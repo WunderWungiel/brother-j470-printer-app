@@ -169,7 +169,7 @@ static bool publish_hbp(brj_hbp_job_t *j, const char *out, char *err, size_t err
     goto done;
   }
 
-  mode_t mode;
+  mode_t mode = 0;
   problem = hbp_output_mode(dirfd, name, &mode);
   if (problem)
     goto done;
