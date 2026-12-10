@@ -241,7 +241,7 @@ error.
 Not yet checked on paper: borderless 4×6 glossy and DL envelopes on the
 native path (no stock was available in Phases 2 and 6), and borderless and
 the media mapping on the printer path
-([Phase 6 acceptance](https://github.com/WunderWungiel/brother-j470-printer-app/blob/main/docs/acceptance/phase6.md)). The tables above for those
+([media checks](https://github.com/WunderWungiel/brother-j470-printer-app/blob/main/docs/acceptance/recovery-and-calibration.md#media-checks-and-usage-guide-2026-12-07)). The tables above for those
 cases come from the captured Brother layouts and the printer's advertised
 capabilities.
 
@@ -254,7 +254,7 @@ Phase 6 calibrated native **plain colour on plain paper** from Brother's own
 filter output, not from a Brother file. The inputs, method and limits are
 in [`docs/protocol/hbp.md` §7.6](https://github.com/WunderWungiel/brother-j470-printer-app/blob/main/docs/protocol/hbp.md#76-ink-limits-per-media);
 the numeric measurements are committed under `docs/calibration/` and the
-live verdict is in [`docs/acceptance/phase6.md`](https://github.com/WunderWungiel/brother-j470-printer-app/blob/main/docs/acceptance/phase6.md).
+live verdict is in the [calibration record](https://github.com/WunderWungiel/brother-j470-printer-app/blob/main/docs/acceptance/recovery-and-calibration.md#native-colour-calibration-2026-12-06).
 
 - **Scope.** The measurements and live comparison cover `stationery` at
   normal quality. Other native plain-colour settings use the same table

@@ -56,13 +56,12 @@ captures or optional tools are logged as skipped (with the reason) in
   [scanning](docs/protocol/scan.md),
   [scan buttons](docs/protocol/buttons.md) and
   [prior art](docs/protocol/prior-art.md).
-- Compatibility: what is supported is in the user guide's
-  [current limitations](docs/usage.md#current-limitations) and
-  [what each path actually prints](docs/usage.md#what-each-path-actually-prints).
-- Live acceptance on the printer: [printing](docs/acceptance/phase2.md),
-  [scan core](docs/acceptance/phase3.md), [eSCL](docs/acceptance/phase4.md),
-  [scan buttons](docs/acceptance/phase5.md) and
-  [recovery and calibration](docs/acceptance/phase6.md).
+- [Architecture](docs/architecture.md): components, state and lock
+  ownership, failure semantics, tests and fixture regeneration.
+- [Compatibility](docs/compatibility.md): coverage against Brother's
+  Windows and Linux packages, reference data and exclusions.
+- [Live acceptance](docs/acceptance/README.md) on the printer, with the
+  outstanding hardware checks.
 
 ## License
 

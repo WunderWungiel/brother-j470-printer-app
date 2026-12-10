@@ -1,4 +1,4 @@
-// Raw TCP helpers (Phase 2 plan Task 6).
+// TCP connection setup and I/O helpers (libbrj/net.c).
 #define _POSIX_C_SOURCE 200809L
 #include "net.h"
 #include "held_resolver.h"

@@ -1,4 +1,4 @@
-// Error-diffusion halftoning and packing (Phase 2 plan Task 5).
+// Error-diffusion halftoning and packing (libbrj/halftone.c, hbp.md §4.3).
 #include "halftone.h"
 #include "test.h"
 

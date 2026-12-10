@@ -1,4 +1,5 @@
-// Serpentine Floyd-Steinberg to N levels (Phase 2 plan Task 5).
+// Serpentine Floyd-Steinberg to N levels; pixel fields per hbp.md §4.3.
+// Tests: tests/test_halftone.c.
 //
 // Values are kept in integer units of ink*16*levels, so level q is exactly
 // q*255*16 and error splits into sixteenths without drift.

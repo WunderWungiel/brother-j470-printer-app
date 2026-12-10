@@ -1,4 +1,4 @@
-// HBP job API: spool, copies, duplex, raw-socket send (Phase 2 plan Task 6).
+// HBP job API: spool, copies, duplex, raw-socket send (libbrj/hbp_job.c).
 #define _GNU_SOURCE
 #include "blocked_connect.h"
 #include "held_resolver.h"

@@ -1,5 +1,5 @@
 // Streaming serpentine Floyd-Steinberg error diffusion for one plane, with
-// packing into HBP pixel fields (Phase 2 plan Task 5).
+// packing into HBP pixel fields (docs/protocol/hbp.md §4.3).
 #ifndef BRJ_HALFTONE_H
 #define BRJ_HALFTONE_H
 

@@ -1,4 +1,7 @@
-# Phase 3 live acceptance (scan core)
+# Scan core acceptance (`brj scan`, TCP 54921)
+
+Live results from the Phase 3 scan-core work (2026-12-05). Open checks are listed in the
+[acceptance index](README.md#outstanding-hardware-checks).
 
 Device: MFC-J470DW at `BRWxxxxxxxxxxxx.local` (`BRJ_DEVICE_HOST`).
 Client: `build/brj scan` from this branch. Every scan was started only

@@ -1,4 +1,8 @@
-# Phase 2 live acceptance (native HBP)
+# Printing acceptance (native HBP)
+
+Live results from the Phase 2 native-printing work (2026-11-28), with the
+Phase 6 follow-up at the end. Open checks are listed in the
+[acceptance index](README.md#outstanding-hardware-checks).
 
 Device: MFC-J470DW at `BRWxxxxxxxxxxxx.local`. Service installed with
 `meson install -C build` (prefix `~/.local`), `systemctl --user restart
@@ -22,7 +26,7 @@ shipped default to `printer`). `printer-resolution-default` reads
 
 | attempt | build | result |
 |---|---|---|
-| 1 | Task 8 (`1110725`) | Printed. Dashed cyan streaks from the bottom of the cyan patch across the gap into the magenta patch. |
+| 1 | first native build (`1110725`) | Printed. Dashed cyan streaks from the bottom of the cyan patch across the gap into the magenta patch. |
 | 2 | + ink limits (`e800432`) | Same streaks in the same place, plus a magenta line along the top of the yellow patch. |
 | 3 | + Brother-exact row encoding (`fdae07b`) | Owner: "it's good now". |
 
@@ -57,7 +61,11 @@ Deferred jobs (4 and 7) need paper the owner did not have. Run them when
 glossy 4×6 and DL envelopes are on hand. Their streams are prepared and
 checked; HQ mode itself passed on plain paper (4b).
 
-## Step 4 — exit criterion (spec §7.2): native WORSE
+## Step 4 — exit criterion: native WORSE
+
+The design's exit criterion: side-by-side prints of the same chart, native
+HBP against pass-through at 300 dpi normal quality; native must not look
+worse.
 
 Chart: `pages.py exit-chart` (photo-like gradients on the top 60 %, the
 21-step grey ramp below), A4 plain, 300 dpi, normal quality, the same PWG
@@ -79,8 +87,8 @@ Owner, comparing them side by side: native "looks much worse".
 
 ## Step 5 — default switched to `printer`
 
-Per the plan's anti-goal (spec §5: HBP output must not look worse than
-pass-through at equal settings), `brother-rendering` now defaults to
+Per the design's anti-goal (HBP output must not look worse than
+pass-through at equal settings; ship pass-through until it is fixed), `brother-rendering` now defaults to
 `printer` (`src/driver.c`). Native stays one switch away: the web UI's
 "Printing Defaults", or `brother-rendering=native` per job. It printed
 correctly for text, draft, high, HQ, duplex and ink-save above. With the
@@ -120,10 +128,10 @@ This section updates the Phase 2 results without changing them.
   pre-compensation, job 20 (native) was accepted: "much closer I think?
   still slightly less vivid but okay." Native is accepted for the Phase 2
   criterion; the `printer` path remains marginally more vivid. Details and
-  measurements: [`phase6.md`](phase6.md) Task 2.
-- **Default.** Still `printer`. Task 2's promotion check was deferred to
-  Phase 6 Task 5 as the ledger's pre-flight ruling required; the media
-  checks and default-job regression have not closed.
+  measurements: [native colour calibration](recovery-and-calibration.md#native-colour-calibration-2026-12-06).
+- **Default.** Still `printer`. The promotion check was deferred to the
+  Phase 6 media checks; the media checks and default-job regression have
+  not closed.
 - **Paper-out and jam recovery.** Live paper-out passed in Phase 6 job 21
   (held, resumed once, one impression). Job 19 jammed; the service logged
   it completed and did not resubmit, and job 20 printed cleanly after the
@@ -131,12 +139,13 @@ This section updates the Phase 2 results without changing them.
   Phase 2 review; the live mid-send cancel remains deferred.
 - **Deferred media jobs 4 and 7.** Still deferred for supplies. Phase 6
   prepared and strictly decoded the 4×6 glossy borderless and DL envelope
-  streams; see [`phase6.md`](phase6.md) Task 5.
+  streams; see [native media streams](recovery-and-calibration.md#native-media-streams-offline-preparation).
 - **Pass-through duplex: PASS after a fix.** Job 22 exposed that the
   device trusts the PWG raster header's `Duplex` field over the IPP
   `sides` attribute, so pass-through duplex printed single-sided. Phase 6
   now stamps `Duplex`/`Tumble` from the job's sides; retries job 23/24
-  printed one sheet, pages 1/2 upright. See [`phase6.md`](phase6.md)
-  Task 5.
+  printed one sheet, pages 1/2 upright. See
+  [media checks](recovery-and-calibration.md#media-checks-and-usage-guide-2026-12-07).
 - **Pass-through borderless and media mapping.** Still not printed on
-  paper; the attributes are sent as described above. See Phase 6 Task 5.
+  paper; the attributes are sent as described above. See
+  [media checks](recovery-and-calibration.md#media-checks-and-usage-guide-2026-12-07).

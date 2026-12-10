@@ -138,7 +138,7 @@ were all `0` in every capture.
     lists the name. That was observed about 3 min after the disable,
     because the last registration was already 2 min old.
 
-## 5. Implications for Phase 5
+## 5. Implications for the service
 
 - To get buttons, the service needs: a UDP 54925 listener; one SNMP
   SetRequest every ≤300 s per device, sent to the device's *current* IP

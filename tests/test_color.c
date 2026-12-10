@@ -1,4 +1,4 @@
-// Colour conversion and resampling (Phase 2 plan Task 5).
+// Colour conversion and resampling (libbrj/color.c, hbp.md §7.6).
 #include "brj.h"
 #include "color.h"
 #include "test.h"
@@ -99,7 +99,7 @@ TEST(cmyk_calibrated_patches) {
   static const struct patch patches[] = {
       {76, 76, 76, 87, 79, 93, 121},   // neutral step (contrast-expanded)
       {128, 128, 128, 65, 54, 71, 21}, // neutral between nodes
-      {255, 0, 0, 3, 143, 124, 0},     // red: yellow reduced from Phase 2
+      {255, 0, 0, 3, 143, 124, 0},     // red: yellow below the naive conversion
       {0, 255, 0, 137, 3, 135, 0},     // green
       {0, 0, 255, 145, 107, 5, 0},     // blue
       {255, 255, 0, 0, 0, 150, 0},     // yellow
@@ -140,7 +140,7 @@ TEST(cmyk_neutral_ramp_monotonic) {
     uint8_t o[4];
     brj_color_rgb_to_cmyk(&s, (uint8_t)v, (uint8_t)v, (uint8_t)v, o);
     if (v < 250 && v > 20 && o[0] > 0 && o[1] > 0 && o[2] > 0)
-      saw_ink = true; // composite, not the Phase 2 K-only midtones
+      saw_ink = true; // composite, not the naive conversion's K-only midtones
     if (have)
       for (int i = 0; i < 4; i++) {
         int d = (o[i] > prev[i]) - (o[i] < prev[i]);

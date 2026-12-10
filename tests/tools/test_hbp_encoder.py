@@ -41,7 +41,7 @@ PT_MEDIA = {
     "BrPhotoL": "oe_photo-l_3.5x5in",
     "BrPostC4x6": "na_index-4x6_4x6in",
 }
-# Brother MediaType -> PWG media-type (plan Task 2 table). PlainDuplex is
+# Brother MediaType -> PWG media-type (libbrj/model.c media types). PlainDuplex is
 # plain paper; two-sided comes from the separate `duplex` option.
 MD_TYPE = {
     "Plain": "stationery", "PlainDuplex": "stationery",
@@ -361,7 +361,7 @@ class TestEncoderVsBrother(unittest.TestCase):
         # Ink limits per media type (hbp.md §7.6): a solid C, M or Y patch
         # carries Brother's ink on its own plane, and pure black carries no
         # more total ink than Brother's. Over-inking cockles plain paper into
-        # the head (Phase 2 Task 9, first live page).
+        # the head (docs/acceptance/printing.md, Step 2).
         checked = 0
         for case, opts in self.cases:
             name = case["case"]

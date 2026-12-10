@@ -5,7 +5,7 @@
 //   - sizes: media-supported (fixed sizes; the custom_min/max range is
 //     not represented here);
 //   - borderless: the size has a media-col-database entry with 0 margins;
-//   - media_types: media-type-supported, extended in Phase 2 with the
+//   - media_types: media-type-supported, extended with the
 //     Brother media the HBP encoder can select;
 //   - margins: the bordered default (media-col-default, 300 on every side);
 //   - resolutions: printer-resolution-supported, plus 600 dpi for the

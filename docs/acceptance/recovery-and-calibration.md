@@ -1,9 +1,14 @@
-# Phase 6 acceptance (polish)
+# Recovery and calibration acceptance
+
+Detailed results from the Phase 6 polish work (2026-12-06/07): the native
+colour calibration, print, scanner and button recovery, the media checks,
+and the review follow-ups. Open checks are listed in the
+[acceptance index](README.md#outstanding-hardware-checks).
 
 Device: MFC-J470DW over Wi-Fi/LAN. Revision at the start of Phase 6:
 `a97c09a`. Every live print job needs the owner's approval first.
 
-## Task 1 — baseline and comparison preparation (2026-12-06)
+## Baseline and comparison preparation (2026-12-06)
 
 ### Baseline tests
 
@@ -20,7 +25,7 @@ passed, 0 failed**. The optional checks did run, not skip:
   `pam_rejection_is_not_success` passed.
 
 No actual baseline failure and no unexpected skip was found. After the
-Task 1 test additions (`pages`, `measure`) the same command passes **31/31**.
+test additions for this work (`pages`, `measure`) the same command passes **31/31**.
 
 ### Fixed exit-chart baseline
 
@@ -40,7 +45,7 @@ PWG SHA-256:
 `2963cbf2034590be720bbafece97dc3b4095ce9403bfe8c4dc8f5f3b3e04327b`.
 The before-calibration stream decodes strictly with 13 passes, 2717 rows
 per plane, `feed_total` 291 440, size code 1, margins `[63, 74, 70, 11]`.
-This file and hash are the comparison baseline for Task 2. The PWG/HBP
+This file and hash are the comparison baseline for the colour calibration below. The PWG/HBP
 files themselves are scratch; the command above regenerates them.
 
 ### Calibration page
@@ -108,7 +113,9 @@ mapping error. The measurements by media, RGB and plane are committed in
 measurements are committed; the Brother capture and the reference HBP
 stay under the gitignored `fixtures/private/` and scratch space.
 
-## Task 2 — native colour calibration (offline work, 2026-12-06)
+## Native colour calibration (2026-12-06)
+
+The fit itself was offline work; the live comparisons follow it.
 
 ### Model and data
 
@@ -117,8 +124,8 @@ grey-component-replacement curve: at the same grey level the filter's K
 differs by hue (dark yellow K .196, dark blue K .324) and secondary inks
 are attenuated differently (red Y is .487 of full while yellow is .586).
 The Phase 6 conversion is therefore a small measured table, which the
-design allows ("colour tables measured from Brother's filter output",
-spec §7.8). No Brother file is loaded or shipped.
+project's rules allow (colour tables measured from Brother's filter
+output are our own data; no Brother table is shipped or loaded). No Brother file is loaded or shipped.
 
 - Nodes: 11 neutral steps plus 6 hues × 6 saturations × 5 values
   (0.1, 0.2, 0.3, 0.6, 1.0). The three lighter values come from
@@ -152,8 +159,8 @@ service) and the limits/quality scaling still run afterwards.
   measured patches to ±1 count, the neutral ramp's direction changes, the
   16³ sRGB grid's per-plane and total caps, and draft (.8) / ink-save (.7)
   scaling; HQ composite black and plain mono tests are unchanged.
-- The exit chart re-encodes with identical geometry to the Task 1
-  baseline: 13 passes, 2404-byte rows, `feed_total` 291 440, margins
+- The exit chart re-encodes with identical geometry to the
+  [baseline](#fixed-exit-chart-baseline): 13 passes, 2404-byte rows, `feed_total` 291 440, margins
   `[63, 74, 70, 11]`, same plane order. Only ink coverage changed.
 - Before contrast pre-compensation, our encoded `calibration-patches` page
   was decoded with the same measurer and compared to Brother's reference.
@@ -172,8 +179,8 @@ file with the candidate build (`e5544ae` + this table):
 
 | job | path | log line | duration |
 |---|---|---|---|
-| 17 | native | `Native HBP to BRW2C337A54A224.local:9100 (plain, 600x300)` | 64 s |
-| 18 | pass-through | `Passing through to ipp://BRW2C337A54A224.local:631/ipp/print` | 4 s |
+| 17 | native | `Native HBP to BRWxxxxxxxxxxxx.local:9100 (plain, 600x300)` | 64 s |
+| 18 | pass-through | `Passing through to ipp://BRWxxxxxxxxxxxx.local:631/ipp/print` | 4 s |
 
 Owner, comparing the sheets: the later (printer) sheet "looks more vivid,
 better detail, overall better". **FAIL** against the Phase 2 criterion.
@@ -223,7 +230,7 @@ job 18. Owner: "much closer I think? still slightly less vivid but okay."
 **PASS with caveat**: native is accepted for the Phase 2 criterion; the
 printer path is still marginally more vivid. The owner points out the
 original Windows driver is available if a later round wants to close that
-last gap. The shipped default remains `printer` until the Task 5 media and
+last gap. The shipped default remains `printer` until the media and
 regression checks.
 
 ### Jam during the retest
@@ -235,7 +242,7 @@ only low-ink warnings. A fresh approved job 20 printed cleanly. No
 automatic resubmission occurred, which is the required behaviour when a
 submitted job's outcome is unknown; the jammed sheet was discarded.
 
-## Task 3 — print recovery (2026-12-06)
+## Print recovery (2026-12-06)
 
 ### Offline recovery tests
 
@@ -290,11 +297,11 @@ HBP stream can leave the device waiting and may need a power cycle. The
 fake tests cover cancel during send, during a stall and during the retry
 wait; the live panel behaviour and follow-up job still need a check.
 
-## Task 4 — scanner and button recovery (2026-12-07)
+## Scanner and button recovery (2026-12-07)
 
 ### Offline recovery tests
 
-The scan core already had the synthetic cases this task asks for:
+The scan core already had the synthetic recovery cases:
 `scan_adf_empty_fails` (empty feeder), `scan_stall_times_out` (no data
 within the data timeout), `scan_drop_mid_page_keeps_earlier` (connection
 lost after one complete page) and `scan_device_status_byte` (an unknown
@@ -329,7 +336,7 @@ The eSCL and registrar unit suites already cover the remaining state
 checks: `aborted_after_pages_gives_500` (queued page then aborted job),
 `status_probe_busy_and_down` (busy, down and idle/loaded refresh on
 recovery), and `status_probe_cached`. No production gap was found, so no
-runtime code changed in this task.
+runtime code changed for scanner and button recovery.
 
 `meson test -C build scan scan-cli escl_core escl-service buttons
 button_action buttons-service --print-errorlogs`: **7/7 suites passed**
@@ -349,26 +356,26 @@ before retrying. This is recorded in `docs/protocol/scan.md` §7.
 ### Live checks
 
 - Empty ADF on the current build: **PASS** (2026-12-07).
-  `build/brj scan --host BRW2C337A54A224.local --source adf --mode gray
+  `build/brj scan --host BRWxxxxxxxxxxxx.local --source adf --mode gray
   --resolution 300 -o empty.pgm` failed with `document feeder empty: the
   document feeder is empty`, exit 1, and wrote no file. The device stayed
   idle.
 - Empty-then-loaded ADF and a panel File scan: **PASS** (2026-12-07).
   With the feeder empty, the direct scan above failed cleanly and wrote
   no file. The owner then loaded one page and pressed Scan → to PC →
-  File → wunderpc → Start. The service logged `Button file pressed`, then
+  File → `<pc-name>` → Start. The service logged `Button file pressed`, then
   `Button file: 1 page(s) saved`; it wrote one 2480×3536, 300 dpi JPEG
   (`~/Pictures/Scans/file-2026-12-07-165628-1.jpg`). The eSCL
   loaded/empty status transition on reload is covered synthetically by
   `test_feeder_empty`.
-- Panel-copy busy case: **deferred**; the plan requires the owner for it.
+- Panel-copy busy case: **deferred**; it needs the owner at the panel.
   The client-specific behaviour recorded in Phase 4 is unchanged:
   Simple Scan waits in `sane_read` and cancels only after its current
   page, while `scanimage`/sane-airscan retries a busy POST until the
   device is free. These observations come from the earlier client tests.
   A panel copy can occupy the hardware independently of the service lock.
 
-## Task 5 — media checks and usage guide (2026-12-07)
+## Media checks and usage guide (2026-12-07)
 
 ### Phase 1 evidence
 
@@ -384,7 +391,7 @@ before retrying. This is recorded in `docs/protocol/scan.md` §7.
 - **Ordinary pass-through print:** the Phase 4 CUPS PDF job is the
   recorded evidence: a `lp -d MFC-J470DW-native test.pdf` job completed
   with one impression after the scan finished
-  ([`phase4.md`](phase4.md), item 11). No new ordinary pass-through job
+  ([eSCL acceptance](escl.md), item 11). No new ordinary pass-through job
   was needed.
 - **Pass-through duplex after the Phase 1 duplex correction: FAIL then
   PASS after a fix.** Job 22 (4-page `duplex-4p`, `sides=two-sided-long-edge`,
@@ -454,7 +461,7 @@ window opened without the attachment. Re-run when a handler that accepts
   unknown scan status, partial button batches and the mail attachment
   requirement.
 - `docs/protocol/hbp.md` §7.6 records the calibration inputs, fit,
-  scope and result; `docs/acceptance/phase2.md` links its historical
+  scope and result; the [printing record](printing.md#phase-6-follow-up-2026-12-0607) links its historical
   results to the Phase 6 verdict without rewriting them.
 
 ### Closing checks

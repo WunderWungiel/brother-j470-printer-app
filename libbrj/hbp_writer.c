@@ -1,6 +1,7 @@
 // HBP stream writer and pass scheduler. Stream grammar: docs/protocol/hbp.md
-// §4; pass placement, feeds and page-out: §7.2-7.4. Decisions where §7 is
-// Open are in the Phase 2 ledger (Task 4).
+// §4; pass placement, feeds and page-out: §7.2-7.4. Where hbp.md §5 lists a
+// rule as open, the choice is commented where it is made and pinned by
+// tests/test_hbp_writer.c and tests/tools/test_hbp_encoder.py.
 //
 // Raster row k of a page sits at feed position y = y0 + step * k. A pass at
 // position p prints its nozzle row r at p + 80 r. Plain bordered passes are

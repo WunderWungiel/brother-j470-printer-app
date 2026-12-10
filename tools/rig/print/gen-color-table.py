@@ -3,9 +3,9 @@
 
 The inputs are docs/calibration/phase6-stationery*.json, produced by
 tools/rig/print/measure.py from Brother's filter output (see
-docs/acceptance/phase6.md). Values are normalised by the plain-media ink
-limits from docs/protocol/hbp.md §7.6, so libbrj can apply the same limits
-after conversion. Only numbers measured by us are stored here.
+docs/acceptance/recovery-and-calibration.md). Values are normalised by the
+plain-media ink limits from docs/protocol/hbp.md §7.6, so libbrj can apply
+the same limits after conversion. Only numbers measured by us are stored here.
 """
 import json
 import os

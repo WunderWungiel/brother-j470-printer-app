@@ -16,7 +16,7 @@ own captures and use the projects only as a guide to what to look for.
 | [Equidamoid/dcp1610](https://github.com/Equidamoid/dcp1610) | GPL-3.0 | DCP-1610 (laser) | Python | Experimental | Ideas only (GPL is incompatible with copying into our tree) |
 | [jmesmon/brother2](https://github.com/jmesmon/brother2) | none stated | MFC-7820N | C | "Not yet functional" | Ideas only; its `PROTO` notes are the best written description |
 | [davidar/mfc7400c](https://github.com/davidar/mfc7400c) | none stated | MFC-7400C (USB) | C | Working for USB | Ideas only; same message framing over USB |
-| [tristianc/brother-scan](https://github.com/tristianc/brother-scan) | GPL-3.0 | various | Python | Button listener only | Relevant to Task 4 only |
+| [tristianc/brother-scan](https://github.com/tristianc/brother-scan) | GPL-3.0 | various | Python | Button listener only | Relevant to scan buttons only |
 
 None of them covers MFC-J470DW explicitly. mfc-j430w is the closest
 relative.
@@ -73,7 +73,7 @@ relative.
 - `RLENGTH` is unspecified everywhere. It is likely PackBits-like, to be
   determined from the captures plus disassembly of `libbrscandec*.so`.
 
-### Scan buttons (feeds Task 4)
+### Scan buttons
 
 - brother-scand registers with SNMP set to
   `1.3.6.1.4.1.2435.2.3.9.2.11.1.1.0`. The value is a string, sent once per

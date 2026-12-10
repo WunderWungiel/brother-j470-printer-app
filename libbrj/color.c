@@ -1,5 +1,5 @@
-// Colour pipeline: Phase 2 v1 (naive sRGB -> CMYK) for HQ composite output,
-// and the Phase 6 measured conversion for plain colour. Plain mode uses
+// Colour pipeline: a naive composite sRGB -> CMYK for HQ output, and the
+// measured conversion for plain colour (docs/protocol/hbp.md §7.6). Plain mode uses
 // Brother's own filter as a reference: per-plane ink fractions measured on
 // the stationery calibration patches (tools/rig/print/measure.py), stored in
 // color_calibration.h. The table is interpolated in HSV; the neutral axis
@@ -171,7 +171,7 @@ void brj_color_rgb_to_cmyk(const brj_hbp_settings_t *s, uint8_t r, uint8_t g,
     for (int i = 0; i < 4; i++)
       v[i] *= 255.0f;
   } else {
-    // HQ stays on the Phase 2 composite path; its pass layout is separate.
+    // HQ stays on the uncalibrated composite path; its pass layout is separate.
     v[0] = (float)(255 - r);
     v[1] = (float)(255 - g);
     v[2] = (float)(255 - b);

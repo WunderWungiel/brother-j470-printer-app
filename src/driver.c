@@ -180,7 +180,7 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
     { "brother-quality", "standard", { "standard", "photographic" } },
     { "brother-ink-save", "off", { "off", "on" } },
     // Keep "printer" until the live text, duplex and media checks for
-    // native default promotion pass (docs/acceptance/phase6.md).
+    // native default promotion pass (docs/acceptance/README.md).
     { "brother-rendering", "printer", { "native", "printer" } },
   };
   if (!*driver_attrs)

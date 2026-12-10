@@ -1,6 +1,7 @@
 // Option resolution for native HBP printing. Rules and values come from
 // docs/protocol/hbp.md §2 (valid combinations), §4.2 (header) and §7
-// (layout tables); see the Phase 2 plan, Task 2, for the rule order.
+// (layout tables). The rule order is the order of the checks in
+// brj_hbp_resolve, pinned by tests/test_hbp_settings.c.
 #include "hbp_settings.h"
 
 #include <stdarg.h>

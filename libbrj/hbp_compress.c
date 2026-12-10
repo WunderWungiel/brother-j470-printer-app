@@ -7,7 +7,7 @@
 //   - literals are non-zero bytes only;
 //   - the row is written out to its full width, trailing zeros included.
 //     The device does not pad a short row: it reads the missing tail from
-//     the bytes that follow (Phase 2 Task 9, first live pages).
+//     the bytes that follow (docs/acceptance/printing.md, Step 2).
 #include "hbp_compress.h"
 
 #include <string.h>

@@ -79,7 +79,7 @@ class TestCaptures(unittest.TestCase):
     def test_resolution_field(self):
         # The stream has no resolution field; resolution is implied by the
         # mode (I byte / R / pass geometry). No product setting yields 300 dpi
-        # horizontally (see hbp.md "Resolution"), so the plan's 300/600 pair
+        # horizontally (see hbp.md "Resolution"), so the queue's 300/600 dpi pair
         # is checked as plain (600x300) vs high-quality media (1200x2400).
         for case, want in (("base", (600, 300)), ("md-glossy-photo", (1200, 2400)),
                            ("md-inkjet-photo", (1200, 2400)), ("k100-mono", (600, 300))):

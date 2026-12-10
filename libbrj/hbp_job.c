@@ -1,4 +1,4 @@
-// Native HBP job (Phase 2 plan Task 6): colour -> halftone -> writer into a
+// Native HBP job (tests/test_hbp_job.c): colour -> halftone -> writer into a
 // spool file of page sections; finish() frames them with the job prologue
 // and epilogue and sends them to the raw port.
 #define _POSIX_C_SOURCE 200809L

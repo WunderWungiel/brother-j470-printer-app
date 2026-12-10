@@ -252,7 +252,7 @@ All 28 x values fit. Of the 14 y values, 13 fit. The exception is y1 at
 1200 dpi: 845 against the rule's 844 (844.88 before flooring). That is one
 pixel, 0.02 mm, at a dpi our caps do not offer.
 
-The plan's earlier fit used an x offset of 28 px @300. That fits 100, 300
+An earlier fit used an x offset of 28 px @300. That fits 100, 300
 and 600 but not 400 (288 against 272) or 1200 (848 against 832); `dpi/12`
 fits all of them.
 
@@ -310,7 +310,7 @@ brscan4 closed, retried about 6 times 0.3–1 s apart, then failed
 - Cancelling before `X` sends nothing: brscan4 just closes (a 4 s try).
 
 **Live check with our client** (`brj scan`, Phase 3 acceptance,
-`docs/acceptance/phase3.md`, 2026-12-05), all verified:
+`docs/acceptance/scan-core.md`, 2026-12-05), all verified:
 
 - Busy: while one `brj scan` ran, a second got `-NG 401` in 0.012 s. The
   busy greeting comes at once, not after the ~1 s a ready greeting takes.
@@ -342,7 +342,7 @@ last about 30 s after that.
 | scanimage | "Document feeder out of documents" | local brscan4 status after the last ADF page; nothing on the wire |
 
 The live run (§6) saw no status byte beyond these, and neither did Phase 4's eSCL
-acceptance run (`docs/acceptance/phase4.md`, 2026-12-06) or Phase 6's recovery
+acceptance run (`docs/acceptance/escl.md`, 2026-12-06) or Phase 6's recovery
 checks (2026-12-07). Not yet observed: a cover opened mid-scan, a paper jam and
 a non-zero lease status; capture them with
 `tools/rig/scan/capture.sh <case> …`.

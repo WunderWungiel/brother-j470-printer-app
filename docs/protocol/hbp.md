@@ -1,7 +1,7 @@
 # Brother HBP print protocol — MFC-J470DW
 
-Status: Phase 0 capture analysis, extended in Phase 2 Task 1 with the
-layout tables (§7) and the HQ pixel format (§4.3).
+Status: Phase 0 capture analysis, extended during native printing work with
+the layout tables (§7) and the HQ pixel format (§4.3).
 
 Facts here come from running Brother's own Linux filter offline in the
 `brj-rig-print` container (`tools/rig/print/`) over the matrix in
@@ -310,7 +310,8 @@ This applies to the HBP path only. The device's own IPP path declares
    - **`D` on mostly-K passes** (§7.4): 5 of 322 plain colour passes with
      little C/M/Y ink get `D 00`. The exact rule is unknown;
    - **Envelopes in HQ** and **A5/Executive borderless**: not captured
-     (the PPD does not offer them; Task 2 must not produce them);
+     (the PPD does not offer them; `libbrj/hbp_settings.c` never produces
+     them);
    - **Transparencies** shift the HQ pass grid by 1015 (§7.2); only A4 is
      captured.
 
@@ -548,7 +549,7 @@ the limit depends only on the media.
   conversion stores normalised ink fractions and clamps each plane at the
   media limit, so plain magenta prints about 6/255 below that measurement.
   The measured conversion and its validation are in
-  `docs/acceptance/phase6.md`.
+  `docs/acceptance/recovery-and-calibration.md`.
   - **Inputs.** `tools/rig/print/run-filter.sh` encoded the
     `calibration-precomp` and `calibration-dark-precomp` pages through
     Brother's filter, and `tools/rig/print/measure.py` sampled the patch

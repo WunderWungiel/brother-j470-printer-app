@@ -1,4 +1,4 @@
-// HBP stream writer and pass scheduler (hbp.md §4, §7; Phase 2 plan Task 4).
+// HBP stream writer and pass scheduler (hbp.md §4, §7).
 #include "brj.h"
 #include "hbp_compress.h"
 #include "hbp_decode.h"

@@ -116,7 +116,7 @@ def _square_at(inches):
 
 
 def exit_chart(w, h):
-    """Phase 2 exit criterion (spec §7.2): photo-like gradients on the top
+    """Native-vs-printer exit chart (docs/acceptance/printing.md): photo-like gradients on the top
     60 % and the 21-step grey ramp below, on one sheet."""
     n, x0, bw = 21, 30, (w - 60) / 21
     ramp = "\n".join(f"{1 - i / 20:.3f} setgray {x0 + i * bw:.2f} 60 {bw:.2f} 150 rectfill"
@@ -171,9 +171,9 @@ def calibration_dark_layout(w, h):
     return _calibration_positions(w, h, colours)
 
 
-# The printer's own rendering has more contrast and chroma than the Phase 2
-# filter path (scanned exit charts: printer lighter above mid-grey, darker
-# below it, ~20 % more chroma). Measurement pages print this contrast-expanded
+# The printer's own rendering has more contrast and chroma than Brother's
+# Linux filter output (scanned exit charts: printer lighter above mid-grey,
+# darker below it, ~20 % more chroma). Measurement pages print this contrast-expanded
 # colour; the table built from them is indexed by the ORIGINAL colour, so the
 # conversion applies the same pre-compensation without touching neutrals'
 # hue or the media ink limits.
