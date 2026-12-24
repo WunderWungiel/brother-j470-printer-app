@@ -20,7 +20,7 @@ your user under systemd and talks to the printer over the network.
 To run:
 
 - PAPPL 1.4 or later, and CUPS 2.4 or later
-- libjpeg (libjpeg-turbo), libpng, libxml2 2.13 or later, and libpam 1.4 or
+- libjpeg (libjpeg-turbo), libpng, libxml2 2.9 or later, and libpam 1.4 or
   later
 - Avahi, with `avahi-daemon` running, and `nss-mdns`, so that `.local`
   names resolve

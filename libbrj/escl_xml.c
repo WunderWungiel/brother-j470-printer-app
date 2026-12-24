@@ -12,6 +12,14 @@
 #include <libxml/parser.h>
 #include <libxml/tree.h>
 
+// Older versions lack the flag. They load no external entities either, since
+// we never ask for substitution or DTDs; test_escl_xml.c checks this.
+#if LIBXML_VERSION < 21300
+#define NO_XXE 0
+#else
+#define NO_XXE XML_PARSE_NO_XXE
+#endif
+
 #define XML_HEADER "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
 #define XML_NS " xmlns:pwg=\"http://www.pwg.org/schemas/2010/12/sm\"" \
                " xmlns:scan=\"http://schemas.hp.com/imaging/escl/2011/05/03\""
@@ -183,7 +191,7 @@ int brj_escl_parse_settings(const brj_model_t *m, const char *xml, size_t len,
   xmlDocPtr doc = NULL;
   if (xml && len && len <= INT_MAX)
     doc = xmlReadMemory(xml, (int)len, NULL, NULL, XML_PARSE_NONET | XML_PARSE_NOBLANKS |
-                       XML_PARSE_NO_XXE | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
+                       NO_XXE | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
   const xmlNode *root = doc ? xmlDocGetRootElement(doc) : NULL;
   if (!doc || doc->intSubset || doc->extSubset || !named(root, "ScanSettings")) {
     xmlFreeDoc(doc);

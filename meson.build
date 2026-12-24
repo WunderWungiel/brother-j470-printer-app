@@ -10,7 +10,7 @@ cups_dep = dependency('cups')
 m_dep = meson.get_compiler('c').find_library('m', required: false)
 jpeg_dep = dependency('libjpeg')
 png_dep = dependency('libpng')
-xml_dep = dependency('libxml-2.0', version: '>= 2.13')
+xml_dep = dependency('libxml-2.0', version: '>= 2.9')
 threads_dep = dependency('threads')
 
 libbrj_inc = include_directories('libbrj')

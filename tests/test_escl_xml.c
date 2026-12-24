@@ -276,4 +276,38 @@ TEST(settings_entity_expansion_refused) {
   ASSERT_TRUE((end.tv_sec - start.tv_sec) + (end.tv_nsec - start.tv_nsec) / 1e9 < 1);
 }
 
+static int external_loads;
+
+static xmlParserInputPtr count_external_load(const char *url, const char *id,
+                                             xmlParserCtxtPtr ctxt) {
+  (void)url;
+  (void)id;
+  (void)ctxt;
+  external_loads++;
+  return NULL;
+}
+
+TEST(settings_external_entity_never_loaded) {
+  static const char *const bad[] = {
+    "<!DOCTYPE ScanSettings SYSTEM 'file:///etc/passwd'><ScanSettings/>",
+    "<!DOCTYPE ScanSettings [<!ENTITY x SYSTEM 'file:///etc/passwd'>]>"
+      "<ScanSettings><ColorMode>&x;</ColorMode></ScanSettings>",
+    "<!DOCTYPE ScanSettings [<!ENTITY % p SYSTEM 'file:///etc/passwd'> %p;]>"
+      "<ScanSettings/>",
+  };
+  enum { COUNT = sizeof bad / sizeof bad[0] };
+  int status[COUNT];
+  external_loads = 0;
+  xmlExternalEntityLoader previous = xmlGetExternalEntityLoader();
+  xmlSetExternalEntityLoader(count_external_load);
+  for (size_t i = 0; i < COUNT; i++) {
+    brj_escl_settings_t out;
+    status[i] = parse(bad[i], &out, NULL, 0);
+  }
+  xmlSetExternalEntityLoader(previous);
+  for (size_t i = 0; i < COUNT; i++)
+    ASSERT_EQ_INT(status[i], 400);
+  ASSERT_EQ_INT(external_loads, 0);
+}
+
 RUN_TESTS()
