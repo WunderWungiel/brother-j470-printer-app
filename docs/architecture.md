@@ -157,7 +157,9 @@ rebinding and sends no CORS headers. eSCL is advertised as
 `_uscan._tcp` on the loopback interface through its own Avahi client,
 which waits for the daemon and re-registers after an Avahi restart; the
 manual `airscan.conf` entry in the user guide covers systems without
-loopback discovery. The only inbound LAN traffic is the printer's button
+loopback discovery. The printers themselves are not advertised (`hide_printer`
+in `src/system.c`): CUPS would list each one a second time as an automatic
+printer. The only inbound LAN traffic is the printer's button
 events to UDP 54925.
 
 PAPPL's own web pages are unauthenticated. Turning on PAPPL's login made

@@ -256,6 +256,14 @@ grep -q 'brother-quality-supported (1setOf keyword) = standard,photographic$' <<
 num_files() { local f=("$1"/$2); [[ -e ${f[0]} ]] && echo ${#f[@]} || echo 0; }
 num_output() { num_files "$TMP/fake-out" '*'; }
 num_raw() { num_files "$TMP/raw-out" 'job-*.hbp'; }
+# not_announced <uri>: the printer has no DNS-SD name, so CUPS adds no
+# automatic duplicate of the user's queue.
+not_announced() {
+  sed 's/requested-attributes .*/requested-attributes printer-dns-sd-name/' \
+    "$TMP/vendor.test" >"$TMP/dnssd.test"
+  ipptool -tv "$1" "$TMP/dnssd.test" | grep -Eq '^ *printer-dns-sd-name \(name[A-Za-z]*\) = *$' ||
+    fail "$1 is announced over DNS-SD"
+}
 has_outputs() { (($(num_output) >= $1)); }
 has_raw() { (($(num_raw) >= $1)); }
 spool_empty() {
@@ -449,6 +457,8 @@ grep -q 'brother-ink-save-default (keyword) = on$' <<<"$VATTRS" &&
 VATTRS=$(ipptool -tv "$URI" "$TMP/vendor.test")
 grep -q 'brother-rendering-default (keyword) = printer$' <<<"$VATTRS" ||
   fail "the second printer changed the first one's defaults: $VATTRS"
+not_announced "$URI"
+not_announced "$URI/Second"
 OUTPUTS=$(num_output)
 ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI/Second" print-job.test ||
   fail "Print-Job to the second printer failed"
@@ -466,6 +476,7 @@ mkdir -p "$TMP/state1" "$TMP/spool1"
 sed -e "s/@HOST@/127.0.0.1/" -e "s/@PORT@/$FAKE_PORT/" \
   "$ROOT/tests/data/passthru-only-state.conf" >"$TMP/state1/state.conf"
 start_service "$TMP/state1" "$TMP/spool1"
+not_announced "$URI"
 ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
   fail "Print-Job to the upgraded service failed"
 wait_for 20 has_outputs 5 || fail "upgraded install did not pass through within 20 s"

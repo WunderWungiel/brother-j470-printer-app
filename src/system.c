@@ -124,6 +124,13 @@ static pappl_printer_t *default_printer(pappl_system_t *system) {
   return papplSystemFindPrinter(system, NULL, papplSystemGetDefaultPrinterID(system), NULL);
 }
 
+// PAPPL would announce every printer on loopback, and CUPS would list each
+// one again as an automatic printer next to the user's own queue.
+static void hide_printer(pappl_printer_t *printer, void *data) {
+  (void)data;
+  papplPrinterSetDNSSDName(printer, NULL);
+}
+
 static bool scan_host(void *ctx, char *host, size_t len) {
   pappl_system_t *system = ctx;
   int port;
@@ -203,10 +210,9 @@ static scan_service_t *start_scanner(pappl_system_t *system, const char *spool_d
     return NULL;
   }
   pappl_printer_t *printer = default_printer(system);
-  char name[256], icon_path[256];
-  if (printer && papplPrinterGetDNSSDName(printer, name, sizeof(name)) &&
-      papplPrinterGetPath(printer, "icon-lg.png", icon_path, sizeof(icon_path))) {
-    scan->dnssd = brj_escl_dnssd_start(name, port, uuid, papplSystemGetHostPort(system),
+  char icon_path[256];
+  if (printer && papplPrinterGetPath(printer, "icon-lg.png", icon_path, sizeof(icon_path))) {
+    scan->dnssd = brj_escl_dnssd_start(papplPrinterGetName(printer), port, uuid, papplSystemGetHostPort(system),
                                       icon_path, scan_log, system);
   }
   return scan;
@@ -351,7 +357,7 @@ static pappl_system_t *create_service_system(int num_options, cups_option_t *opt
   sweep_spool(children[HBP].fd);
 
   brj_device_register_scheme();
-  papplSystemSetPrinterDrivers(system, 1, brj_drivers, brj_autoadd_cb, NULL,
+  papplSystemSetPrinterDrivers(system, 1, brj_drivers, brj_autoadd_cb, hide_printer,
                                brj_driver_cb, NULL);
   papplSystemSetFooterHTML(system, "Brother MFC-J470DW printer application");
   pappl_version_t version = { .name = "brother-j470", .sversion = VERSION };
@@ -379,6 +385,8 @@ static pappl_system_t *create_service_system(int num_options, cups_option_t *opt
     papplSystemSetDefaultPrinterID(system, papplPrinterGetID(printer));
     created = true;
   }
+  // Saved state from older versions sets the names again after creation.
+  papplSystemIteratePrinters(system, hide_printer, NULL);
   papplSystemSetSaveCallback(system, save_state, state_file);
   // PAPPL only saves on changes made while running, so a printer created
   // here would otherwise keep following BRJ_DEVICE_* until the first edit.

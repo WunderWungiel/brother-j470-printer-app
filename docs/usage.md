@@ -138,6 +138,9 @@ lpadmin -p MFC-J470DW-native -E \
 lpoptions -d MFC-J470DW-native     # optional: make it the default printer
 ```
 
+The service doesn't announce its printers on the network, so CUPS adds none
+by itself; only the queues you add appear.
+
 The queue then appears in GNOME's and KDE's printer settings. Ink levels
 show up after the first job, because CUPS only reads them while it prints.
 
