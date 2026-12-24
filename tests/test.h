@@ -12,6 +12,7 @@ typedef void (*test_fn_t)(void);
 typedef struct test_case_s {
   const char *name;
   test_fn_t fn;
+  int line;
 } test_case_t;
 
 #define TEST_MAX 256
@@ -20,18 +21,21 @@ static test_case_t test_cases[TEST_MAX];
 static int test_count;
 static int test_failed; // failures in the current test
 
-static inline void test_register(const char *name, test_fn_t fn) {
-  if (test_count < TEST_MAX) {
-    test_cases[test_count].name = name;
-    test_cases[test_count].fn = fn;
-    test_count++;
-  }
+// Keeps the tests in source order: link-time optimisation may run the
+// constructors in any order.
+static inline void test_register(const char *name, test_fn_t fn, int line) {
+  if (test_count == TEST_MAX)
+    return;
+  int i = test_count++;
+  for (; i > 0 && test_cases[i - 1].line > line; i--)
+    test_cases[i] = test_cases[i - 1];
+  test_cases[i] = (test_case_t){name, fn, line};
 }
 
 #define TEST(name)                                                         \
   static void test_##name(void);                                           \
   __attribute__((constructor)) static void test_register_##name(void) {    \
-    test_register(#name, test_##name);                                     \
+    test_register(#name, test_##name, __LINE__);                           \
   }                                                                        \
   static void test_##name(void)
 
