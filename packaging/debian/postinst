@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+#MESSAGES#
+
+if [ "$1" = configure ]; then
+  if [ -z "$2" ]; then
+    post_install
+  else
+    post_upgrade
+  fi
+fi
+
+#DEBHELPER#

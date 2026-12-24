@@ -1,0 +1,25 @@
+#!/usr/bin/make -f
+# SPDX-License-Identifier: GPL-3.0-or-later
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	dh_auto_configure -- -Dwerror=false -Dsystemd_user_unit_dir=/usr/lib/systemd/user
+
+override_dh_auto_test:
+	dh_auto_test -- --print-errorlogs
+
+# Each user enables the service after setting the printer's address.
+override_dh_installsystemduser:
+
+# The unit's Documentation= and the README name usage.md, not usage.md.gz.
+override_dh_compress:
+	dh_compress -Xusage.md
+
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym
+
+# Without a debug package, dwz's shared debug file would land in this one.
+override_dh_dwz:
