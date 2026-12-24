@@ -14,10 +14,12 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -47,6 +49,20 @@ static int env_int(const char *name, int dflt) {
   char *end;
   long n = strtol(v, &end, 10);
   return *end || n <= 0 || n > 65535 ? dflt : (int)n;
+}
+
+// Whether another program holds the port on 127.0.0.1. PAPPL would then listen
+// on ::1 alone, and clients that try IPv4 would reach the other program.
+static bool port_taken(int port) {
+  int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (fd < 0)
+    return false;
+  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &(int){1}, sizeof(int));
+  struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port),
+                             .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  bool taken = bind(fd, (struct sockaddr *)&addr, sizeof addr) != 0 && errno == EADDRINUSE;
+  close(fd);
+  return taken;
 }
 
 // $<override>, else $<xdg>/brother-j470<suffix>, else ~/<fallback>/brother-j470<suffix>.
@@ -347,7 +363,7 @@ static pappl_system_t *create_service_system(int num_options, cups_option_t *opt
     logfile ? logfile : "-", loglevel, NULL, false);
   if (!system)
     goto fail;
-  if (!papplSystemAddListeners(system, "localhost")) {
+  if (port_taken(port) || !papplSystemAddListeners(system, "localhost")) {
     papplLog(system, PAPPL_LOGLEVEL_FATAL,
              "Unable to listen on localhost:%d.", port);
     goto fail;

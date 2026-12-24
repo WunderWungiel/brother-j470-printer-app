@@ -26,6 +26,7 @@ RAW_PID=
 SVC_PID=
 SCAN_PID=
 DOCUMENT_PID=
+HOLDER_PID=
 SCAN_PORT=54921
 ESCL_PORT=$(free_port)
 cleanup() {
@@ -36,6 +37,7 @@ cleanup() {
   [[ -n $SCAN_PID ]] && kill "$SCAN_PID" 2>/dev/null && wait "$SCAN_PID" 2>/dev/null || true
   [[ -n $RAW_PID ]] && kill "$RAW_PID" 2>/dev/null && wait "$RAW_PID" 2>/dev/null || true
   [[ -n $FAKE_PID ]] && kill "$FAKE_PID" 2>/dev/null && wait "$FAKE_PID" 2>/dev/null || true
+  [[ -n $HOLDER_PID ]] && kill "$HOLDER_PID" 2>/dev/null && wait "$HOLDER_PID" 2>/dev/null || true
   rm -rf "$TMP"
   exit "$rc"
 }
@@ -148,6 +150,18 @@ CLI_DRIVERS=$(TMPDIR="$TMP" SNAP_COMMON="$TMP" BRJ_SPOOL_DIR="$OWNED" \
 [[ $CLI_DRIVERS == *brother_mfcj470dw* ]] || fail "PAPPL CLI did not list the Brother driver"
 
 expect_start_failure "$PORT" "$TMP/same-port-spool" "Unable to listen on localhost:$PORT"
+# A port taken on IPv4 alone counts too: PAPPL would settle for ::1.
+python3 -c '
+import socket, sys, time
+s = socket.create_server(("127.0.0.1", 0))
+print(s.getsockname()[1], flush=True)
+time.sleep(60)' >"$TMP/ipv4-port" &
+HOLDER_PID=$!
+wait_for 5 test -s "$TMP/ipv4-port" || fail "IPv4 port holder did not start"
+IPV4_PORT=$(cat "$TMP/ipv4-port")
+expect_start_failure "$IPV4_PORT" "$TMP/ipv4-port-spool" "Unable to listen on localhost:$IPV4_PORT"
+kill "$HOLDER_PID" && wait "$HOLDER_PID" 2>/dev/null || true
+HOLDER_PID=
 expect_start_failure "$OTHER_PORT" "$OWNED" "spool directory '$OWNED' is already owned"
 ln -s "$OWNED" "$TMP/root-alias"
 expect_start_failure "$OTHER_PORT" "$TMP/root-alias/." "is already owned"
