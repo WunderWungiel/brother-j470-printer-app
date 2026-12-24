@@ -20,8 +20,15 @@ if [[ ! -S /run/avahi-daemon/socket ]]; then
   exit 77
 fi
 
+# Never the same port twice: some are only bound later, so the kernel may
+# offer them again. A file, because callers run this in a subshell.
 free_port() {
-  python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'
+  local port
+  while
+    port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()') || exit
+    grep -qsx "$port" "$TMP/ports"
+  do :; done
+  echo "$port" | tee -a "$TMP/ports"
 }
 
 TMP=$(mktemp -d)

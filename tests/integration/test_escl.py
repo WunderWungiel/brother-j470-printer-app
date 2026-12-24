@@ -33,10 +33,18 @@ def settings(source="Platen", mime="image/png"):
     </scan:ScanSettings>""".encode()
 
 
+used_ports = set()
+
+
 def free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+    # Never the same port twice: the kernel may offer an unbound one again.
+    while True:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        if port not in used_ports:
+            used_ports.add(port)
+            return port
 
 
 def wait_for(check, seconds):
