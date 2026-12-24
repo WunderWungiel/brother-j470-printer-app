@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 project('brother-j470', 'c',
-  version: '0.1.0',
+  version: '0.2.0',
   license: 'GPL-3.0-or-later',
   license_files: 'LICENSE',
   meson_version: '>= 1.3',
@@ -208,7 +208,7 @@ test('hbp-cli', python3,
 test('service-smoke', find_program('tests/integration/service-smoke.sh'),
   args: [brother_j470, mkpwg],
   depends: [brother_j470, mkpwg],
-  timeout: 300)
+  timeout: 420)
 
 if get_option('manual')
   executable('status_live', 'tests/manual/status_live.c',

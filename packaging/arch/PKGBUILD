@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Builds the checkout this file lives in: cd packaging/arch && makepkg -si
 pkgname=brother-j470
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='Printer application for the Brother MFC-J470DW: native printing, eSCL scanning and scan buttons'
 arch=('x86_64')

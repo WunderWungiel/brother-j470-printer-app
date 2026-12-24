@@ -9,7 +9,9 @@ Linux, without Brother's drivers.
   `localhost:8631`. Jobs go to the printer's own renderer by default, or
   through Brother's native raster format, which adds 600 dpi, draft and
   high quality, all seven Brother media types, borderless, duplex and
-  ink-save. Print dialogs show the standard options; the
+  ink-save. It can also
+  [pick the way for each job](docs/usage.md#let-the-driver-choose).
+  Print dialogs show the standard options; the
   [user guide](docs/usage.md#what-print-dialogs-show) explains the rest.
 - **A scanner** for Simple Scan and other SANE apps, through sane-airscan,
   plus `brj scan` on the command line. Both the glass and the document
@@ -35,7 +37,7 @@ systemctl --user edit brother-j470
 #   Environment=BRJ_DEVICE_HOST=BRWxxxxxxxxxxxx.local
 systemctl --user enable --now brother-j470
 
-lpadmin -p MFC-J470DW-native -E \
+lpadmin -p MFC-J470DW -E \
   -v ipp://localhost:8631/ipp/print/MFC-J470DW -m everywhere
 ```
 

@@ -443,7 +443,7 @@ grep -q 'media-type=stationery-inkjet' <<<"$FORWARDED" &&
 (($(num_raw) == 2)) || fail "the substituted pass-through job reached the fake 9100"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the substituted pass-through job"
 
-# 6a. A second printer keeps its own saved defaults: CUPS forwards no vendor
+# 6b. A second printer keeps its own saved defaults: CUPS forwards no vendor
 # options, so this is how a print dialog reaches native and ink-save.
 cli() { TMPDIR="$TMP" SNAP_COMMON="$TMP" timeout 15 "$SERVICE" "$@"; }
 cli add -d Second -m brother_mfcj470dw -v "brj-ipp://127.0.0.1:$FAKE_PORT/ipp/print" ||
@@ -469,7 +469,21 @@ check_hbp "$SECOND" 1
 rm "$SECOND"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the second printer's job"
 
-# 6b. auto picks the way from what a print dialog sends and logs why. The
+# 6c. Deleted printers give up their status slots (MAX_SLOTS in driver.c is
+# 8, two are in use), so a printer added after many others still gets one.
+for i in 1 2 3 4 5 6 7; do
+  cli add -d "Temp$i" -m brother_mfcj470dw -v "brj-ipp://127.0.0.1:$FAKE_PORT/ipp/print" ||
+    fail "could not add printer Temp$i"
+  # Asking for its attributes also asks for a status query.
+  ipptool -q "$URI/Temp$i" "$TMP/ping.test" || fail "Temp$i did not answer"
+  wait_for 10 grep -q "\[Printer Temp$i\] Device reachable" "$TMP/service.log" ||
+    fail "printer Temp$i got no device status"
+  cli delete -d "Temp$i" || fail "could not delete printer Temp$i"
+  # Let the status timer (every second) notice.
+  sleep 2.5
+done
+
+# 6d. auto picks the way from what a print dialog sends and logs why. The
 # rules are in tests/test_rendering.c; here one job goes each way.
 # auto_job <native|printer> <reason> <extra attribute lines...>
 auto_job() {
@@ -507,7 +521,7 @@ rm "$(ls -t "$TMP"/fake-out/* | head -n 1)"
 set_rendering printer
 auto_job native 'plain paper' 'ATTR keyword brother-rendering auto'
 
-# 6c. A state.conf written by the earliest, pass-through-only service works
+# 6e. A state.conf written by the earliest, pass-through-only service works
 # unchanged: it keeps pass-through (the default), and switches to native on request.
 stop_service
 mkdir -p "$TMP/state1" "$TMP/spool1"

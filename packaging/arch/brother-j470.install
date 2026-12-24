@@ -9,7 +9,7 @@ post_install() {
         Environment=BRJ_DEVICE_HOST=BRWxxxxxxxxxxxx.local
       systemctl --user enable --now brother-j470
     Then add the print queue:
-      lpadmin -p MFC-J470DW-native -E \
+      lpadmin -p MFC-J470DW -E \
         -v ipp://localhost:8631/ipp/print/MFC-J470DW -m everywhere
     Guide: /usr/share/doc/brother-j470/usage.md
 MSG
@@ -21,8 +21,8 @@ post_upgrade() {
       systemctl --user daemon-reload
       systemctl --user restart brother-j470
     Then delete and re-add the print queue so CUPS sees any new options:
-      lpadmin -x MFC-J470DW-native
-      lpadmin -p MFC-J470DW-native -E \
+      lpadmin -x MFC-J470DW
+      lpadmin -p MFC-J470DW -E \
         -v ipp://localhost:8631/ipp/print/MFC-J470DW -m everywhere
 MSG
 }
@@ -31,6 +31,6 @@ post_remove() {
   cat <<'MSG'
 ==> brother-j470 removed. As each user who ran it:
       systemctl --user disable --now brother-j470
-      lpadmin -x MFC-J470DW-native
+      lpadmin -x MFC-J470DW
 MSG
 }

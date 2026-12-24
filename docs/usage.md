@@ -60,7 +60,8 @@ If you installed into `~/.local` before, remove that copy first (see
 [Uninstall](#uninstall), but keep `~/.local/state/brother-j470` to keep
 your settings): its binaries and unit take precedence over the package's.
 
-To upgrade, pull the new version and run `makepkg -si` again. Then run
+To upgrade, pull the new version and run `makepkg -sif`. Without `-f`,
+`makepkg` may install a package you built earlier instead. Then run
 `systemctl --user restart brother-j470`, and delete and re-add the print
 queue as described in [Add the print queue](#add-the-print-queue). To
 uninstall, see [Uninstall](#uninstall).
@@ -133,9 +134,9 @@ To keep the service running when you are logged out, run
 ### Add the print queue
 
 ```sh
-lpadmin -p MFC-J470DW-native -E \
+lpadmin -p MFC-J470DW -E \
   -v ipp://localhost:8631/ipp/print/MFC-J470DW -m everywhere
-lpoptions -d MFC-J470DW-native     # optional: make it the default printer
+lpoptions -d MFC-J470DW            # optional: make it the default printer
 ```
 
 The service doesn't announce its printers on the network, so CUPS adds none
@@ -148,10 +149,12 @@ show up after the first job, because CUPS only reads them while it prints.
 CUPS sees any new options:
 
 ```sh
-lpadmin -x MFC-J470DW-native
+lpadmin -x MFC-J470DW
 ```
 
-Then run the `lpadmin -p` command above again.
+Then run the `lpadmin -p` command above again. Earlier versions of this
+guide named the queue `MFC-J470DW-native`; if yours has that name, delete
+that one instead.
 
 If you already have a driverless queue that prints straight to the
 printer, you can keep it alongside this one. Only the new queue has
@@ -184,6 +187,10 @@ To change the default, open <http://localhost:8631>, go to **Printing
 Defaults** and set **brother-rendering**. The same page sets the default
 paper size, quality and two-sided printing. To choose for a single job,
 set the IPP job attribute `brother-rendering`, for example with `ipptool`.
+
+A `native` job, or one that `auto` sends that way, is printed the
+`printer` way instead if its page size has no native layout, or if the
+image is not 8-bit colour or grey at 300 or 600 dpi.
 
 ### Let the driver choose
 
@@ -237,10 +244,6 @@ Use your printer's name in the `-v` address. The options must be set with
 `modify`; `add` ignores them. To remove the second printer, run
 `lpadmin -x MFC-J470DW-InkSave` and
 `brother-j470 delete -d MFC-J470DW-InkSave`.
-
-A `native` job, or one that `auto` sends that way, is printed the
-`printer` way instead if its page size has no native layout, or if the
-image is not 8-bit colour or grey at 300 or 600 dpi.
 
 ### Native options
 
@@ -556,7 +559,7 @@ If you installed the Arch package:
 
 ```sh
 systemctl --user disable --now brother-j470
-lpadmin -x MFC-J470DW-native
+lpadmin -x MFC-J470DW
 sudo pacman -R brother-j470
 rm -r ~/.local/state/brother-j470 ~/.cache/brother-j470
 ```
@@ -565,7 +568,7 @@ If you installed into `~/.local` with meson:
 
 ```sh
 systemctl --user disable --now brother-j470
-lpadmin -x MFC-J470DW-native
+lpadmin -x MFC-J470DW
 rm ~/.local/bin/brother-j470 ~/.local/bin/brj \
    ~/.local/share/systemd/user/brother-j470.service
 rm -r ~/.local/share/doc/brother-j470 \

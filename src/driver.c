@@ -710,6 +710,7 @@ static void marker_to_supply(const brj_marker_t *mk, pappl_supply_t *s) {
 
 typedef struct {
   int printer_id;          // 0 = unused
+  bool seen;               // looked up since the last timer sweep began
   char uri[1024];
   bool want;               // query requested, not yet taken by the worker
   time_t last_query;       // when the worker last took the request
@@ -788,6 +789,7 @@ static status_slot_t *find_slot(int id, const char *uri) {
         snprintf(slots[i].uri, sizeof(slots[i].uri), "%s", uri);
         slots[i].logged = -1;
       }
+      slots[i].seen = true;
       return &slots[i];
     }
     if (!slots[i].printer_id && !free_slot)
@@ -798,6 +800,7 @@ static status_slot_t *find_slot(int id, const char *uri) {
     free_slot->printer_id = id;
     snprintf(free_slot->uri, sizeof(free_slot->uri), "%s", uri);
     free_slot->logged = -1;
+    free_slot->seen = true;
   }
   return free_slot;
 }
@@ -867,7 +870,18 @@ bool brj_status_timer_cb(pappl_system_t *system, void *data) {
   bool query = now - last_request >= BRJ_STATUS_INTERVAL;
   if (query)
     last_request = now;
+  // Every existing printer looks up its slot below; a slot nobody looked up
+  // belonged to a deleted printer.
+  pthread_mutex_lock(&slots_lock);
+  for (size_t i = 0; i < MAX_SLOTS; i++)
+    slots[i].seen = false;
+  pthread_mutex_unlock(&slots_lock);
   papplSystemIteratePrinters(system, timer_printer, &query);
+  pthread_mutex_lock(&slots_lock);
+  for (size_t i = 0; i < MAX_SLOTS; i++)
+    if (!slots[i].seen)
+      slots[i].printer_id = 0;
+  pthread_mutex_unlock(&slots_lock);
   return true;
 }
 
