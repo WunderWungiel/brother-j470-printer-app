@@ -4,6 +4,7 @@ import contextlib
 import http.client
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -60,7 +61,7 @@ def stop(process):
 class Service:
     def __init__(self, directory):
         self.dir = directory
-        self.fake_port = free_port()
+        self.fake_port = 0  # the fake picks one, then keeps it across restarts
         self.port = free_port()
         self.ipp_port = free_port()
         self.device_ipp_port = free_port()
@@ -76,7 +77,13 @@ class Service:
                 [sys.executable, "-I", os.environ["BRJ_SCAN_FAKE"],
                  "--port", str(self.fake_port), "synth", *args],
                 stdout=log, stderr=subprocess.STDOUT)
-        wait_for(lambda: "listening " in self.fake_log.read_text(), 5)
+
+        def listening():
+            if self.fake.poll() is not None:
+                raise AssertionError("fake scanner exited: " + self.fake_log.read_text())
+            return re.search(r"^listening (\d+)$", self.fake_log.read_text(), re.M)
+
+        self.fake_port = int(wait_for(listening, 5)[1])
 
     def start(self, scanner=True, **overrides):
         env = dict(os.environ, TMPDIR=str(self.dir), SNAP_COMMON=str(self.dir),
