@@ -109,7 +109,7 @@ The 0.3 grey row differs by up to 0.016 between the two pages; both were
 sampled in the middle of their patches and the rest of the ramp agrees
 to 0.003, so this is recorded as sampling/halftone noise rather than a
 mapping error. The measurements by media, RGB and plane are committed in
-`docs/calibration/phase6-stationery.json` (119 entries). Only the numeric
+`docs/calibration/stationery.json` (119 entries). Only the numeric
 measurements are committed; the Brother capture and the reference HBP
 stay under the gitignored `fixtures/private/` and scratch space.
 
@@ -129,9 +129,9 @@ output are our own data; no Brother table is shipped or loaded). No Brother file
 
 - Nodes: 11 neutral steps plus 6 hues × 6 saturations × 5 values
   (0.1, 0.2, 0.3, 0.6, 1.0). The three lighter values come from
-  `phase6-stationery.json`; the dark page
+  `stationery.json`; the dark page
   (`calibration-dark`, 72 patches) supplies 0.1 and 0.2 in
-  `phase6-stationery-dark.json`.
+  `stationery-dark.json`.
 - Interpolation is trilinear in HSV (hue periodic at 60° nodes). The
   neutral axis uses its own 11-step table; below saturation 0.05 the
   result blends linearly into it, so near-neutral tints stay neutral.

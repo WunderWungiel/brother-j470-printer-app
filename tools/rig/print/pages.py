@@ -13,7 +13,7 @@ import sys
 SIZES_PT = {
     "A4": (595, 842), "Letter": (612, 792), "A5": (420, 595), "A6": (298, 420),
     "4x6": (288, 432), "DL": (312, 624),
-    # Phase 2 gap sizes (PostScript points, matching the device's media sizes).
+    # Gap sizes (PostScript points, matching the device's media sizes).
     "Executive": (522, 756), "5x8": (360, 576), "PhotoL": (252, 360), "5x7": (359, 505),
     "Env10": (297, 684), "Monarch": (279, 540), "C5": (459, 649),
 }

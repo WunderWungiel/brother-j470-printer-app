@@ -82,7 +82,7 @@ TEST(cmyk_black_plain) {
   ASSERT_EQ_INT(o[3], 240); // plain K limit 0.940 (hbp.md §7.6)
 }
 
-// Measured stationery patches (docs/calibration/phase6-stationery*.json).
+// Measured stationery patches (docs/calibration/stationery*.json).
 // Values are the fitted model's output; one count covers 8-bit rounding.
 struct patch {
   int r, g, b, c, m, y, k;

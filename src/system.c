@@ -9,6 +9,7 @@
 #include "escl_dnssd.h"
 #include "escl_http.h"
 #include "system_config.h"
+#include "util.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -46,22 +47,6 @@ static int env_int(const char *name, int dflt) {
   char *end;
   long n = strtol(v, &end, 10);
   return *end || n <= 0 || n > 65535 ? dflt : (int)n;
-}
-
-// mkdir -p.
-static bool make_dirs(const char *path) {
-  char buf[1024];
-  if (snprintf(buf, sizeof(buf), "%s", path) >= (int)sizeof(buf))
-    return false;
-  for (char *s = buf + 1; *s; s++) {
-    if (*s == '/') {
-      *s = '\0';
-      if (mkdir(buf, 0700) && errno != EEXIST)
-        return false;
-      *s = '/';
-    }
-  }
-  return !mkdir(buf, 0700) || errno == EEXIST;
 }
 
 // $<override>, else $<xdg>/brother-j470<suffix>, else ~/<fallback>/brother-j470<suffix>.
@@ -184,7 +169,7 @@ static scan_service_t *start_scanner(pappl_system_t *system, const char *spool_d
     return NULL;
   }
   // Acquire the directory lock before the core sweeps abandoned jobs.
-  scan->spool_fd = make_dirs(spool) ? open(spool, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+  scan->spool_fd = brj_make_dirs(spool) ? open(spool, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
   if (scan->spool_fd < 0 || flock(scan->spool_fd, LOCK_EX | LOCK_NB)) {
     papplLog(system, PAPPL_LOGLEVEL_ERROR, "Unable to use the eSCL spool at '%s': %s.",
              spool, strerror(errno));
@@ -289,7 +274,7 @@ static pappl_system_t *create_service_system(int num_options, cups_option_t *opt
             env_or("BRJ_SPOOL_DIR", spool_dir));
     return NULL;
   }
-  if (!make_dirs(spool_dir)) {
+  if (!brj_make_dirs(spool_dir)) {
     fprintf(stderr, "brother-j470: cannot create spool directory '%s': %s\n",
             spool_dir, strerror(errno));
     return NULL;
@@ -332,7 +317,7 @@ static pappl_system_t *create_service_system(int num_options, cups_option_t *opt
            "/proc/self/fd/%d", children[HBP].fd);
 
   snprintf(state_file, sizeof(state_file), "%s/state.conf", state_dir);
-  if (!make_dirs(state_dir)) {
+  if (!brj_make_dirs(state_dir)) {
     fprintf(stderr, "brother-j470: cannot create state directory '%s': %s\n",
             state_dir, strerror(errno));
     goto fail;
@@ -346,6 +331,8 @@ static pappl_system_t *create_service_system(int num_options, cups_option_t *opt
   brj_device_host = env_or("BRJ_DEVICE_HOST", NULL);
   int device_port = env_int("BRJ_DEVICE_IPP_PORT", DEFAULT_IPP_PORT);
   brj_raw_port = env_int("BRJ_DEVICE_RAW_PORT", DEFAULT_RAW_PORT);
+  brj_raw_close_timeout_ms =
+    brj_parse_duration_ms(getenv("BRJ_DEVICE_RAW_CLOSE_TIMEOUT_MS"), 0);
 
   // Global PAPPL authentication would also require credentials for Print-Job.
   system = papplSystemCreate(

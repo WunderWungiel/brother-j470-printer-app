@@ -4,6 +4,7 @@
 
 #include "button_action.h"
 #include "devlock.h"
+#include "util.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -48,12 +49,6 @@ void brj_buttons_cfg_default(brj_buttons_cfg_t *c) {
     .dedup_window_ms = 10000, .lock_wait_ms = 10000,
     .run = brj_scan_run
   };
-}
-
-static int64_t now_ms(void) {
-  struct timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  return t.tv_sec * INT64_C(1000) + t.tv_nsec / 1000000;
 }
 
 static void log_message(brj_buttons_t *b, int level, const char *fmt, ...) {
@@ -107,7 +102,7 @@ static bool wait_reply(brj_buttons_t *b, unsigned generation, int fd, int32_t id
     pthread_mutex_lock(&b->mutex);
     bool current = current_round(b, generation);
     pthread_mutex_unlock(&b->mutex);
-    int64_t left = deadline - now_ms();
+    int64_t left = deadline - brj_now_ms();
     if (!current || left <= 0)
       return false;
     // A settings change is noticed promptly even if a device never replies.
@@ -147,7 +142,7 @@ static brj_reg_state_t register_device(brj_buttons_t *b, unsigned generation, in
     if (attempt_error && attempt == 0)
       log_message(b, 2, "Unable to send scan-button registration: %s",
                   strerror(attempt_error));
-    if (wait_reply(b, generation, fd, id, status, now_ms() + b->cfg.reply_timeout_ms))
+    if (wait_reply(b, generation, fd, id, status, brj_now_ms() + b->cfg.reply_timeout_ms))
       return *status ? BRJ_REG_ERROR : BRJ_REG_OK;
   }
   *status = 0;
@@ -157,7 +152,7 @@ static brj_reg_state_t register_device(brj_buttons_t *b, unsigned generation, in
 static void *registrar_main(void *ctx) {
   brj_buttons_t *b = ctx;
   unsigned generation = 0, failures = 0;
-  uint32_t id = (uint32_t)now_ms();
+  uint32_t id = (uint32_t)brj_now_ms();
   pthread_mutex_lock(&b->mutex);
   while (!b->stopping) {
     if (!b->conf.enabled) {
@@ -239,7 +234,7 @@ static bool stopped(void *ctx) {
 
 static bool lock_canceled(void *ctx) {
   brj_buttons_t *b = ctx;
-  return stopped(b) || now_ms() >= b->lock_deadline;
+  return stopped(b) || brj_now_ms() >= b->lock_deadline;
 }
 
 static void *scan_worker(void *ctx) {
@@ -310,7 +305,7 @@ static void handle_event(brj_buttons_t *b) {
   }
 
   brj_skey_event_t event;
-  int64_t now = now_ms();
+  int64_t now = brj_now_ms();
   if (!brj_skey_parse_event(data, (size_t)len, &event) ||
       strcmp(event.user, b->conf.lcd_name) ||
       !brj_skey_dedup_fresh(&b->dedup, from.sin_addr.s_addr, from.sin_port, event.seq,

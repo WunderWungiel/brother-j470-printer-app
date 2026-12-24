@@ -4,6 +4,7 @@
 
 #include "devlock.h"
 #include "scan_out.h"
+#include "util.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -52,12 +53,6 @@ struct brj_escl_s {
   brj_escl_adf_t adf;
   job_t job; // uuid[0] == 0 when the slot is empty
 };
-
-static int64_t now_ms(void) {
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 static void wait_until(brj_escl_t *e, int64_t deadline) {
   struct timespec ts = {deadline / 1000, (deadline % 1000) * 1000000L};
@@ -142,14 +137,14 @@ static void discard_job(brj_escl_t *e) {
 
 static void cache_feeder(brj_escl_t *e, bool loaded) {
   e->adf = loaded ? BRJ_ESCL_ADF_LOADED : BRJ_ESCL_ADF_EMPTY;
-  e->cache_until = now_ms() + e->cfg.adf_cache_ms;
+  e->cache_until = brj_now_ms() + e->cfg.adf_cache_ms;
 }
 
 static void record_contact(brj_escl_t *e, brj_scan_result_t result, bool started) {
   if (result == BRJ_SCAN_ERR_CANCELED || result == BRJ_SCAN_ERR_INVALID ||
       result == BRJ_SCAN_ERR_SINK)
     return;
-  e->cache_until = now_ms() + e->cfg.adf_cache_ms;
+  e->cache_until = brj_now_ms() + e->cfg.adf_cache_ms;
   e->busy = result == BRJ_SCAN_ERR_BUSY;
   e->offline = result == BRJ_SCAN_ERR_CONNECT || result == BRJ_SCAN_ERR_TIMEOUT ||
                (started && result == BRJ_SCAN_ERR_IO);
@@ -171,7 +166,7 @@ static void started(void *ctx, bool from_adf) {
   job_t *j = &e->job;
   record_contact(e, BRJ_SCAN_OK, true);
   cache_feeder(e, from_adf);
-  if (now_ms() >= j->start_deadline || (j->gone && j->gone(j->gone_ctx)))
+  if (brj_now_ms() >= j->start_deadline || (j->gone && j->gone(j->gone_ctx)))
     discard_job(e);
   if (!j->canceled)
     j->started = true;
@@ -202,7 +197,7 @@ static bool spool_page(void *ctx, const brj_scan_page_t *pg) {
   }
 
   pthread_mutex_lock(&e->mutex);
-  *page = (page_t){.ready_ms = now_ms()};
+  *page = (page_t){.ready_ms = brj_now_ms()};
   if (j->last)
     j->last->next = page;
   else
@@ -244,7 +239,7 @@ static void *scan_worker(void *ctx) {
   pthread_mutex_lock(&e->mutex);
   record_contact(e, result, j->started);
   j->result = result;
-  j->ended_ms = now_ms();
+  j->ended_ms = brj_now_ms();
   if (j->canceled || result == BRJ_SCAN_ERR_CANCELED)
     j->state = BRJ_ESCL_JOB_CANCELED;
   else if (result == BRJ_SCAN_OK)
@@ -263,7 +258,7 @@ static void *timer_worker(void *ctx) {
   pthread_mutex_lock(&e->mutex);
   while (!e->stopping) {
     job_t *j = &e->job;
-    int64_t now = now_ms();
+    int64_t now = brj_now_ms();
     int64_t wake = now + e->cfg.tick_ms;
     if (j->running && !j->canceled && j->first) {
       int64_t expiry = j->first->ready_ms + e->cfg.unserved_timeout_ms;
@@ -392,7 +387,7 @@ static int wait_for_start(brj_escl_t *e, char uuid[37], char *err, size_t errlen
   job_t *j = &e->job;
   int status;
   for (;;) {
-    int64_t now = now_ms();
+    int64_t now = brj_now_ms();
     if (j->discarded || (j->gone && j->gone(j->gone_ctx))) {
       set_error(err, errlen, "Scan start canceled");
       status = 503;
@@ -452,7 +447,7 @@ int brj_escl_start_job(brj_escl_t *e, const char *xml, size_t len,
   if (mkdir(j->dir, 0700))
     goto fail;
   j->settings = settings;
-  j->created_ms = now_ms();
+  j->created_ms = brj_now_ms();
   j->start_deadline = j->created_ms + e->cfg.start_timeout_ms;
   j->state = BRJ_ESCL_JOB_PROCESSING;
   j->running = j->posting = true;
@@ -500,7 +495,7 @@ int brj_escl_next_document(brj_escl_t *e, const char *uuid, brj_escl_gone_fn gon
       break;
     }
     if (gone)
-      wait_until(e, now_ms() + CLIENT_POLL_MS);
+      wait_until(e, brj_now_ms() + CLIENT_POLL_MS);
     else
       pthread_cond_wait(&e->changed, &e->mutex);
   }
@@ -538,12 +533,12 @@ int brj_escl_delete_job(brj_escl_t *e, const char *uuid) {
 // while the core mutex is released, so status readers can wait independently.
 static void refresh_cache(brj_escl_t *e) {
   if (e->probing) {
-    int64_t deadline = now_ms() + e->cfg.probe_wait_ms;
-    while (e->probing && now_ms() < deadline)
+    int64_t deadline = brj_now_ms() + e->cfg.probe_wait_ms;
+    while (e->probing && brj_now_ms() < deadline)
       wait_until(e, deadline);
     return;
   }
-  if (e->job.running || now_ms() < e->cache_until || !brj_devlock_try(BRJ_DEV_PROBE))
+  if (e->job.running || brj_now_ms() < e->cache_until || !brj_devlock_try(BRJ_DEV_PROBE))
     return;
 
   e->probing = true;
@@ -581,7 +576,7 @@ char *brj_escl_status(brj_escl_t *e) {
   if (j->uuid[0] && !j->discarded) {
     info = (brj_escl_job_info_t){
       .state = j->state,
-      .age_s = (unsigned)((now_ms() - j->created_ms) / 1000),
+      .age_s = (unsigned)((brj_now_ms() - j->created_ms) / 1000),
       .images_completed = j->spooled,
       .images_to_transfer = j->spooled - j->served
     };

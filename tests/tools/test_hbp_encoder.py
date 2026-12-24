@@ -404,7 +404,7 @@ class TestEncoderVsBrother(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
 
 
-CALIBRATION_JSON = os.path.join(ROOT, "docs", "calibration", "phase6-stationery.json")
+CALIBRATION_JSON = os.path.join(ROOT, "docs", "calibration", "stationery.json")
 CALIBRATION_INK = {"C": 0.570, "M": 0.572, "Y": 0.587, "K": 0.940}
 
 

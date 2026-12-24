@@ -19,6 +19,9 @@ typedef struct brj_hbp_cfg_s {
   int max_attempts, retry_delay_ms;    // 3, 10000 (tests: delay 0)
   int connect_timeout_ms;              // per address; 0: 60000
   int io_timeout_ms;                   // fail when the device reads nothing this long; 0: 60000
+  // After the last byte the device keeps the connection open while it works
+  // through its buffer: 13-18 s for a two-page job. 0: 120000.
+  int close_timeout_ms;
   bool (*canceled)(void *ctx); void *cancel_ctx; // checked during connect, send and retry
 } brj_hbp_cfg_t;
 

@@ -20,6 +20,7 @@ pappl_pr_driver_t brj_drivers[1] = {
 char brj_passthru_spool_dir[1024];
 char brj_hbp_spool_dir[1024];
 int brj_raw_port = 9100;
+int brj_raw_close_timeout_ms = 0;
 const char *brj_device_host = NULL;
 
 // ---- device scheme -------------------------------------------------------
@@ -450,6 +451,7 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
       // The device stops reading while it waits for paper or a cleared
       // jam; give the owner time to fix it. Cancel still works meanwhile.
       .io_timeout_ms = 30 * 60 * 1000,
+      .close_timeout_ms = brj_raw_close_timeout_ms,
       .canceled = job_canceled, .cancel_ctx = job,
     };
     bj->hbp = brj_hbp_begin(&cfg, &s, copies);

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate libbrj/color_calibration.h from the measured stationery patches.
 
-The inputs are docs/calibration/phase6-stationery*.json, produced by
+The inputs are docs/calibration/stationery*.json, produced by
 tools/rig/print/measure.py from Brother's filter output (see
 docs/acceptance/recovery-and-calibration.md). Values are normalised by the
 plain-media ink limits from docs/protocol/hbp.md §7.6, so libbrj can apply
@@ -18,8 +18,8 @@ PLANES = ("C", "M", "Y", "K")
 HUES = 6
 SATS = 6
 VALS = (0.1, 0.2, 0.3, 0.6, 1.0)
-NORMAL = os.path.join(ROOT, "docs", "calibration", "phase6-stationery.json")
-DARK = os.path.join(ROOT, "docs", "calibration", "phase6-stationery-dark.json")
+NORMAL = os.path.join(ROOT, "docs", "calibration", "stationery.json")
+DARK = os.path.join(ROOT, "docs", "calibration", "stationery-dark.json")
 
 
 def norm(planes):

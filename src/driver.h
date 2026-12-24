@@ -23,6 +23,9 @@ extern char brj_passthru_spool_dir[1024];
 extern char brj_hbp_spool_dir[1024];
 // The device's raw print port; its host is the brj-ipp URI's host.
 extern int brj_raw_port;
+// How long a sent native job waits for the device to close; 0: libbrj's
+// default (brj_hbp_cfg_t).
+extern int brj_raw_close_timeout_ms;
 // BRJ_DEVICE_HOST, or NULL when unset (set by system.c). Only used to
 // create the printer and to list the device; jobs use the device URI.
 extern const char *brj_device_host;
@@ -44,8 +47,10 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
 
 // How often each printer's device is queried, in seconds.
 #define BRJ_STATUS_INTERVAL 30
-// How often to run brj_status_timer_cb, in seconds.
-#define BRJ_STATUS_TICK 5
+// How often to run brj_status_timer_cb, in seconds. PAPPL 1.4.13 stops
+// listening after each wake-up of its main loop until the next one, so this
+// also bounds how long a new connection waits: keep it at the minimum.
+#define BRJ_STATUS_TICK 1
 // Timer callback: applies finished device queries to the printers'
 // supplies and reasons, and every BRJ_STATUS_INTERVAL asks a background
 // worker for new ones. Never blocks on the network; always returns true.

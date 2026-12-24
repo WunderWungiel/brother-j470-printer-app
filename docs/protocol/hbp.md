@@ -1,7 +1,7 @@
 # Brother HBP print protocol — MFC-J470DW
 
-Status: Phase 0 capture analysis, extended during native printing work with
-the layout tables (§7) and the HQ pixel format (§4.3).
+Status: capture analysis, extended during native printing work with the
+layout tables (§7) and the HQ pixel format (§4.3).
 
 Facts here come from running Brother's own Linux filter offline in the
 `brj-rig-print` container (`tools/rig/print/`) over the matrix in
@@ -92,7 +92,7 @@ SlowDrying is plain-only.
 On plain paper it also tries `lut/brheadparadc_12.bin` and
 `lut/brheadparan0_12.bin`, which are missing too. So **Linux plain-paper
 output uses the filter's built-in fallback colour conversion**, not a tuned
-table. Phase 2 does its own colour management and should not aim to match
+table. `libbrj` does its own colour management and does not aim to match
 Linux plain-paper output byte-for-byte.
 
 The filter takes RGB only (gs `ppmraw`). Gray-0 / RGB (0,0,0) maps to pure
@@ -149,8 +149,8 @@ bordered sizes use `S = 63 {73|74|76} 70 11`, every borderless size uses
 The first two `S` values behave like top and bottom margins: DL's 505/517
 match its 62 pt envelope-flap margin at 600 dpi. They swap on a
 long-edge-duplex front page (rotated 180°). The meaning of the third and
-fourth values is unconfirmed. Phase 2 should replay these per
-(size, borderless, rotation) until disassembly confirms them.
+fourth values is unconfirmed. `libbrj` replays them per
+(size, borderless, rotation).
 
 ### 4.3 Page body
 
@@ -223,7 +223,7 @@ encoder in `libbrj` reproduces each of them byte for byte:
 - **Full width.** The trailing zeros are written out (`0x1F` per 31, then
   the remainder 1–30 as a last zero-only control byte). The device does
   **not** pad a short row. It reads the missing tail from the bytes after
-  the payload. Phase 2's first live pages had rows that stopped at their
+  the payload. Our first live pages had rows that stopped at their
   last inked byte. Each such row printed garbage to the right of its real
   content (cyan dashes across a white gap and over the next patch), and
   one row's tail printed the following yellow row in magenta.
@@ -258,8 +258,8 @@ mode and 1202 px in HQ (`square-0in-*`). (Earlier text here said 4 bpp for
 every mode. That was wrong for HQ.)
 
 These are drop-size levels. Their mapping to physical drop volumes is
-**not yet confirmed**. Phase 2 must calibrate it on paper, or confirm it by
-disassembly, before tuning halftones.
+**not confirmed**. Calibrate it on paper, or confirm it by disassembly,
+before tuning halftones.
 
 ### 4.4 Duplex
 
@@ -271,9 +271,10 @@ disassembly, before tuning halftones.
 - Rendered and checked with `duplex-4p` (numbered pages with an up arrow).
 
 This applies to the HBP path only. The device's own IPP path declares
-`pwg-raster-document-sheet-back=Rotated`, which Phase 1 handles separately.
+`pwg-raster-document-sheet-back=Rotated`, which the pass-through path handles
+separately.
 
-## 5. What PWG → HBP needs (Phase 2)
+## 5. What PWG → HBP needs
 
 1. **Job framing:** the 4608 NULs, `ESC|` and `ESC@`, then per page
    `ESC| R I header NUL×4610 I body FF`, and `ESC@` at the end. Copy the
@@ -326,7 +327,7 @@ This applies to the HBP path only. The device's own IPP path declares
   and `manifest.json`.
 - `tools/hbpdump.py file.hbp [--strict] [--json] [--rows] [--summary]`
 - `python3 -I -m unittest discover tests/tools -v`
-- Gap captures for §7 (Phase 2): `sz-*`/`szp-*` (plain, each gap size),
+- Gap captures for §7: `sz-*`/`szp-*` (plain, each gap size),
   `szg-*`/`szgp-*` (Glossy bordered), `bl-*`/`blp-*` (borderless, Plain and
   Glossy), `square-{0,1,2}in-*`, `edge-hq-a4`, `hq-mono`, `tall-hq`,
   `szs-photol`. `edge-marks`/`square-*`/`k100` cases ink the bottom band;
@@ -501,7 +502,7 @@ emitted pass that covers it, i.e. the one with `0 ≤ y − p ≤ 202·80` and
 - **Duplex2** (`2S 02`): `D 00` on every pass.
 - **Plain mono (`I 0x40`)**, **HQ** (both border modes), and
   **bidirectional off** (header `D FF`): no per-pass `D`.
-- Phase 2 rule: `D 00` for K-only passes, `D FF` for any pass with C, M or
+- `libbrj`'s rule: `D 00` for K-only passes, `D FF` for any pass with C, M or
   Y ink. This only affects head direction, not content.
 
 ### 7.5 HQ mono
@@ -509,7 +510,7 @@ emitted pass that covers it, i.e. the one with `0 ≤ y − p ≤ 202·80` and
 `corm=Mono` on Glossy (`hq-mono`) produces the same stream as HQ colour:
 `I 0x31`, `R 03 06`, `US 00 01 00 53`, four planes, and the grey ramp is
 composite C+M+Y with an empty K plane (5004 inked rows each in C, M and Y,
-0 in K). It is not a mono mode. Phase 2 sends HQ mono jobs as HQ colour
+0 in K). It is not a mono mode. `libbrj` sends HQ mono jobs as HQ colour
 with equal C, M and Y.
 
 ### 7.6 Ink limits per media
@@ -541,8 +542,8 @@ the limit depends only on the media.
   never reaches it.
 - `libbrj` scales each plane by its limit, then scales all planes down
   together if their sum passes the cap (`brj_media_type_t.ink_max`,
-  `ink_total`). Tone curves under the limit are Phase 6.
-- **Phase 6 stationery calibration.** The measured RGB patches of
+  `ink_total`).
+- **Stationery calibration.** The measured RGB patches of
   `calibration-patches` give slightly different solid levels from the
   `cmyk-patches` squares: RGB magenta reaches M 0.595, above the 0.572
   media limit, while RGB cyan is 0.554 and RGB yellow 0.586. The
@@ -554,8 +555,8 @@ the limit depends only on the media.
     `calibration-precomp` and `calibration-dark-precomp` pages through
     Brother's filter, and `tools/rig/print/measure.py` sampled the patch
     interiors. The committed numeric tables are
-    `docs/calibration/phase6-stationery.json` (119 patches) and
-    `phase6-stationery-dark.json` (72). The capture and reference HBP stay
+    `docs/calibration/stationery.json` (119 patches) and
+    `stationery-dark.json` (72). The capture and reference HBP stay
     private/gitignored.
   - **Fit.** Trilinear interpolation in HSV uses 11 neutral steps plus
     6 hues × 6 saturations × 5 values. Values below saturation 0.05 blend
@@ -568,7 +569,7 @@ the limit depends only on the media.
   - **Scope.** Measurements cover plain colour on `stationery` at normal
     quality. Other plain-colour settings use the same conversion with
     their media ink limits and quality scaling. HQ composite colour and
-    plain mono keep the Phase 2 path.
+    plain mono keep the uncalibrated conversion.
   - **Result.** Against Brother's uncapped reference, the contrast-compensated
     fit has RMS errors of 0.58/0.92/0.71/0.67 counts for C/M/Y/K. The
     maximum is 6.04 at the magenta patch limited by the ink cap, and 3.44
@@ -576,6 +577,6 @@ the limit depends only on the media.
     that native remains slightly less vivid than the printer path. The
     default stays `printer` until the remaining media checks close.
 
-Phase 2 v1 had no limits and filled solids at 0.94–1.0 on every media. The
+The first version had no limits and filled solids at 0.94–1.0 on every media. The
 first live page (plain A4 `cmyk-patches`) cockled under the cyan patch and
 the head dragged a smear from it across the gap into the magenta patch.

@@ -9,7 +9,8 @@ Linux, without Brother's drivers.
   `localhost:8631`. Jobs go to the printer's own renderer by default, or
   through Brother's native raster format, which adds 600 dpi, draft and
   high quality, all seven Brother media types, borderless, duplex and
-  ink-save.
+  ink-save. Print dialogs show the standard options; the
+  [user guide](docs/usage.md#what-print-dialogs-show) explains the rest.
 - **A scanner** for Simple Scan and other SANE apps, through sane-airscan,
   plus `brj scan` on the command line. Both the glass and the document
   feeder work.

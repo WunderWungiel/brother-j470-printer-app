@@ -4,7 +4,7 @@
 #   capture-matrix.sh            # all flatbed cases
 #   capture-matrix.sh adf        # ADF: owner loads 3 pages first
 #   capture-matrix.sh adf-empty  # ADF with nothing loaded (error case)
-# Phase 3 gap sets (owner action in brackets):
+# Gap sets (owner action in brackets):
 #   res            more native resolutions, sub-area   [page on glass]
 #   errdif         Gray[Error Diffusion], sub-area      [page on glass]
 #   adf-rle        grey + line-art ADF batches          [2 pages in feeder before EACH case]

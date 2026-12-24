@@ -525,7 +525,7 @@ TEST(hbp_open_socket_leaves_submission_unconfirmed) {
   listener_start(&l, 0);
   atomic_store(&l.stall, true);
   brj_hbp_cfg_t c = cfg_for(spool, l.port);
-  c.io_timeout_ms = 250;
+  c.close_timeout_ms = 250;
   brj_hbp_settings_t s = settings(NULL);
   brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
   ASSERT_TRUE(j);
@@ -541,6 +541,34 @@ TEST(hbp_open_socket_leaves_submission_unconfirmed) {
   ASSERT_TRUE(strstr(err, "check the printout") != NULL);
   ASSERT_EQ_INT(atomic_load(&l.connections), 1);
   ASSERT_EQ_INT(remaining, 0);
+}
+
+// A device still printing its buffer keeps the connection open longer than
+// any stall while sending; that is a finished job, not an uncertain one.
+TEST(hbp_waits_for_a_device_that_closes_late) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  listener_t l;
+  listener_start(&l, 0);
+  atomic_store(&l.stall, true);
+  brj_hbp_cfg_t c = cfg_for(spool, l.port);
+  c.io_timeout_ms = 100;
+  c.close_timeout_ms = 10000;
+  brj_hbp_settings_t s = settings(NULL);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  ASSERT_TRUE(j);
+  ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
+  unstall_t u = {&l, 600};
+  pthread_t th;
+  ASSERT_EQ_INT(pthread_create(&th, NULL, unstall_main, &u), 0);
+  char err[256] = "";
+  bool ok = brj_hbp_finish(j, err, sizeof err);
+  pthread_join(th, NULL);
+  listener_stop(&l);
+  free(l.d);
+  rm_dir(spool);
+  ASSERT_TRUE(ok);
+  ASSERT_EQ_STR(err, "");
 }
 
 TEST(hbp_no_retry_after_partial_send) {

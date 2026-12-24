@@ -64,8 +64,8 @@ brscan4's SANE mode names map to `M` as follows:
 - "Gray[Error Diffusion]" → `ERRDIF` (verified, fb-errdif-300-sub). It
   is sent with `C=RLENGTH` and no `J`. The rows are 1-bit, `ceil(width/8)`
   bytes, PackBits-coded like Line-art, 1 = black. The device dithers:
-  the decoded rows are byte-identical to brscan4's PBM. Phase 3 does not
-  offer this mode; it is recorded only.
+  the decoded rows are byte-identical to brscan4's PBM. `brj scan`
+  does not offer this mode; it is recorded only.
 
 ## 3. Replies (device → client)
 
@@ -144,7 +144,7 @@ back exactly the `A` extent (`test_resolution_leases`).
 
 - **100, 150, 200, 300, 400, 600**: native in every mode (verified at 300
   for Colour, Grey and Line-art; at 150, 200 and 400 for Colour; 100 and 600
-  from the Phase 2 matrix in all three modes).
+  from the first capture matrix in all three modes).
 - **1200**: native for Colour and Line-art only. Grey at 1200 is 600×1200
   (§3 lease).
 - Never above 1200: those are host-side interpolation in brscan4.
@@ -341,8 +341,8 @@ last about 30 s after that.
 | `D ADF` reply | `0x80` | ADF holds paper (observed) |
 | scanimage | "Document feeder out of documents" | local brscan4 status after the last ADF page; nothing on the wire |
 
-The live run (§6) saw no status byte beyond these, and neither did Phase 4's eSCL
-acceptance run (`docs/acceptance/escl.md`, 2026-12-06) or Phase 6's recovery
+The live run (§6) saw no status byte beyond these, and neither did the eSCL
+acceptance run (`docs/acceptance/escl.md`, 2026-12-06) or the recovery
 checks (2026-12-07). Not yet observed: a cover opened mid-scan, a paper jam and
 a non-zero lease status; capture them with
 `tools/rig/scan/capture.sh <case> …`.

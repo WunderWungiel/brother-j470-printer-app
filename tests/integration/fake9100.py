@@ -38,9 +38,9 @@ def main(argv):
                 if not buf:
                     break
                 f.write(buf)
+                size += len(buf)
             if close_delay:
                 time.sleep(close_delay)
-                size += len(buf)
         os.rename(tmp, os.path.join(outdir, f"job-{n}.hbp"))
         print(f"job-{n}.hbp: {size} bytes", flush=True)
 

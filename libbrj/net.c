@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #define _POSIX_C_SOURCE 200809L
 #include "net.h"
+#include "util.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -36,16 +37,10 @@ typedef struct {
 
 static atomic_int raw_attempts;
 
-static long long now_ms(void) {
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 // Waits for events on fd until deadline_ms. 1 ready, 0 timeout, -1 error.
 static int wait_fd(int fd, short events, long long deadline_ms) {
   for (;;) {
-    long long left = deadline_ms - now_ms();
+    long long left = deadline_ms - brj_now_ms();
     if (left < 0)
       left = 0;
     struct pollfd p = {fd, events, 0};
@@ -61,7 +56,7 @@ static int wait_fd(int fd, short events, long long deadline_ms) {
 static int raw_stop_locked(const connect_attempt_t *a) {
   if (a->abandoned)
     return ECANCELED;
-  if (a->deadline_ms && now_ms() >= a->deadline_ms)
+  if (a->deadline_ms && brj_now_ms() >= a->deadline_ms)
     return ETIMEDOUT;
   return 0;
 }
@@ -76,7 +71,7 @@ static int raw_stop(connect_attempt_t *a) {
 }
 
 static int wait_connect(int fd, int timeout_ms, connect_attempt_t *a) {
-  long long deadline = a && a->deadline_ms ? a->deadline_ms : now_ms() + timeout_ms;
+  long long deadline = a && a->deadline_ms ? a->deadline_ms : brj_now_ms() + timeout_ms;
   if (!a)
     return wait_fd(fd, POLLOUT, deadline);
   for (;;) {
@@ -85,7 +80,7 @@ static int wait_connect(int fd, int timeout_ms, connect_attempt_t *a) {
       errno = error;
       return -1;
     }
-    long long until = now_ms() + CONNECT_SLICE_MS;
+    long long until = brj_now_ms() + CONNECT_SLICE_MS;
     int r = wait_fd(fd, POLLOUT, until < deadline ? until : deadline);
     if (r != 0 || until >= deadline)
       return r;
@@ -264,7 +259,7 @@ static connection_t connect_cancelable(const char *host, int port, int timeout_m
                                          void *ctx) {
   if (!host || (!ipp && (port <= 0 || port > 65535)))
     return (connection_t){.fd = -1, .error = EINVAL};
-  long long deadline = !ipp && timeout_ms > 0 ? now_ms() + timeout_ms : 0;
+  long long deadline = !ipp && timeout_ms > 0 ? brj_now_ms() + timeout_ms : 0;
   if (ipp && !canceled)
     return connect_ipp(host, port, timeout_ms);
   if (canceled && canceled(ctx))
@@ -291,7 +286,7 @@ static connection_t connect_cancelable(const char *host, int port, int timeout_m
   while (!a->done) {
     if (canceled && canceled(ctx))
       c.error = ECANCELED;
-    else if (deadline && now_ms() >= deadline)
+    else if (deadline && brj_now_ms() >= deadline)
       c.error = ETIMEDOUT;
     if (c.error) {
       a->abandoned = true;
@@ -301,7 +296,7 @@ static connection_t connect_cancelable(const char *host, int port, int timeout_m
 
     long long until = deadline;
     if (canceled) {
-      long long next_check = now_ms() + (ipp ? WAIT_SLICE_MS : CONNECT_SLICE_MS);
+      long long next_check = brj_now_ms() + (ipp ? WAIT_SLICE_MS : CONNECT_SLICE_MS);
       if (!until || next_check < until)
         until = next_check;
     }
@@ -339,20 +334,20 @@ http_t *brj_net_connect_ipp(const char *host, int port, int timeout_ms,
 bool brj_net_write_all(int fd, const void *buf, size_t len, int timeout_ms,
                        bool (*canceled)(void *ctx), void *ctx) {
   const unsigned char *p = buf;
-  long long deadline = now_ms() + timeout_ms;
+  long long deadline = brj_now_ms() + timeout_ms;
   while (len > 0) {
     ssize_t n = send(fd, p, len, MSG_NOSIGNAL);
     if (n > 0) {
       p += n;
       len -= (size_t)n;
-      deadline = now_ms() + timeout_ms; // the limit is on a stall, not the job
+      deadline = brj_now_ms() + timeout_ms; // the limit is on a stall, not the job
       continue;
     }
     if (n < 0 && errno == EINTR)
       continue;
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
       // Wait in short slices so a cancel is seen while the device is stalled.
-      long long now = now_ms();
+      long long now = brj_now_ms();
       if (now >= deadline) {
         errno = ETIMEDOUT;
         return false;
@@ -377,7 +372,7 @@ bool brj_net_write_all(int fd, const void *buf, size_t len, int timeout_ms,
 
 ssize_t brj_net_read_some(int fd, void *buf, size_t cap, int timeout_ms,
                           bool (*canceled)(void *ctx), void *ctx) {
-  long long deadline = now_ms() + timeout_ms;
+  long long deadline = brj_now_ms() + timeout_ms;
   for (;;) {
     ssize_t n = recv(fd, buf, cap, MSG_DONTWAIT);
     if (n >= 0)
@@ -390,7 +385,7 @@ ssize_t brj_net_read_some(int fd, void *buf, size_t cap, int timeout_ms,
       errno = ECANCELED;
       return -1;
     }
-    long long now = now_ms();
+    long long now = brj_now_ms();
     if (now >= deadline) {
       errno = ETIMEDOUT;
       return -1;

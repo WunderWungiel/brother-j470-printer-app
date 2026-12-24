@@ -111,7 +111,7 @@ class TestRequests(unittest.TestCase):
 @unittest.skipUnless(HAVE_CAPS, "fixtures/private/scan absent (run tools/rig/scan/capture-matrix.sh)")
 class TestFlatbed(unittest.TestCase):
     def test_have_full_matrix(self):
-        # 18 from the Phase 2 matrix, 6 from the `res` set
+        # 18 from the first capture matrix, 6 from the `res` set
         self.assertEqual(len(flatbed_cases()), 24)
 
     def test_reconstruct_matches_scanimage(self):

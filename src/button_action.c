@@ -2,6 +2,8 @@
 #define _GNU_SOURCE
 #include "button_action.h"
 
+#include "util.h"
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -17,19 +19,6 @@
 
 #define STEM_SIZE (sizeof(((brj_buttons_conf_t *)0)->folder) + 64)
 #define STAGING_DIR ".brother-j470-staging"
-
-static bool make_dirs(char *path) {
-  for (char *p = path + 1; *p; p++) {
-    if (*p != '/')
-      continue;
-    *p = '\0';
-    int rc = mkdir(path, 0700);
-    *p = '/';
-    if (rc && errno != EEXIST)
-      return false;
-  }
-  return !mkdir(path, 0700) || errno == EEXIST;
-}
 
 static bool page_name_matches(const char *name, const char *base, const char *ext) {
   size_t base_len = strlen(base), ext_len = strlen(ext);
@@ -305,7 +294,7 @@ brj_scan_result_t brj_button_run(const brj_buttons_cfg_t *c, const brj_buttons_c
     return BRJ_SCAN_ERR_SINK;
   }
   memcpy(folder, conf->folder, folder_len + 1);
-  if (!make_dirs(folder)) {
+  if (!brj_make_dirs(folder)) {
     snprintf(err, errlen, "%s: %s", folder, strerror(errno));
     return BRJ_SCAN_ERR_SINK;
   }

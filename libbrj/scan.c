@@ -5,13 +5,13 @@
 // empty feeder when the feeder was asked.
 #define _POSIX_C_SOURCE 200809L
 #include "scan.h"
+#include "util.h"
 
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
 
 #include "net.h"
@@ -60,12 +60,6 @@ typedef struct {
   char *err;
   size_t errlen;
 } conn_t;
-
-static long long now_ms(void) {
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 static brj_scan_result_t fail(conn_t *c, brj_scan_result_t r, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));
@@ -132,12 +126,12 @@ static brj_scan_result_t open_conn(conn_t *c, const char *host) {
     return fail(c, result, "cannot connect to %s port %d: %s", host, c->o->port,
                 strerror(error));
   }
-  long long deadline = now_ms() + c->o->reply_timeout_ms;
+  long long deadline = brj_now_ms() + c->o->reply_timeout_ms;
   uint8_t *lf;
   while (!(lf = memchr(c->buf, '\n', c->len))) {
     if (c->len >= GREETING_MAX)
       return fail(c, BRJ_SCAN_ERR_PROTOCOL, "greeting longer than %d bytes", GREETING_MAX);
-    brj_scan_result_t r = fill(c, (int)(deadline - now_ms()), "greeting");
+    brj_scan_result_t r = fill(c, (int)(deadline - brj_now_ms()), "greeting");
     if (r != BRJ_SCAN_OK)
       return r;
   }
@@ -175,12 +169,12 @@ static void cancel_scan(conn_t *c) {
   static const uint8_t esc_r[] = {0x1b, 'R'};
   if (!brj_net_write_all(c->fd, esc_r, sizeof esc_r, CANCEL_DRAIN_MS, NULL, NULL))
     return;
-  long long deadline = now_ms() + CANCEL_DRAIN_MS;
+  long long deadline = brj_now_ms() + CANCEL_DRAIN_MS;
   for (;;) {
     brj_scan_chunk_t ch;
     brj_scan_next_chunk(c->buf, c->len, &ch);
     if (ch.kind == BRJ_CHUNK_NEED_MORE) {
-      long long left = deadline - now_ms();
+      long long left = deadline - brj_now_ms();
       if (left <= 0 || c->len == BUF_CAP)
         return;
       ssize_t n = brj_net_read_some(c->fd, c->buf + c->len, BUF_CAP - c->len, (int)left,
@@ -301,10 +295,10 @@ static brj_scan_result_t open_lease(conn_t *c, const char *host, int dpi,
   size_t n = brj_scan_req_lease(req, sizeof req, dpi, mode);
   if ((r = send_req(c, req, n, "lease")) != BRJ_SCAN_OK)
     return r;
-  long long deadline = now_ms() + c->o->reply_timeout_ms;
+  long long deadline = brj_now_ms() + c->o->reply_timeout_ms;
   int l;
   while ((l = brj_scan_parse_lease(c->buf, c->len, lease)) == 0)
-    if ((r = fill(c, (int)(deadline - now_ms()), "lease")) != BRJ_SCAN_OK)
+    if ((r = fill(c, (int)(deadline - brj_now_ms()), "lease")) != BRJ_SCAN_OK)
       return r;
   if (l < 0)
     return fail(c, BRJ_SCAN_ERR_PROTOCOL, "malformed lease reply");
@@ -327,10 +321,10 @@ static brj_scan_result_t session(conn_t *c, const brj_model_t *m, const char *ho
     return r;
   if ((r = send_req(c, req, brj_scan_req_query(req, sizeof req), "query")) != BRJ_SCAN_OK)
     return r;
-  long long deadline = now_ms() + c->o->reply_timeout_ms;
+  long long deadline = brj_now_ms() + c->o->reply_timeout_ms;
   int q;
   while ((q = brj_scan_parse_query_reply(c->buf, c->len)) == 0)
-    if ((r = fill(c, (int)(deadline - now_ms()), "query")) != BRJ_SCAN_OK)
+    if ((r = fill(c, (int)(deadline - brj_now_ms()), "query")) != BRJ_SCAN_OK)
       return r;
   if (q < 0)
     return fail(c, BRJ_SCAN_ERR_PROTOCOL, "unexpected query reply 0x%02x", c->buf[0]);
@@ -372,9 +366,9 @@ static brj_scan_result_t session(conn_t *c, const brj_model_t *m, const char *ho
     if ((r = send_req(c, req, brj_scan_req_adf_probe(req, sizeof req), "feeder probe")) !=
         BRJ_SCAN_OK)
       return r;
-    deadline = now_ms() + c->o->reply_timeout_ms;
+    deadline = brj_now_ms() + c->o->reply_timeout_ms;
     while (c->len < 1)
-      if ((r = fill(c, (int)(deadline - now_ms()), "feeder probe")) != BRJ_SCAN_OK)
+      if ((r = fill(c, (int)(deadline - brj_now_ms()), "feeder probe")) != BRJ_SCAN_OK)
         return r;
     uint8_t d = c->buf[0];
     consume(c, 1);

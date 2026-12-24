@@ -8,6 +8,7 @@
 #include "halftone.h"
 #include "hbp_writer.h"
 #include "net.h"
+#include "util.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -16,17 +17,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
 #include <poll.h>
-#include <time.h>
 #include <unistd.h>
 
 #define CHUNK 65536
-#define DRAIN_MAX_MS 10000 // how long finish waits for the device to close
 
 struct brj_hbp_job_s {
   char *host;
   int port, max_attempts, retry_delay_ms, connect_timeout_ms, io_timeout_ms;
+  int close_timeout_ms;
   bool (*canceled)(void *ctx);
   void *cancel_ctx;
   brj_hbp_settings_t s; // the writer points here
@@ -62,32 +61,6 @@ static void set_err(brj_hbp_job_t *j, const char *fmt, ...) {
   va_start(ap, fmt);
   vsnprintf(j->err, sizeof j->err, fmt, ap);
   va_end(ap);
-}
-
-static bool make_dirs(const char *dir) {
-  char path[PATH_MAX];
-  if (snprintf(path, sizeof path, "%s", dir) >= (int)sizeof path)
-    return false;
-  for (char *s = path + 1; *s; s++) {
-    if (*s != '/')
-      continue;
-    *s = '\0';
-    if (mkdir(path, 0700) != 0 && errno != EEXIST)
-      return false;
-    *s = '/';
-  }
-  if (mkdir(path, 0700) != 0 && errno != EEXIST)
-    return false;
-  struct stat st;
-  return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
-}
-
-static void sleep_ms(int ms) {
-  if (ms <= 0)
-    return;
-  struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
-  while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
-    ;
 }
 
 static void page_free(brj_hbp_job_t *j) {
@@ -143,12 +116,14 @@ brj_hbp_job_t *brj_hbp_begin(const brj_hbp_cfg_t *cfg,
   j->connect_timeout_ms =
       cfg->connect_timeout_ms > 0 ? cfg->connect_timeout_ms : 60000;
   j->io_timeout_ms = cfg->io_timeout_ms > 0 ? cfg->io_timeout_ms : 60000;
+  j->close_timeout_ms =
+      cfg->close_timeout_ms > 0 ? cfg->close_timeout_ms : 120000;
   j->canceled = cfg->canceled;
   j->cancel_ctx = cfg->cancel_ctx;
   j->s = *s;
   j->copies = copies > 0 ? copies : 1;
 
-  if (!j->host || !make_dirs(cfg->spool_dir) ||
+  if (!j->host || !brj_make_dirs(cfg->spool_dir) ||
       snprintf(j->spool_path, sizeof j->spool_path, "%s/brj-job-XXXXXX",
                cfg->spool_dir) >= (int)sizeof j->spool_path) {
     j->spool_path[0] = '\0';
@@ -386,17 +361,6 @@ static bool is_canceled(const brj_hbp_job_t *j) {
   return j->canceled && j->canceled(j->cancel_ctx);
 }
 
-// Retry waits must not outlive a cancel. Sleeps in short slices and reports
-// whether the job was canceled meanwhile.
-static bool sleep_cancelable(const brj_hbp_job_t *j, int ms) {
-  for (int left = ms; left > 0; left -= 50) {
-    if (is_canceled(j))
-      return true;
-    sleep_ms(left < 50 ? left : 50);
-  }
-  return is_canceled(j);
-}
-
 static bool sink_canceled(void *ctx) { return ctx && is_canceled(ctx); }
 
 typedef enum {
@@ -409,27 +373,21 @@ static send_result_t write_failed(const sink_t *k) {
   return k->err == ECANCELED ? SEND_CANCELED : SEND_LOST;
 }
 
-static long long mono_ms(void) {
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 // After everything is written, wait for a clean close from the device.
 static bool drain(sink_t *k) {
   if (shutdown(k->fd, SHUT_WR) != 0) {
     k->err = errno;
     return false;
   }
-  int max = k->timeout_ms < DRAIN_MAX_MS ? k->timeout_ms : DRAIN_MAX_MS;
-  long long deadline = mono_ms() + max; // a chatty device can't hold us here
+  // A fixed deadline: a chatty device can't hold us here.
+  int64_t deadline = brj_now_ms() + k->job->close_timeout_ms;
   uint8_t buf[512];
   for (;;) {
-    if (k->job && is_canceled(k->job)) {
+    if (is_canceled(k->job)) {
       k->err = ECANCELED;
       return false;
     }
-    long long left = deadline - mono_ms();
+    int64_t left = deadline - brj_now_ms();
     if (left <= 0) {
       k->err = ETIMEDOUT;
       return false;
@@ -582,7 +540,7 @@ bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
       snprintf(err, sizeof err, "cannot connect to %s:%d: %s", j->host,
                j->port, strerror(errno));
       if (attempt < j->max_attempts) {
-        if (sleep_cancelable(j, j->retry_delay_ms)) {
+        if (brj_sleep_cancelable(j->retry_delay_ms, j->canceled, j->cancel_ctx)) {
           ok = true;
           break;
         }

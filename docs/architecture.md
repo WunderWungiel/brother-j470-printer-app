@@ -30,7 +30,7 @@ started.
 |---|---|---|
 | `brother-j470` | `src/main.c` → `papplMainloop` | The service (`server` sub-command). Other PAPPL sub-commands talk to a running service over PAPPL's Unix socket; for those, `brj_cli_system_cb` creates a metadata-only system that touches no spool or state. |
 | `brj` | `src/brj.c` | Development and scripting CLI over `libbrj`: `hbp` (PWG → HBP file), `send` (file to port 9100), `status`, `scan`. It is a separate process and does not take the service's device lock. |
-| `libbrj` | `libbrj/` | Everything Brother-specific: model tables (`model`), status query (`status`), pass-through (`passthru`), HBP settings, writer, compression, colour and halftone (`hbp_*`, `color`, `halftone`), TCP helpers (`net`), scan protocol, page assembly and output (`scan_*`), eSCL XML (`escl_xml`) and button registration (`skey`). Unit-tested without PAPPL. |
+| `libbrj` | `libbrj/` | Everything Brother-specific: model tables (`model`), status query (`status`), pass-through (`passthru`), HBP settings, writer, compression, colour and halftone (`hbp_*`, `color`, `halftone`), TCP helpers (`net`), clock, sleep and directory helpers (`util`), scan protocol, page assembly and output (`scan_*`), eSCL XML (`escl_xml`) and button registration (`skey`). Unit-tested without PAPPL. |
 
 Inside the service:
 
@@ -60,6 +60,20 @@ the raster callbacks in `src/driver.c`, which pick a path per job from
   `halftone` diffuses, and `hbp_writer` schedules passes and writes the
   HBP stream into a spool file, sent to `<host>:9100` when the job ends.
 
+**Vendor options and CUPS.** CUPS's `ipp` backend forwards standard job
+attributes only, so `brother-rendering` and `brother-ink-save` never arrive
+from a print dialog. These carriers were tried and do not work:
+`cupsMandatory` in a PPD makes CUPS refuse every job that lacks the
+option, raster header fields are overwritten by the filters, and PAPPL
+rejects `finishings` values it does not know. The supported way is a second
+printer in the service with its own saved defaults
+([user guide](usage.md#a-second-queue-for-the-other-way)). All printers
+share the device lock; scanning and buttons follow the default printer.
+
+**Status timer.** PAPPL 1.4.13 stops listening after each wake-up of its
+main loop until the next one, so a new connection can wait for the next
+timer. `BRJ_STATUS_TICK` is 1 second to keep that wait short.
+
 A job falls back to pass-through when its raster is not 8-bit sRGB or grey
 at 300 or 600 dpi or its size has no native layout. Every change from what
 was asked (fallback, resolution reduction, media mapping, ignored option,
@@ -71,7 +85,7 @@ custom scheme whose open and write do nothing: `libbrj` submits by itself,
 and the raw port is derived from the same host. A `socket://` URI would
 have held a 9100 connection open for every pass-through job. State saved
 by the earliest service (pass-through only) loads unchanged;
-`tests/data/phase1-state.conf` and the service smoke test keep that true.
+`tests/data/passthru-only-state.conf` and the service smoke test keep that true.
 
 ## Scanning
 
@@ -166,8 +180,9 @@ exit path, and tell the user when the outcome is uncertain.
   resent.
 - **Uncertain delivery.** A connection lost during submission, an IPP
   request with no reply (30-second stall limit), or a raw connection still
-  open 10 seconds after the last byte ends the job with an uncertain-
-  delivery message. A native cancel during transfer warns of possible
+  open 2 minutes after the last byte ends the job with an uncertain-
+  delivery message. (The device closes only when it has taken the whole
+  job, which took it more than 10 seconds for a two-page job.) A native cancel during transfer warns of possible
   partial output. A clean native handoff still says "Check the device for
   physical completion": the raw port gives no completion signal.
 - **Paper out** during a native send: the write waits up to 30 minutes
@@ -220,7 +235,7 @@ Optional tools; without them the listed checks are skipped:
 Committed test data is our own: `tests/data/j470dw-printer-attrs.txt` (the
 device's Get-Printer-Attributes reply with the name anonymised; the
 model tables in `libbrj/model.c` cite it) and
-`tests/data/phase1-state.conf` (state from the first pass-through
+`tests/data/passthru-only-state.conf` (state from the first pass-through
 release, a live migration input).
 
 Brother output stays out of the repository, under the gitignored
@@ -242,8 +257,8 @@ skipped. To regenerate it (development only; nothing here is installed):
    `fixtures/private/scan/` and `fixtures/private/skey/`.
 
 **Colour calibration.** `libbrj/color_calibration.h` is generated, never
-edited. Its inputs are `docs/calibration/phase6-stationery.json` and
-`phase6-stationery-dark.json`, measured from Brother's filter output with
+edited. Its inputs are `docs/calibration/stationery.json` and
+`stationery-dark.json`, measured from Brother's filter output with
 `tools/rig/print/measure.py`
 ([method and results](acceptance/recovery-and-calibration.md#native-colour-calibration-2026-12-06)).
 The table covers native plain colour; it was measured on `stationery` at

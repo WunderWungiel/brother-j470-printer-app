@@ -105,7 +105,7 @@ start_service() {
   PORT=$(free_port)
   TMPDIR="$TMP" SNAP_COMMON="$TMP" \
     BRJ_DEVICE_HOST=127.0.0.1 BRJ_DEVICE_IPP_PORT=$FAKE_PORT BRJ_DEVICE_RAW_PORT=$RAW_PORT \
-    BRJ_DEVICE_SCAN_PORT=$SCAN_PORT BRJ_ESCL_PORT=$ESCL_PORT BRJ_ESCL="${3:-on}" BRJ_BUTTONS=off \
+    BRJ_DEVICE_RAW_CLOSE_TIMEOUT_MS=10000 BRJ_DEVICE_SCAN_PORT=$SCAN_PORT BRJ_ESCL_PORT=$ESCL_PORT BRJ_ESCL="${3:-on}" BRJ_BUTTONS=off \
     BRJ_LISTEN_PORT=$PORT BRJ_STATE_DIR="$1" BRJ_SPOOL_DIR="$2" \
     "$SERVICE" server -o log-level=debug -o log-file="$TMP/service.log" &
   SVC_PID=$!
@@ -152,7 +152,7 @@ expect_start_failure "$OTHER_PORT" "$OWNED" "spool directory '$OWNED' is already
 ln -s "$OWNED" "$TMP/root-alias"
 expect_start_failure "$OTHER_PORT" "$TMP/root-alias/." "is already owned"
 touch "$TMP/invalid-spool"
-expect_start_failure "$OTHER_PORT" "$TMP/invalid-spool" "cannot open spool directory '$TMP/invalid-spool'"
+expect_start_failure "$OTHER_PORT" "$TMP/invalid-spool" "cannot create spool directory '$TMP/invalid-spool'"
 
 mkdir -p "$TMP/aliased-spool/passthru"
 touch "$TMP/aliased-spool/passthru/brj-job-before-alias"
@@ -435,22 +435,46 @@ grep -q 'media-type=stationery-inkjet' <<<"$FORWARDED" &&
 (($(num_raw) == 2)) || fail "the substituted pass-through job reached the fake 9100"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the substituted pass-through job"
 
-# 6b. A state.conf written by the Phase 1 service works unchanged: it keeps
-# Phase 1's pass-through (the default), and switches to native on request.
+# 6a. A second printer keeps its own saved defaults: CUPS forwards no vendor
+# options, so this is how a print dialog reaches native and ink-save.
+cli() { TMPDIR="$TMP" SNAP_COMMON="$TMP" timeout 15 "$SERVICE" "$@"; }
+cli add -d Second -m brother_mfcj470dw -v "brj-ipp://127.0.0.1:$FAKE_PORT/ipp/print" ||
+  fail "could not add a second printer"
+cli modify -d Second -o brother-rendering=native -o brother-ink-save=on ||
+  fail "could not set the second printer's defaults"
+VATTRS=$(ipptool -tv "$URI/Second" "$TMP/vendor.test")
+grep -q 'brother-ink-save-default (keyword) = on$' <<<"$VATTRS" &&
+  grep -q 'brother-rendering-default (keyword) = native$' <<<"$VATTRS" ||
+  fail "the second printer's defaults were not set: $VATTRS"
+VATTRS=$(ipptool -tv "$URI" "$TMP/vendor.test")
+grep -q 'brother-rendering-default (keyword) = printer$' <<<"$VATTRS" ||
+  fail "the second printer changed the first one's defaults: $VATTRS"
+OUTPUTS=$(num_output)
+ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI/Second" print-job.test ||
+  fail "Print-Job to the second printer failed"
+wait_for 20 has_raw 3 || fail "the second printer did not print natively within 20 s"
+(($(num_output) == OUTPUTS)) || fail "the second printer's job reached the IPP fake"
+SECOND=$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)
+check_hbp "$SECOND" 1
+rm "$SECOND"
+wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the second printer's job"
+
+# 6b. A state.conf written by the earliest, pass-through-only service works
+# unchanged: it keeps pass-through (the default), and switches to native on request.
 stop_service
 mkdir -p "$TMP/state1" "$TMP/spool1"
 sed -e "s/@HOST@/127.0.0.1/" -e "s/@PORT@/$FAKE_PORT/" \
-  "$ROOT/tests/data/phase1-state.conf" >"$TMP/state1/state.conf"
+  "$ROOT/tests/data/passthru-only-state.conf" >"$TMP/state1/state.conf"
 start_service "$TMP/state1" "$TMP/spool1"
 ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
-  fail "Print-Job to the Phase 1 upgraded service failed"
-wait_for 20 has_outputs 5 || fail "upgraded Phase 1 install did not pass through within 20 s"
+  fail "Print-Job to the upgraded service failed"
+wait_for 20 has_outputs 5 || fail "upgraded install did not pass through within 20 s"
 (($(num_raw) == 2)) || fail "the upgraded install's default job reached the fake 9100"
 wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the upgraded install's job"
 set_rendering native
 ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
-  fail "native Print-Job to the Phase 1 upgraded service failed"
-wait_for 20 has_raw 3 || fail "upgraded Phase 1 install did not print natively within 20 s"
+  fail "native Print-Job to the upgraded service failed"
+wait_for 20 has_raw 3 || fail "upgraded install did not print natively within 20 s"
 check_hbp "$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)" 1
 (($(num_output) == 5)) || fail "the upgraded install's native job reached the IPP fake"
 wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the upgraded install's native job"
@@ -506,7 +530,7 @@ XML
   wait "$DOCUMENT_PID" || fail "NextDocument failed"
   DOCUMENT_PID=
   wait_for 20 has_raw 4 || fail "native print did not resume after the scan"
-  OUTPUT="$TMP/raw-out/job-5.hbp" # One readiness probe, then four real jobs.
+  OUTPUT="$TMP/raw-out/job-6.hbp" # One readiness probe, then five real jobs.
   [[ -s $TMP/scan.png && -e $TMP/scan-last-row ]] ||
     fail "the fake did not finish sending the scan"
   # Check both completions against the fake's last row. The HTTP client

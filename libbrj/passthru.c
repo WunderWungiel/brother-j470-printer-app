@@ -3,6 +3,7 @@
 #include "passthru.h"
 #include "net.h"
 #include "raster_util.h"
+#include "util.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -12,7 +13,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
 
 #define BRJ_CONNECT_TIMEOUT_MS 30000
@@ -58,25 +58,6 @@ static void set_err(brj_passthru_t *p, const char *fmt, ...) {
 
 static char *dup_or_null(const char *s) { return s ? strdup(s) : NULL; }
 
-// mkdir -p with mode 0700 for any component it creates.
-static bool make_dirs(const char *dir) {
-  char path[PATH_MAX];
-  if (snprintf(path, sizeof(path), "%s", dir) >= (int)sizeof(path))
-    return false;
-  for (char *s = path + 1; *s; s++) {
-    if (*s != '/')
-      continue;
-    *s = '\0';
-    if (mkdir(path, 0700) != 0 && errno != EEXIST)
-      return false;
-    *s = '/';
-  }
-  if (mkdir(path, 0700) != 0 && errno != EEXIST)
-    return false;
-  struct stat st;
-  return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
-}
-
 static ssize_t spool_write(void *ctx, unsigned char *data, size_t len) {
   brj_passthru_t *p = ctx;
   size_t done = 0;
@@ -91,27 +72,13 @@ static ssize_t spool_write(void *ctx, unsigned char *data, size_t len) {
   return (ssize_t)len;
 }
 
-static void sleep_ms(int ms) {
-  if (ms <= 0)
-    return;
-  struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
-  while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
-    ;
-}
-
 static bool is_canceled(const brj_passthru_t *p) {
   return p->canceled && p->canceled(p->cancel_ctx);
 }
 
-static long long mono_ms(void) {
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 typedef struct {
   brj_passthru_t *job;
-  long long deadline;
+  int64_t deadline;
   int error;
 } io_wait_t;
 
@@ -120,19 +87,9 @@ static int continue_io(http_t *http, void *ctx) {
   io_wait_t *wait = ctx;
   if (is_canceled(wait->job))
     wait->error = ECANCELED;
-  else if (mono_ms() >= wait->deadline)
+  else if (brj_now_ms() >= wait->deadline)
     wait->error = ETIMEDOUT;
   return wait->error == 0;
-}
-
-// Retry waits must not outlive a cancel; slice the sleep and check.
-static bool sleep_cancelable(const brj_passthru_t *p, int ms) {
-  for (int left = ms; left > 0; left -= 50) {
-    if (is_canceled(p))
-      return true;
-    sleep_ms(left < 50 ? left : 50);
-  }
-  return is_canceled(p);
 }
 
 static void destroy(brj_passthru_t *p) {
@@ -187,7 +144,7 @@ brj_passthru_t *brj_passthru_begin(const brj_passthru_cfg_t *cfg,
   p->quality = job->quality;
   p->copies = job->copies;
 
-  if (!p->host || !p->resource || !make_dirs(cfg->spool_dir) ||
+  if (!p->host || !p->resource || !brj_make_dirs(cfg->spool_dir) ||
       snprintf(p->spool_path, sizeof(p->spool_path), "%s/brj-job-XXXXXX",
                cfg->spool_dir) >= (int)sizeof(p->spool_path)) {
     p->spool_path[0] = '\0';
@@ -279,9 +236,12 @@ bool brj_passthru_end_page(brj_passthru_t *p) {
   if (p->rotate)
     brj_rotate_page_180(p->buf, p->hdr.cupsWidth, p->hdr.cupsHeight,
                         p->hdr.cupsBitsPerPixel / 8);
-  unsigned len = p->hdr.cupsBytesPerLine * p->hdr.cupsHeight;
-  if (!cupsRasterWriteHeader2(p->ras, &p->hdr) ||
-      cupsRasterWritePixels(p->ras, p->buf, len) != len) {
+  // CUPS 2.4.21 and later take exactly one line per call.
+  unsigned len = p->hdr.cupsBytesPerLine;
+  bool ok = cupsRasterWriteHeader2(p->ras, &p->hdr) != 0;
+  for (unsigned y = 0; ok && y < p->hdr.cupsHeight; y++)
+    ok = cupsRasterWritePixels(p->ras, p->buf + (size_t)y * len, len) == len;
+  if (!ok) {
     set_err(p, "cannot write page %u to the spool file: %s", p->pages + 1,
             strerror(errno));
     return false;
@@ -372,7 +332,7 @@ static send_result_t send_once(brj_passthru_t *p, off_t size, char *err,
     return SEND_RETRY;
   }
 
-  io_wait_t wait = {p, mono_ms() + BRJ_IPP_IO_TIMEOUT_MS, 0};
+  io_wait_t wait = {p, brj_now_ms() + BRJ_IPP_IO_TIMEOUT_MS, 0};
   httpSetTimeout(http, 0.25, continue_io, &wait);
   ipp_t *req = build_request(p);
   // The HTTP length covers the IPP request as well as the document.
@@ -399,7 +359,7 @@ static send_result_t send_once(brj_passthru_t *p, off_t size, char *err,
     }
     if (n == 0)
       break;
-    wait.deadline = mono_ms() + BRJ_IPP_IO_TIMEOUT_MS;
+    wait.deadline = brj_now_ms() + BRJ_IPP_IO_TIMEOUT_MS;
     if (!continue_io(http, &wait)) {
       if (wait.error == ECANCELED && written == 0) {
         httpClose(http);
@@ -417,7 +377,7 @@ static send_result_t send_once(brj_passthru_t *p, off_t size, char *err,
     return SEND_FATAL;
   }
 
-  wait.deadline = mono_ms() + BRJ_IPP_IO_TIMEOUT_MS;
+  wait.deadline = brj_now_ms() + BRJ_IPP_IO_TIMEOUT_MS;
   ipp_t *resp = wait.error ? NULL : cupsGetResponse(http, p->resource);
   ipp_status_t st = cupsLastError();
   if (!resp) {
@@ -486,7 +446,7 @@ bool brj_passthru_finish(brj_passthru_t *p, char *errbuf, size_t errlen) {
       snprintf(errbuf, errlen, "pass-through job failed: %s", err);
       break;
     }
-    if (attempt < p->max_attempts && sleep_cancelable(p, p->retry_delay_ms)) {
+    if (attempt < p->max_attempts && brj_sleep_cancelable(p->retry_delay_ms, p->canceled, p->cancel_ctx)) {
       ok = true; // canceled while waiting to retry
       break;
     }
