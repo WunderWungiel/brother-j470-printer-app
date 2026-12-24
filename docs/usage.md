@@ -163,7 +163,7 @@ lists your queues.
 ### Two ways to print
 
 Each job is printed one of two ways, chosen by the `brother-rendering`
-option:
+option (a third value, `auto`, [picks one for you](#let-the-driver-choose)):
 
 | | `printer` (default) | `native` |
 |---|---|---|
@@ -185,6 +185,30 @@ Defaults** and set **brother-rendering**. The same page sets the default
 paper size, quality and two-sided printing. To choose for a single job,
 set the IPP job attribute `brother-rendering`, for example with `ipptool`.
 
+### Let the driver choose
+
+With `brother-rendering=auto`, `brother-j470` picks the way for each job
+from the settings a print dialog sends. The first matching row decides:
+
+| Job | Way | Why |
+|---|---|---|
+| `brother-ink-save=on` | `native` | `printer` can't save ink |
+| envelope | `printer` | native envelopes are not yet checked on paper |
+| glossy photo paper | `printer` | native photo colour is not calibrated |
+| heavyweight, matte, high-gloss or transparency | `native` | `printer` uses another media type |
+| borderless on plain or inkjet paper, if the size allows it | `printer` | native borderless is not yet checked on paper |
+| draft quality | `native` | `printer` prints it as normal |
+| inkjet paper | `printer` | native inkjet colour is not calibrated |
+| anything else on plain paper | `native` | sharper text |
+
+It looks only at the settings, not at the page: a photo on plain paper is
+printed the `native` way. The job log says which way was picked and why. To
+use `auto` for every job, set it as the default as described above, or run:
+
+```sh
+brother-j470 modify -d MFC-J470DW -o brother-rendering=auto
+```
+
 ### What print dialogs show
 
 Print dialogs offer the paper size (with borderless variants), media type,
@@ -197,7 +221,7 @@ borderless envelope; see
 
 ### A second queue for the other way
 
-To pick native printing or ink-save from any print dialog, add a second
+To pick one way or ink-save yourself from any print dialog, add a second
 printer with its own defaults. It then appears as a separate printer:
 
 ```sh
@@ -214,9 +238,9 @@ Use your printer's name in the `-v` address. The options must be set with
 `lpadmin -x MFC-J470DW-InkSave` and
 `brother-j470 delete -d MFC-J470DW-InkSave`.
 
-A `native` job is printed the `printer` way instead if its page size has
-no native layout, or if the image is not 8-bit colour or grey at 300 or
-600 dpi.
+A `native` job, or one that `auto` sends that way, is printed the
+`printer` way instead if its page size has no native layout, or if the
+image is not 8-bit colour or grey at 300 or 600 dpi.
 
 ### Native options
 

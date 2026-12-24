@@ -68,7 +68,7 @@ inkjet Normal equals inkjet Photo.
 |---|---|
 | Quality Draft, Normal, High | Native: draft scales ink × 0.8, high prints one direction on plain paper. Printer path: `draft` prints `normal`. |
 | Quality Photographic | `brother-quality=photographic` is accepted for compatibility and has no separate effect: the Linux filter's photo settings produce the same stream. Photo media select the HQ mode. |
-| Print dialog | Size, borderless, media type, Draft/Normal/High, colour/grey and two-sided appear in Linux print dialogs. The rendering path, ink-save and resolution do not, because CUPS drops vendor options; set them as defaults of a queue ([user guide](usage.md#a-second-queue-for-the-other-way)). |
+| Print dialog | Size, borderless, media type, Draft/Normal/High, colour/grey and two-sided appear in Linux print dialogs. The rendering path, ink-save and resolution do not, because CUPS drops vendor options; set them as defaults of a queue, or let `brother-rendering=auto` pick the path (user guide: [second queue](usage.md#a-second-queue-for-the-other-way), [auto](usage.md#let-the-driver-choose)). |
 | 300 / 600 dpi | Both accepted as input. Native prints 600×300 (plain) or 1200×2400 (HQ media); the printer path sends 300 dpi. |
 | Six media types plus custom media | Seven `media-type` values (plain, heavyweight plain, inkjet, matte, glossy, high-gloss, transparency), each with Brother's captured mode and ink limit on the native path. No custom media types; sizes are the fixed measured list. |
 | Natural / Vivid / VividText colour | Not offered. Native plain colour uses one table measured from the Linux filter on plain paper; HQ colour and mono use the uncalibrated conversion. |

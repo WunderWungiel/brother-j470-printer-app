@@ -4,6 +4,7 @@
 #include "driver.h"
 
 #include "devlock.h"
+#include "rendering.h"
 
 #include <brj.h>
 #include <pthread.h>
@@ -178,12 +179,12 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
   d->media_default = *mc;
 
   // Vendor options, listed with their choices under "Printing Defaults".
-  static const struct { const char *name, *dflt, *values[2]; } vendor[] = {
+  static const struct { const char *name, *dflt, *values[3]; } vendor[] = {
     { "brother-quality", "standard", { "standard", "photographic" } },
     { "brother-ink-save", "off", { "off", "on" } },
     // Keep "printer" until the live text, duplex and media checks for
     // native default promotion pass (docs/acceptance/README.md).
-    { "brother-rendering", "printer", { "native", "printer" } },
+    { "brother-rendering", "printer", { "native", "printer", "auto" } },
   };
   if (!*driver_attrs)
     *driver_attrs = ippNew();
@@ -192,8 +193,9 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
     char name[128];
     d->vendor[d->num_vendor++] = vendor[i].name;
     snprintf(name, sizeof(name), "%s-supported", vendor[i].name);
-    ippAddStrings(*driver_attrs, IPP_TAG_PRINTER, IPP_TAG_KEYWORD, name, 2,
-                  NULL, vendor[i].values);
+    int num_values = vendor[i].values[2] ? 3 : 2;
+    ippAddStrings(*driver_attrs, IPP_TAG_PRINTER, IPP_TAG_KEYWORD, name,
+                  num_values, NULL, vendor[i].values);
     snprintf(name, sizeof(name), "%s-default", vendor[i].name);
     ippAddString(*driver_attrs, IPP_TAG_PRINTER, IPP_TAG_KEYWORD, name, NULL,
                  vendor[i].dflt);
@@ -347,7 +349,7 @@ static void warn_passthru_ignored(pappl_job_t *job, brj_job_t *bj,
   if (vendor_is(o, pattrs, "brother-quality", "photographic"))
     strcat(ignored, ", photographic quality");
   if (ignored[0])
-    job_note(job, bj, "Ignored with brother-rendering=printer: %s.",
+    job_note(job, bj, "Ignored by the printer's own rendering: %s.",
              ignored + 2);
 }
 
@@ -409,6 +411,23 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
 
   ipp_t *pattrs = papplPrinterGetDriverAttributes(printer);
   bool native = !vendor_is(o, pattrs, "brother-rendering", "printer");
+  brj_hbp_request_t rq = {
+    .media = o->media.size_name[0] ? o->media.size_name : NULL,
+    .media_type = o->media.type[0] ? o->media.type : NULL,
+    .sides = sides_keyword(o->sides),
+    .color = o->header.cupsColorSpace != CUPS_CSPACE_SW &&
+             o->header.cupsColorSpace != CUPS_CSPACE_W,
+    .quality = o->print_quality,
+    .photographic = vendor_is(o, pattrs, "brother-quality", "photographic"),
+    .ink_save = vendor_is(o, pattrs, "brother-ink-save", "on"),
+    .borderless = margins_zero(&o->media),
+  };
+  if (vendor_is(o, pattrs, "brother-rendering", "auto")) {
+    const char *reason;
+    native = brj_auto_native(brj_model_j470dw(), &rq, &reason);
+    papplLogJob(job, PAPPL_LOGLEVEL_INFO, "brother-rendering=auto: %s (%s).",
+                native ? "native" : "printer", reason);
+  }
   brj_hbp_settings_t s;
   if (native && !native_raster_ok(&o->header)) {
     job_note(job, bj,
@@ -419,17 +438,6 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     native = false;
   }
   if (native) {
-    brj_hbp_request_t rq = {
-      .media = o->media.size_name[0] ? o->media.size_name : NULL,
-      .media_type = o->media.type[0] ? o->media.type : NULL,
-      .sides = sides_keyword(o->sides),
-      .color = o->header.cupsColorSpace != CUPS_CSPACE_SW &&
-               o->header.cupsColorSpace != CUPS_CSPACE_W,
-      .quality = o->print_quality,
-      .photographic = vendor_is(o, pattrs, "brother-quality", "photographic"),
-      .ink_save = vendor_is(o, pattrs, "brother-ink-save", "on"),
-      .borderless = margins_zero(&o->media),
-    };
     char err[256] = "";
     if (!brj_hbp_resolve(brj_model_j470dw(), &rq, &s, err, sizeof(err))) {
       job_note(job, bj, "%s; passing through.", err);

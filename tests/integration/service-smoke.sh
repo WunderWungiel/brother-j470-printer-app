@@ -246,7 +246,7 @@ grep -q 'brother-quality-supported (1setOf keyword) = standard,photographic$' <<
   grep -q 'brother-quality-default (keyword) = standard$' <<<"$VATTRS" &&
   grep -q 'brother-ink-save-supported (1setOf keyword) = off,on$' <<<"$VATTRS" &&
   grep -q 'brother-ink-save-default (keyword) = off$' <<<"$VATTRS" &&
-  grep -q 'brother-rendering-supported (1setOf keyword) = native,printer$' <<<"$VATTRS" &&
+  grep -q 'brother-rendering-supported (1setOf keyword) = native,printer,auto$' <<<"$VATTRS" &&
   grep -q 'brother-rendering-default (keyword) = printer$' <<<"$VATTRS" ||
   fail "vendor attributes wrong: $VATTRS"
 [[ -s $TMP/state/state.conf ]] || fail "state.conf was not written on first start"
@@ -278,7 +278,7 @@ check_hbp() {
   ((n == $2)) || fail "$1 has $n pages, expected $2"
 }
 
-# set_rendering native|printer: Set-Printer-Attributes brother-rendering-default.
+# set_rendering native|printer|auto: Set-Printer-Attributes brother-rendering-default.
 set_rendering() {
   cat >"$TMP/set-printer.test" <<TEST
 {
@@ -431,7 +431,7 @@ job_test "$TMP/substitute.test" 'ATTR enum print-quality 3' \
 FAKE_LINES=$(wc -l <"$TMP/fake.log")
 submit "$TMP/page.pwg" "$TMP/substitute.test"
 job_status "$JOB_ID"
-[[ $MESSAGE == 'Sent to the printer. Changes: The printer'"'"'s own rendering has no photographic-matte; using stationery-inkjet. Ignored with brother-rendering=printer: ink-save, draft quality (printing normal).' ]] ||
+[[ $MESSAGE == 'Sent to the printer. Changes: The printer'"'"'s own rendering has no photographic-matte; using stationery-inkjet. Ignored by the printer'"'"'s own rendering: ink-save, draft quality (printing normal).' ]] ||
   fail "substituted pass-through job message is '$MESSAGE'"
 wait_for 20 has_outputs 4 || fail "substituted pass-through job did not reach the IPP fake"
 FORWARDED=$(tail -n +"$((FAKE_LINES + 1))" "$TMP/fake.log")
@@ -469,7 +469,45 @@ check_hbp "$SECOND" 1
 rm "$SECOND"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the second printer's job"
 
-# 6b. A state.conf written by the earliest, pass-through-only service works
+# 6b. auto picks the way from what a print dialog sends and logs why. The
+# rules are in tests/test_rendering.c; here one job goes each way.
+# auto_job <native|printer> <reason> <extra attribute lines...>
+auto_job() {
+  local way=$1 reason=$2 outputs raws log
+  shift 2
+  outputs=$(num_output) raws=$(num_raw)
+  log=$(wc -l <"$TMP/service.log")
+  job_test "$TMP/auto.test" "$@"
+  submit "$TMP/page.pwg" "$TMP/auto.test"
+  if [[ $way == native ]]; then
+    wait_for 20 has_raw $((raws + 1)) || fail "auto did not print natively: $*"
+    (($(num_output) == outputs)) || fail "auto native job reached the IPP fake: $*"
+    rm "$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)"
+  else
+    wait_for 20 has_outputs $((outputs + 1)) || fail "auto did not use the printer: $*"
+    (($(num_raw) == raws)) || fail "auto printer job reached the fake 9100: $*"
+    rm "$(ls -t "$TMP"/fake-out/* | head -n 1)"
+  fi
+  wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after an auto job"
+  tail -n +"$((log + 1))" "$TMP/service.log" |
+    grep -Fq "brother-rendering=auto: $way ($reason)." ||
+    fail "auto did not log '$way ($reason)'"
+}
+GLOSSY='ATTR collection media-col { MEMBER keyword media-type photographic-glossy }'
+set_rendering auto
+auto_job native 'plain paper' 'ATTR enum print-quality 4'
+auto_job printer 'glossy photo paper' "$GLOSSY"
+auto_job native 'ink-save' "$GLOSSY" 'ATTR keyword brother-ink-save on'
+# The job's own choice beats the saved auto, and auto works per job.
+job_test "$TMP/auto-printer.test" 'ATTR keyword brother-rendering printer'
+OUTPUTS=$(num_output)
+submit "$TMP/page.pwg" "$TMP/auto-printer.test"
+wait_for 20 has_outputs $((OUTPUTS + 1)) || fail "explicit printer did not override auto"
+rm "$(ls -t "$TMP"/fake-out/* | head -n 1)"
+set_rendering printer
+auto_job native 'plain paper' 'ATTR keyword brother-rendering auto'
+
+# 6c. A state.conf written by the earliest, pass-through-only service works
 # unchanged: it keeps pass-through (the default), and switches to native on request.
 stop_service
 mkdir -p "$TMP/state1" "$TMP/spool1"
@@ -541,7 +579,7 @@ XML
   wait "$DOCUMENT_PID" || fail "NextDocument failed"
   DOCUMENT_PID=
   wait_for 20 has_raw 4 || fail "native print did not resume after the scan"
-  OUTPUT="$TMP/raw-out/job-6.hbp" # One readiness probe, then five real jobs.
+  OUTPUT="$TMP/raw-out/job-9.hbp" # One readiness probe, then eight real jobs.
   [[ -s $TMP/scan.png && -e $TMP/scan-last-row ]] ||
     fail "the fake did not finish sending the scan"
   # Check both completions against the fake's last row. The HTTP client

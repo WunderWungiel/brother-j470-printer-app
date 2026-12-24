@@ -47,7 +47,9 @@ Inside the service:
 CUPS sends PWG raster to the service's IPP Everywhere printer. PAPPL calls
 the raster callbacks in `src/driver.c`, which pick a path per job from
 `brother-rendering` (job attribute, else the saved default, shipped as
-`printer`):
+`printer`). For `auto`, `src/rendering.c` picks from the media, quality,
+borderless and ink-save settings, and the job log gets the choice and its
+reason. The two paths:
 
 - **Pass-through** (`libbrj/passthru.c`): pages are buffered and spooled
   as 300 dpi PWG raster (600 dpi input is averaged down), `Duplex`/`Tumble`

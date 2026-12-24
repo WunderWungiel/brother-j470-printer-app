@@ -49,6 +49,7 @@ avahi_dep = dependency('avahi-client')
 brother_j470 = executable('brother-j470',
   'src/main.c',
   'src/driver.c',
+  'src/rendering.c',
   'src/devlock.c',
   'src/escl.c',
   'src/escl_http.c',
@@ -124,6 +125,11 @@ test('devlock', executable('test_devlock', 'tests/test_devlock.c', 'src/devlock.
 test('system_config', executable('test_system_config', 'tests/test_system_config.c',
   'src/system_config.c',
   include_directories: [test_inc, include_directories('src')]))
+
+test('rendering', executable('test_rendering', 'tests/test_rendering.c',
+  'src/rendering.c',
+  include_directories: [test_inc, include_directories('src')],
+  dependencies: libbrj_dep))
 
 test('escl_core', executable('test_escl_core', 'tests/test_escl_core.c',
   'src/escl.c', 'src/devlock.c',
