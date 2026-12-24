@@ -195,6 +195,17 @@ def ink_bbox(data):
     return out
 
 
+def decode_all(fn, paths):
+    """fn(file contents) for each path, in parallel processes."""
+    with concurrent.futures.ProcessPoolExecutor() as ex:
+        return list(ex.map(_decode_file, [fn] * len(paths), paths))
+
+
+def _decode_file(fn, path):
+    with open(path, "rb") as f:
+        return fn(f.read())
+
+
 def _level_sums(bpp):
     """byte -> sum of its pixel levels."""
     mask = (1 << bpp) - 1
@@ -312,13 +323,12 @@ class TestEncoderVsBrother(unittest.TestCase):
         # position. Plain pass positions follow the content (§7.2), so each
         # must match Brother's within TOL_Y. HQ passes sit on fixed grids and
         # must match exactly.
-        for case, opts in self.cases:
+        names = [c["case"] for c, _ in self.cases]
+        all_ours = decode_all(pass_positions, [self.ours[n] for n in names])
+        all_theirs = decode_all(pass_positions, [os.path.join(CAPS, n + ".hbp") for n in names])
+        for (case, opts), ours, theirs in zip(self.cases, all_ours, all_theirs):
             name = case["case"]
             with self.subTest(case=name, opts=opts):
-                with open(self.ours[name], "rb") as f:
-                    ours = pass_positions(f.read())
-                with open(os.path.join(CAPS, name + ".hbp"), "rb") as f:
-                    theirs = pass_positions(f.read())
                 for o, t, po, pt in zip(self.sum_ours[name], self.sum_theirs[name], ours, theirs):
                     self.assertEqual(o["slots_per_pass"], t["slots_per_pass"], f"page {t['page']}")
                     if pt and pt[-1] == t["feed_total"]:
@@ -337,15 +347,12 @@ class TestEncoderVsBrother(unittest.TestCase):
                     self.assertFalse(far, f"page {i} pass positions (ours, Brother)")
 
     def test_ink_position(self):
-        for case, opts in self.cases:
-            name = case["case"]
-            if case["page"] not in INK_PAGES:
-                continue
-            with self.subTest(case=name, opts=opts):
-                with open(self.ours[name], "rb") as f:
-                    ours = ink_bbox(f.read())
-                with open(os.path.join(CAPS, name + ".hbp"), "rb") as f:
-                    theirs = ink_bbox(f.read())
+        cases = [(c, o) for c, o in self.cases if c["page"] in INK_PAGES]
+        names = [c["case"] for c, _ in cases]
+        all_ours = decode_all(ink_bbox, [self.ours[n] for n in names])
+        all_theirs = decode_all(ink_bbox, [os.path.join(CAPS, n + ".hbp") for n in names])
+        for (case, opts), ours, theirs in zip(cases, all_ours, all_theirs):
+            with self.subTest(case=case["case"], opts=opts):
                 self.assertEqual(len(ours), len(theirs), "page count")
                 for i, (o, t) in enumerate(zip(ours, theirs), 1):
                     self.assertEqual(o is None, t is None, f"page {i} blank")
@@ -395,13 +402,14 @@ class TestEncoderVsBrother(unittest.TestCase):
         self.assertGreaterEqual(checked, 40)
 
     def test_strict(self):
-        for case, _ in self.cases:
-            name = case["case"]
-            with self.subTest(case=name):
-                r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "hbpdump.py"),
-                                    self.ours[name], "--strict", "--summary"],
-                                   capture_output=True, text=True)
-                self.assertEqual(r.returncode, 0, r.stderr)
+        names = [c["case"] for c, _ in self.cases]
+        with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as ex:
+            results = ex.map(lambda n: subprocess.run(
+                [sys.executable, "-I", os.path.join(ROOT, "tools", "hbpdump.py"),
+                 self.ours[n], "--strict", "--summary"], capture_output=True, text=True), names)
+            for name, r in zip(names, results):
+                with self.subTest(case=name):
+                    self.assertEqual(r.returncode, 0, r.stderr)
 
 
 CALIBRATION_JSON = os.path.join(ROOT, "docs", "calibration", "stationery.json")

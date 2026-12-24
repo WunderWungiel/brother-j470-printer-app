@@ -5,6 +5,7 @@ Captures live in fixtures/private/hbp (gitignored, produced by
 tools/rig/print/capture-matrix.sh). Tests that need them are skipped when
 they are absent. Synthetic-row tests always run.
 """
+import concurrent.futures
 import json
 import os
 import subprocess
@@ -56,6 +57,17 @@ class TestRowCodec(unittest.TestCase):
         self.assertIn("width", hbpdump.strict_row_errors([page])[0])
 
 
+def dump_strict(case):
+    return subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "hbpdump.py"),
+                           os.path.join(CAPS, case + ".hbp"), "--strict", "--summary"],
+                          capture_output=True, text=True)
+
+
+def row_errors(case):
+    _, pages = hbpdump.parse(load(case), keep_rows=True)
+    return hbpdump.strict_row_errors(pages)
+
+
 @unittest.skipUnless(HAVE_CAPS, "fixtures/private/hbp absent (run tools/rig/print/capture-matrix.sh)")
 class TestCaptures(unittest.TestCase):
     @classmethod
@@ -64,18 +76,18 @@ class TestCaptures(unittest.TestCase):
             cls.manifest = json.load(f)
 
     def test_strict_all_captures(self):
-        for c in self.manifest:
-            with self.subTest(case=c["case"]):
-                r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "hbpdump.py"),
-                                    os.path.join(CAPS, c["case"] + ".hbp"), "--strict", "--summary"],
-                                   capture_output=True, text=True)
-                self.assertEqual(r.returncode, 0, r.stderr)
+        names = [c["case"] for c in self.manifest]
+        with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as ex:
+            for name, r in zip(names, ex.map(dump_strict, names)):
+                with self.subTest(case=name):
+                    self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_strict_rows_all_captures(self):
-        for c in self.manifest:
-            with self.subTest(case=c["case"]):
-                _, pages = hbpdump.parse(load(c["case"]), keep_rows=True)
-                self.assertEqual(hbpdump.strict_row_errors(pages), [])
+        names = [c["case"] for c in self.manifest]
+        with concurrent.futures.ProcessPoolExecutor() as ex:
+            for name, errors in zip(names, ex.map(row_errors, names)):
+                with self.subTest(case=name):
+                    self.assertEqual(errors, [])
 
     def test_resolution_field(self):
         # The stream has no resolution field; resolution is implied by the
