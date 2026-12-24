@@ -47,6 +47,22 @@ Replace `BRWxxxxxxxxxxxx.local` with your printer's name. The
 To build without a package, into `~/.local`, see
 [Build and install](docs/usage.md#build-and-install).
 
+### Optional: hide duplicate scanners
+
+Scanning apps may list the scanner up to three times. Use the one on
+`airscan:e0:MFC-J470DW` (the number may differ). The others are SANE's
+older `escl` backend finding the same service, and the printer's own WSD
+scanner. To hide them:
+
+```sh
+sudo sed -i 's/^escl$/#escl/' /etc/sane.d/dll.conf
+sudo mkdir -p /etc/sane.d/airscan.d
+printf '[options]\nws-discovery = off\n' | sudo tee /etc/sane.d/airscan.d/brother-j470.conf
+```
+
+This applies to the whole system, so skip it if you have another scanner
+that needs WSD or the `escl` backend.
+
 ## Documentation
 
 - **[User guide](docs/usage.md):** installing, printing, scanning, the
