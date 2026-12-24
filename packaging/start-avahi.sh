@@ -7,5 +7,10 @@ set -euo pipefail
 mkdir -p /run/dbus
 dbus-uuidgen --ensure
 dbus-daemon --system --fork
-avahi-daemon --daemonize --no-drop-root --no-rlimits --no-chroot
+options=(--daemonize --no-drop-root --no-rlimits)
+# openSUSE builds Avahi without chroot support, and without the option.
+if [[ $(avahi-daemon --help) == *--no-chroot* ]]; then
+  options+=(--no-chroot)
+fi
+avahi-daemon "${options[@]}"
 avahi-daemon --check
