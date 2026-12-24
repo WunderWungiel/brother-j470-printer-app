@@ -230,7 +230,7 @@ Optional tools; without them the listed checks are skipped:
 
 | Tool | Package (Arch) | Used by |
 |---|---|---|
-| `ippeveprinter`, `ipptool` | `cups` | `service-smoke` (skipped as a whole) |
+| `ippeveprinter`, `ipptool`, and a running Avahi | `cups`, `avahi` | `service-smoke` (skipped as a whole), `passthru` cases against a fake printer |
 | `gs` (Ghostscript) | `ghostscript` | `hbp-encoder` comparison against Brother's captures |
 | `djpeg` | `libjpeg-turbo` | `scandump` JPEG page checks |
 | `scanimage` with the `airscan` backend | `sane`, `sane-airscan` | `escl-service` `test_scanimage_airscan` |
@@ -273,3 +273,32 @@ that the header is byte-identical (`git diff --exit-code
 libbrj/color_calibration.h`) unless the measurements changed on purpose.
 Renaming either JSON file means updating the generator, the tests that
 read it and this page in the same commit.
+
+## Packages and releases
+
+`packaging/build.sh <target>` builds the last commit into a package inside
+that distribution's Docker container, runs the full test suite there, then
+installs the package in a clean container and checks it
+(`packaging/smoke.sh`). `.github/workflows/packages.yml` runs the same
+script for all eight targets. All packages show the setup steps from
+`packaging/arch/brother-j470.install`.
+
+Debian 13 and Ubuntu 24.04 have PAPPL 1.3, so their packages link the
+PAPPL release pinned in `packaging/build-pappl.sh` statically.
+
+To release:
+
+1. Set the new version in `meson.build` and `packaging/arch/PKGBUILD`, and
+   merge it.
+2. Push the tag `v<version>`. GitHub Actions stops if it doesn't match
+   `meson.build`; otherwise it creates a draft release with the packages,
+   the source tarball and `SHA256SUMS`.
+3. Check the draft and publish it.
+4. Download the published source tarball and run
+   `packaging/aur/render.sh <version> <tarball> <outdir>`. Copy the three
+   files into a clone of the AUR repository, build once with `makepkg`,
+   and push.
+
+Debian 13 and Ubuntu 24.04 packages contain PAPPL; release again when
+PAPPL fixes a security problem. Update the version and checksum in
+`packaging/build-pappl.sh` first.

@@ -15,7 +15,60 @@ your user under systemd and talks to the printer over the network.
 
 ## Install
 
+### Packages
+
+There are packages for 64-bit PCs (x86_64). Except on Arch, download the
+file for your distribution from the
+[releases page](https://github.com/WunderWungiel/brother-j470-printer-app/releases)
+and install it from the download folder:
+
+```sh
+# Debian 13, Ubuntu 24.04 and Ubuntu 26.04
+sudo apt install ./<file>.deb
+
+# Fedora 43 and Fedora 44
+sudo dnf install ./<file>.rpm
+
+# openSUSE Tumbleweed and Leap 16
+sudo zypper install --allow-unsigned-rpm ./<file>.rpm
+```
+
+On Arch Linux, install `brother-j470` from the AUR, with an AUR helper or
+by hand:
+
+```sh
+sudo pacman -S --needed base-devel git
+git clone https://aur.archlinux.org/brother-j470.git
+cd brother-j470
+makepkg -si
+```
+
+A package installs `brother-j470`, `brj`, the systemd user unit and this
+guide under `/usr`, then shows the next steps. It doesn't start the
+service: continue with
+[Find your printer's name](#find-your-printers-name). On Arch, also
+install `nss-mdns`, and for desktop scanning `sane-airscan` and
+`simple-scan`. The other packages bring in all but `simple-scan`, unless
+you turned recommended packages off.
+
+Finding the printer needs a running Avahi. If `systemctl is-active
+avahi-daemon` doesn't say `active`, run
+`sudo systemctl enable --now avahi-daemon`.
+
+If you installed into `~/.local` before, remove that copy first (see
+[Uninstall](#uninstall), but keep `~/.local/state/brother-j470` to keep
+your settings): its binaries and unit take precedence over the package's.
+
+**To upgrade**, download and install the new file the same way; only the
+AUR package can be updated by an AUR helper. Then run
+`systemctl --user daemon-reload` and
+`systemctl --user restart brother-j470`, and delete and re-add the print
+queue as described in [Add the print queue](#add-the-print-queue).
+
 ### Requirements
+
+The packages above bring these along. You need this list only to build from
+source.
 
 To run:
 
@@ -40,36 +93,10 @@ sudo pacman -S --needed base-devel meson pappl pam avahi nss-mdns \
 On other distributions, install the same libraries and their `-dev` or
 `-devel` packages.
 
-### Arch Linux package
-
-On Arch Linux, build a pacman package from your checkout and install it:
-
-```sh
-sudo pacman -S --needed base-devel
-cd packaging/arch
-makepkg -si
-```
-
-`makepkg` installs the build dependencies, runs the test suite and
-installs `brother-j470`, `brj`, the systemd user unit and this guide
-under `/usr`. pacman then shows the next steps. Install `nss-mdns`,
-and for desktop scanning `sane-airscan` and `simple-scan`, if you don't
-have them.
-
-If you installed into `~/.local` before, remove that copy first (see
-[Uninstall](#uninstall), but keep `~/.local/state/brother-j470` to keep
-your settings): its binaries and unit take precedence over the package's.
-
-To upgrade, pull the new version and run `makepkg -sif`. Without `-f`,
-`makepkg` may install a package you built earlier instead. Then run
-`systemctl --user restart brother-j470`, and delete and re-add the print
-queue as described in [Add the print queue](#add-the-print-queue). To
-uninstall, see [Uninstall](#uninstall).
-
 ### Build and install
 
 On other distributions, or to install into your home directory without
-root:
+root, install the [requirements](#requirements), then run in a checkout:
 
 ```sh
 meson setup build --prefix ~/.local
@@ -84,6 +111,20 @@ systemd user unit, and this guide in `~/.local/share/doc/brother-j470/`.
 For a system-wide install, use `--prefix /usr` and run `meson install` as
 root. Each user still runs their own service. To put the unit file
 elsewhere, add `-Dsystemd_user_unit_dir=<dir>`.
+
+### Arch package from a checkout
+
+To build a pacman package from your checkout instead of the AUR:
+
+```sh
+sudo pacman -S --needed base-devel
+cd packaging/arch
+makepkg -si
+```
+
+`makepkg` installs the build dependencies and runs the test suite. To
+upgrade, pull the new version and run `makepkg -sif`. Without `-f`,
+`makepkg` may install a package you built earlier instead.
 
 ### Find your printer's name
 
@@ -555,12 +596,15 @@ Try again after the print finishes.
 
 ## Uninstall
 
-If you installed the Arch package:
+If you installed a package:
 
 ```sh
 systemctl --user disable --now brother-j470
 lpadmin -x MFC-J470DW
-sudo pacman -R brother-j470
+sudo apt remove brother-j470      # Debian, Ubuntu
+sudo dnf remove brother-j470      # Fedora
+sudo zypper remove brother-j470   # openSUSE
+sudo pacman -R brother-j470       # Arch
 rm -r ~/.local/state/brother-j470 ~/.cache/brother-j470
 ```
 

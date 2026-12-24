@@ -25,12 +25,27 @@ models are not supported.
 
 ## Quick start
 
-On Arch Linux, build and install the package from this checkout:
+### 1. Install
+
+There are packages for 64-bit PCs (x86_64). Except on Arch, download the
+one for your distribution from the
+[releases page](https://github.com/WunderWungiel/brother-j470-printer-app/releases).
+
+| Distribution | Install |
+|---|---|
+| Arch Linux | `brother-j470` from the [AUR](https://aur.archlinux.org/packages/brother-j470) |
+| Debian 13, Ubuntu 24.04, Ubuntu 26.04 | `sudo apt install ./<file>.deb` |
+| Fedora 43, Fedora 44 | `sudo dnf install ./<file>.rpm` |
+| openSUSE Tumbleweed, Leap 16 | `sudo zypper install --allow-unsigned-rpm ./<file>.rpm` |
+| Others | [build from source](docs/usage.md#build-and-install) |
+
+Outside Arch, updates are manual: download and install the new file.
+
+### 2. Set up
+
+As your user, not root:
 
 ```sh
-sudo pacman -S --needed base-devel nss-mdns
-cd packaging/arch && makepkg -si && cd ../..
-
 systemctl --user daemon-reload
 systemctl --user edit brother-j470
 #   [Service]
@@ -43,9 +58,6 @@ lpadmin -p MFC-J470DW -E \
 
 Replace `BRWxxxxxxxxxxxx.local` with your printer's name. The
 [user guide](docs/usage.md#find-your-printers-name) shows how to find it.
-
-To build without a package, into `~/.local`, see
-[Build and install](docs/usage.md#build-and-install).
 
 ### Optional: hide duplicate scanners
 

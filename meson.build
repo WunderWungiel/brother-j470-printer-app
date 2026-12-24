@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 project('brother-j470', 'c',
-  version: '0.2.0',
+  version: '0.2.1',
   license: 'GPL-3.0-or-later',
   license_files: 'LICENSE',
   meson_version: '>= 1.3',
