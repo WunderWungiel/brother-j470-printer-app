@@ -15,6 +15,10 @@ for tool in ippeveprinter ipptool; do
     exit 77
   fi
 done
+if [[ ! -S /run/avahi-daemon/socket ]]; then
+  echo "SKIP: ippeveprinter needs a running Avahi"
+  exit 77
+fi
 
 free_port() {
   python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'

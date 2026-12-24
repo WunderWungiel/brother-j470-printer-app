@@ -364,7 +364,8 @@ static bool run_fake_job(const char *sides, unsigned page_arg, fake_result_t *r,
                          bool *skipped) {
   memset(r, 0, sizeof(*r));
   *skipped = false;
-  if (!in_path("ippeveprinter")) {
+  // It exits at once when Avahi isn't running.
+  if (!in_path("ippeveprinter") || access("/run/avahi-daemon/socket", F_OK) != 0) {
     *skipped = true;
     return false;
   }
@@ -476,7 +477,7 @@ TEST(passthru_to_fake_long_edge) {
   bool skipped;
   bool ran = run_fake_job("two-sided-long-edge", 0, &r, &skipped);
   if (skipped) {
-    printf("  skip: ippeveprinter not in PATH\n");
+    printf("  skip: needs ippeveprinter and a running Avahi\n");
     return;
   }
   ASSERT_TRUE(ran);
@@ -501,7 +502,7 @@ TEST(passthru_to_fake_short_edge) {
   bool skipped;
   bool ran = run_fake_job("two-sided-short-edge", 0, &r, &skipped);
   if (skipped) {
-    printf("  skip: ippeveprinter not in PATH\n");
+    printf("  skip: needs ippeveprinter and a running Avahi\n");
     return;
   }
   ASSERT_TRUE(ran);
@@ -524,7 +525,7 @@ TEST(passthru_parity_ignores_caller_page_number) {
   bool skipped;
   bool ran = run_fake_job("two-sided-long-edge", 1, &r, &skipped);
   if (skipped) {
-    printf("  skip: ippeveprinter not in PATH\n");
+    printf("  skip: needs ippeveprinter and a running Avahi\n");
     return;
   }
   ASSERT_TRUE(ran);
