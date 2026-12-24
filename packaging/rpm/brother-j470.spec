@@ -27,6 +27,8 @@ BuildRequires:  pkgconfig(pappl) >= 1.4
 BuildRequires:  avahi
 BuildRequires:  curl
 %if 0%{?suse_version}
+# cups holds the ipptool test files.
+BuildRequires:  cups
 BuildRequires:  cups-client
 BuildRequires:  dbus-1-daemon
 BuildRequires:  dbus-1-tools
