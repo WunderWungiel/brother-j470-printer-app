@@ -82,7 +82,7 @@ TEST(cmyk_black_plain) {
   ASSERT_EQ_INT(o[3], 240); // plain K limit 0.940 (hbp.md §7.6)
 }
 
-// Measured stationery patches (docs/calibration/stationery*.json).
+// Plain colour as fitted (docs/calibration/stationery-fit.json).
 // Values are the fitted model's output; one count covers 8-bit rounding.
 struct patch {
   int r, g, b, c, m, y, k;
@@ -98,21 +98,21 @@ static void check_patch(const brj_hbp_settings_t *s, const struct patch *p) {
 
 TEST(cmyk_calibrated_patches) {
   static const struct patch patches[] = {
-      {76, 76, 76, 87, 79, 93, 121},   // neutral step (contrast-expanded)
-      {128, 128, 128, 65, 54, 71, 21}, // neutral between nodes
-      {255, 0, 0, 3, 143, 124, 0},     // red: yellow below the naive conversion
-      {0, 255, 0, 137, 3, 135, 0},     // green
-      {0, 0, 255, 145, 107, 5, 0},     // blue
-      {255, 255, 0, 0, 0, 150, 0},     // yellow
-      {0, 255, 255, 141, 0, 0, 0},     // cyan
-      {255, 0, 255, 0, 146, 0, 0},     // magenta (clipped at its ink limit)
-      {76, 0, 0, 27, 112, 76, 108},    // dark red
-      {76, 76, 0, 37, 49, 122, 69},    // dark yellow
-      {0, 0, 76, 113, 98, 26, 101},    // dark blue
-      {76, 0, 76, 39, 109, 35, 116},   // dark magenta
-      {200, 80, 40, 12, 106, 121, 5},  // interpolated orange
-      {100, 98, 96, 72, 71, 79, 78},   // near-neutral
-      {64, 128, 192, 133, 58, 14, 4},  // interpolated blue-grey
+      {76, 76, 76, 86, 49, 86, 161},    // neutral step
+      {128, 128, 128, 54, 41, 67, 29},  // neutral between nodes
+      {255, 0, 0, 1, 172, 162, 0},      // red
+      {0, 255, 0, 171, 8, 164, 0},      // green
+      {0, 0, 255, 178, 136, 2, 0},      // blue
+      {255, 255, 0, 1, 0, 178, 0},      // yellow (at its ink limit)
+      {0, 255, 255, 178, 4, 0, 0},      // cyan (at its ink limit)
+      {255, 0, 255, 3, 178, 5, 0},      // magenta (at its ink limit)
+      {76, 0, 0, 16, 143, 94, 130},     // dark red
+      {76, 76, 0, 32, 40, 156, 79},     // dark yellow
+      {0, 0, 76, 138, 115, 12, 118},    // dark blue
+      {76, 0, 76, 35, 163, 37, 147},    // dark magenta
+      {200, 80, 40, 10, 128, 152, 10},  // interpolated orange
+      {100, 98, 96, 64, 51, 79, 105},   // near-neutral
+      {64, 128, 192, 163, 69, 12, 6},   // interpolated blue-grey
   };
   brj_hbp_settings_t s = settings("stationery", true);
   for (size_t i = 0; i < sizeof patches / sizeof patches[0]; i++)
@@ -160,6 +160,19 @@ TEST(cmyk_neutral_ramp_monotonic) {
   ASSERT_TRUE(saw_ink);
 }
 
+TEST(cmyk_light_tints_print_without_black) {
+  // Pale colours must not vanish, nor carry black specks.
+  static const uint8_t tints[][3] = {{230, 230, 230}, {242, 255, 255},
+      {255, 242, 242}, {255, 255, 242}, {230, 255, 230}, {255, 230, 210}};
+  brj_hbp_settings_t s = settings("stationery", true);
+  for (size_t i = 0; i < sizeof tints / sizeof tints[0]; i++) {
+    uint8_t o[4];
+    brj_color_rgb_to_cmyk(&s, tints[i][0], tints[i][1], tints[i][2], o);
+    ASSERT_TRUE(o[0] + o[1] + o[2] >= 3);
+    ASSERT_EQ_INT(o[3], 0);
+  }
+}
+
 TEST(cmyk_black_hq) {
   // Composite black on glossy: each plane under its limit, and the sum
   // capped at Brother's pure-black total (0.524 of full ink).
@@ -176,13 +189,13 @@ TEST(cmyk_black_hq) {
 }
 
 TEST(cmyk_ink_limit_plain) {
-  // Solid cyan on plain paper: Brother inks 0.554 of full, under the 0.570
-  // media limit (hbp.md §7.6; calibration follows the measured patch).
+  // Solid cyan on plain paper sits at the 0.70 media limit (hbp.md §7.6),
+  // with the trace of magenta the printer's own cyan needs.
   brj_hbp_settings_t s = settings("stationery", true);
   uint8_t o[4];
   brj_color_rgb_to_cmyk(&s, 0, 255, 255, o);
-  ASSERT_TRUE(abs((int)o[0] - 141) <= 1);
-  ASSERT_EQ_INT(o[1], 0);
+  ASSERT_TRUE(abs((int)o[0] - 178) <= 1);
+  ASSERT_TRUE(o[1] <= 5);
   ASSERT_EQ_INT(o[2], 0);
   ASSERT_EQ_INT(o[3], 0);
 }
@@ -194,11 +207,11 @@ TEST(cmyk_ink_limit_every_type) {
     brj_hbp_settings_t s = settings(m->media_types[i].pwg, true);
     uint8_t o[4];
     brj_color_rgb_to_cmyk(&s, 0, 255, 255, o);
-    ASSERT_TRUE(o[0] > 0 && o[0] < 160);
+    ASSERT_TRUE(o[0] > 0 && o[0] < 180);
     brj_color_rgb_to_cmyk(&s, 255, 0, 255, o);
-    ASSERT_TRUE(o[1] > 0 && o[1] < 160);
+    ASSERT_TRUE(o[1] > 0 && o[1] < 180);
     brj_color_rgb_to_cmyk(&s, 255, 255, 0, o);
-    ASSERT_TRUE(o[2] > 0 && o[2] < 160);
+    ASSERT_TRUE(o[2] > 0 && o[2] < 180);
   }
 }
 
@@ -206,16 +219,16 @@ TEST(cmyk_ink_scale) {
   brj_hbp_settings_t s = settings("stationery", true);
   uint8_t o[4];
   brj_color_rgb_to_cmyk(&s, 255, 0, 0, o);
-  ASSERT_TRUE(abs((int)o[1] - 143) <= 1);
-  ASSERT_TRUE(abs((int)o[2] - 124) <= 1);
+  ASSERT_TRUE(abs((int)o[1] - 172) <= 1);
+  ASSERT_TRUE(abs((int)o[2] - 162) <= 1);
   s.ink_scale = 0.8f; // draft
   brj_color_rgb_to_cmyk(&s, 255, 0, 0, o);
-  ASSERT_TRUE(abs((int)o[1] - 114) <= 1);
-  ASSERT_TRUE(abs((int)o[2] - 99) <= 1);
+  ASSERT_TRUE(abs((int)o[1] - 138) <= 1);
+  ASSERT_TRUE(abs((int)o[2] - 130) <= 1);
   s.ink_scale = 0.7f; // ink-save
   brj_color_rgb_to_cmyk(&s, 255, 0, 0, o);
-  ASSERT_TRUE(abs((int)o[1] - 100) <= 1);
-  ASSERT_TRUE(abs((int)o[2] - 87) <= 1);
+  ASSERT_TRUE(abs((int)o[1] - 120) <= 1);
+  ASSERT_TRUE(abs((int)o[2] - 113) <= 1);
 }
 
 TEST(cmyk_grid_caps) {

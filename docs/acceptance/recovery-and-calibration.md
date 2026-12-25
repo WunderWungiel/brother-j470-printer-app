@@ -512,3 +512,66 @@ window opened without the attachment. Re-run when a handler that accepts
   the sources used for the accepted plain-colour calibration.
 - The clean build passed all 31 Meson suites, including the private HBP
   encoder comparison and the new service smoke checks.
+
+## Matching the printer's own rendering (2026-12-25)
+
+The Phase 6 table copied Brother's Linux filter, which is duller than the
+printer's own rendering. This round used the printer itself as the target.
+Every sheet was printed with the owner's approval on plain A4, normal quality.
+
+### Method
+
+- `pages.py scan-patches` and `scan-dark` print the 119 + 72 patches with
+  registration marks; `inkchart.py` makes a chart of 83 known ink mixtures.
+- Sheets were scanned on the glass at 600 dpi, brightness 30, contrast 50, and
+  read with `scanread.py`. **300 dpi is not usable:** the scanner's
+  one-colour-at-a-time lines beat with the print's rows and gave even
+  black-only patches a colour cast of up to 11 (a*/b*); at 600 dpi it was 3.5.
+- The scanner is not a colorimeter and it clips bare paper to white. It is
+  used only to compare sheets made with the same inks and paper.
+- `fit_scan.py` models ink to scanned colour and solves for the table.
+
+### Results
+
+ΔE is CIEDE2000 between native and the printer's rendering, over all 191
+patches unless noted. Colour intensity is mean chroma over the 119 patches.
+
+| Print | Ink limit C/M/Y | Mean ΔE | 95 % | Max | Colour intensity |
+|---|---|---|---|---|---|
+| Printer against itself (119 patches) | – | 1.0 | 2.8 | 3.9 | equal |
+| Table of 2026-12-06 | 0.57–0.59 | 4.8 | 7.3 | 12.9 | −14.5 % |
+| Fit 1 | 0.57–0.59 | 2.8 | 5.7 | 7.0 | −5.8 % |
+| Fit 2 | 0.75 | 1.2 | 2.4 | 4.2 | −2.1 % |
+| **Shipped table, predicted, not printed as patches** | 0.70 | 0.5 | 2.0 | 2.9 | −1.1 % |
+
+Predictions run better than prints: fit 2 was predicted at a mean of 0.3.
+
+- The old table's 1.18 contrast expansion turned very light colours (such as
+  `#F2FFFF` and `#FFF2F2`) into bare paper. They print again, without black.
+- **Ink limit.** Solid C, M and Y matched the printer at 0.72–0.75. Small
+  patches at 0.75 did not ripple or smear. On large solid blocks the owner saw
+  slightly more ripple and perhaps more smudging than on the printer's own
+  print; once dry the ripple was the same. Amplified scans showed no drag
+  marks on either. 0.70 was chosen as the margin.
+
+### Blind comparison
+
+One sheet, native and the printer's rendering on separate halves in an order
+hidden from the owner: a flower photo, a dark game picture, two fades and two
+lines of text, with the shipped table (0.70). Owner: flower photo undecided,
+fades "quite similar", text "almost the same", white lines not noticed; the
+dark picture and, tentatively, the overall choice went to the printer's half.
+**PASS with caveat:** close to parity, with dark pictures slightly behind.
+The native half was rescaled to 97.4 % to match the printer's page shrink,
+which may soften its text a little.
+
+### Still open
+
+- **White lines.** Native shows fine white lines, mostly in cyan. They fall on
+  the same nozzle rows in different passes (about 117, 120, 137 and 163), so a
+  few nozzles fire weakly or off line although the nozzle check is clean. The
+  printer's rendering hides them better: row-to-row variation in solid cyan
+  was 5.7 against 22.6. Hiding them is halftoning work, not colour.
+- Black was at 7–8 % and cyan reported 15–39 % during the round. Recheck a few
+  patches after a head cleaning or a new cartridge.
+- Photo and inkjet media, monochrome and heavyweight paper were not measured.

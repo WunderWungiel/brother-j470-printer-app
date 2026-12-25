@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Colour pipeline: a naive composite sRGB -> CMYK for HQ output, and the
-// measured conversion for plain colour (docs/protocol/hbp.md §7.6). Plain mode uses
-// Brother's own filter as a reference: per-plane ink fractions measured on
-// the stationery calibration patches (tools/rig/print/measure.py), stored in
-// color_calibration.h. The table is interpolated in HSV; the neutral axis
+// measured conversion for plain colour (docs/protocol/hbp.md §7.6). Plain mode
+// matches the printer's own rendering: ink fractions fitted to scans of both
+// on stationery (tools/rig/print/fit_scan.py), stored in color_calibration.h. The table is interpolated in HSV; the neutral axis
 // uses its own 11-step table so greys do not pick up a colour cast. Media
 // ink limits, then quality/ink-save scaling, are still applied after
 // conversion. Mono is unchanged.

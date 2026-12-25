@@ -261,18 +261,15 @@ skipped. To regenerate it (development only; nothing here is installed):
    `fixtures/private/scan/` and `fixtures/private/skey/`.
 
 **Colour calibration.** `libbrj/color_calibration.h` is generated, never
-edited. Its inputs are `docs/calibration/stationery.json` and
-`stationery-dark.json`, measured from Brother's filter output with
-`tools/rig/print/measure.py`
-([method and results](acceptance/recovery-and-calibration.md#native-colour-calibration-2026-12-06)).
-The table covers native plain colour; it was measured on `stationery` at
-normal quality, and the other plain media reuse it with their own ink
-limits. HQ colour and mono use the uncalibrated conversion.
-Regenerate with `python3 tools/rig/print/gen-color-table.py` and check
-that the header is byte-identical (`git diff --exit-code
-libbrj/color_calibration.h`) unless the measurements changed on purpose.
-Renaming either JSON file means updating the generator, the tests that
-read it and this page in the same commit.
+edited. `docs/calibration/stationery-scan.json` holds the measurements,
+`tools/rig/print/fit_scan.py` (needs numpy) fits `stationery-fit.json` to
+them, and `gen-color-table.py` writes the header
+([method and results](acceptance/recovery-and-calibration.md#matching-the-printers-own-rendering-2026-12-25)).
+The fit covers plain colour on stationery and includes the media ink limits in
+`libbrj/model.c`; change both together. HQ colour and mono use the
+uncalibrated conversion. After running either script, check that the header is
+unchanged (`git diff --exit-code libbrj/color_calibration.h`) unless the
+measurements changed on purpose.
 
 ## Packages and releases
 

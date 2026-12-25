@@ -220,9 +220,9 @@ option (a third value, `auto`, [picks one for you](#let-the-driver-choose)):
 | Borderless | A4, Letter, A6, 4×6, 5×7, 5×8, Photo L | the same, except on transparency |
 | Two-sided | yes | plain paper, on A4, Letter, Executive or A5 |
 
-Native colour on plain paper is calibrated against Brother's driver and
-comes out slightly less vivid than `printer`. Native photo-paper colour
-is not calibrated yet. For photos, stay with `printer`.
+Native colour on plain paper is calibrated to match `printer`, though solid
+areas may show fine white lines that `printer` hides better. Native
+photo-paper colour is not calibrated yet. For photos, stay with `printer`.
 
 To change the default, open <http://localhost:8631>, go to **Printing
 Defaults** and set **brother-rendering**. The same page sets the default
@@ -575,8 +575,8 @@ Try again after the print finishes.
 - **Not yet tried on real paper:** borderless photos and DL envelopes on
   either path, and the `printer` path's media mapping. The native output
   for these has been checked against Brother's format, but not printed.
-- **Native colour** is calibrated for colour on plain paper only, and is
-  slightly less vivid than `printer`. Photo media and black-and-white
+- **Native colour** is calibrated for colour on plain paper only. Solid
+  areas, mostly cyan, may show fine white lines. Photo media and black-and-white
   printing use an uncalibrated conversion.
 - **Envelopes on the `printer` path:** the printer needs about 22 mm at
   the top and bottom of an envelope but reports 3 mm, so keep text away

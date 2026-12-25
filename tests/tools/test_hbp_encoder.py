@@ -252,6 +252,7 @@ def ink_in_boxes(data, boxes):
 PATCH_BOXES = [(15, 105, 15, 105), (175, 265, 15, 105), (15, 105, 175, 265), (175, 265, 175, 265)]
 BLACK_PAGES = ("k100", "square-0in", "square-1in", "square-2in")
 INK_TOL = 0.10   # relative
+PLAIN_LIMIT = 0.70   # C, M, Y on plain paper (libbrj/model.c)
 
 
 @unittest.skipUnless(os.path.exists(MANIFEST), "fixtures/private/hbp absent")
@@ -366,9 +367,10 @@ class TestEncoderVsBrother(unittest.TestCase):
                     self.assertLessEqual(abs(o[3] - t[3]), TOL_Y, msg)
 
     def test_solid_ink(self):
-        # Ink limits per media type (hbp.md §7.6): a solid C, M or Y patch
-        # carries Brother's ink on its own plane, and pure black carries no
-        # more total ink than Brother's. Over-inking cockles plain paper into
+        # Ink limits per media type (hbp.md §7.6): on HQ media a solid C, M or
+        # Y patch carries Brother's ink on its own plane. Plain colour is
+        # deliberately stronger, up to PLAIN_LIMIT, to match the printer's own
+        # rendering. Pure black carries Brother's total everywhere. Over-inking cockles plain paper into
         # the head (docs/acceptance/printing.md, Step 2).
         checked = 0
         for case, opts in self.cases:
@@ -382,7 +384,8 @@ class TestEncoderVsBrother(unittest.TestCase):
             with self.subTest(case=name, opts=opts):
                 if case["page"] == "cmyk-patches":
                     x0, x1, y0, y1, _ = ink_bbox(theirs)[0]
-                    dpi = 1200 if hbpdump.parse(theirs)[1][0].get("I") == hbpdump.MODE_HQ else 600
+                    hq = hbpdump.parse(theirs)[1][0].get("I") == hbpdump.MODE_HQ
+                    dpi = 1200 if hq else 600
                     if (x1 - x0) * 72 / dpi < 275 or (y1 - y0) * 72 / hbpdump.FEED_UNITS_PER_INCH < 275:
                         continue   # page narrower than the 280 pt patch grid: patches clipped
                     o = ink_in_boxes(ours, PATCH_BOXES)
@@ -391,7 +394,12 @@ class TestEncoderVsBrother(unittest.TestCase):
                         continue   # mono: one K plane, nothing per colour
                     for i, pl in enumerate("CMY"):
                         msg = f"{pl} patch: ours {o[i]} Brother {t[i]}"
-                        self.assertLessEqual(abs(o[i][pl] - t[i][pl]), INK_TOL * t[i][pl], msg)
+                        if hq:
+                            self.assertLessEqual(abs(o[i][pl] - t[i][pl]),
+                                                 INK_TOL * t[i][pl], msg)
+                        else:
+                            self.assertLessEqual(o[i][pl], PLAIN_LIMIT + 0.005, msg)
+                            self.assertGreaterEqual(o[i][pl], t[i][pl], msg)
                 else:
                     o, = ink_in_boxes(ours, [(0, 30, 0, 30)])
                     t, = ink_in_boxes(theirs, [(0, 30, 0, 30)])
@@ -412,16 +420,14 @@ class TestEncoderVsBrother(unittest.TestCase):
                     self.assertEqual(r.returncode, 0, r.stderr)
 
 
-CALIBRATION_JSON = os.path.join(ROOT, "docs", "calibration", "stationery.json")
-CALIBRATION_INK = {"C": 0.570, "M": 0.572, "Y": 0.587, "K": 0.940}
-
-
-@unittest.skipUnless(os.path.exists(CALIBRATION_JSON), "calibration measurements absent")
 @unittest.skipUnless(os.environ.get("BRJ"), "BRJ unset (run through meson test)")
 @unittest.skipUnless(GS, "gs (Ghostscript) not installed")
 class TestCalibrationCoverage(unittest.TestCase):
-    def test_encoded_patches_match_the_brother_reference(self):
+    def test_encoded_patches_carry_the_fitted_ink(self):
+        """page -> brj hbp -> decoded drops: the ink docs/calibration/
+        stationery-fit.json asks for, for all 119 patches."""
         sys.path.insert(0, os.path.join(ROOT, "tools", "rig", "print"))
+        import inkchart
         import measure
         import pages
 
@@ -429,25 +435,23 @@ class TestCalibrationCoverage(unittest.TestCase):
             ps = os.path.join(tmp, "calibration.ps")
             pwg = os.path.join(tmp, "calibration.pwg")
             hbp = os.path.join(tmp, "calibration.hbp")
-            pages.main(["pages.py", "calibration-patches", ps])
+            pages.main(["pages.py", "scan-patches", ps])
             _run([GS, "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pwgraster",
                   "-r300", "-dcupsColorSpace=19", "-dcupsBitsPerColor=8",
                   "-sOutputFile=" + pwg, ps])
             _run([os.environ["BRJ"], "hbp", pwg, hbp,
                   "-o", "media=iso_a4_210x297mm", "-o", "media-type=stationery",
                   "-o", "print-color-mode=color", "-o", "print-quality=normal"])
-            ours = measure.measure(hbp, "calibration")
-        with open(CALIBRATION_JSON) as f:
-            ref = json.load(f)["patches"]
-        self.assertEqual(len(ours["patches"]), len(ref))
-        for got, want in zip(ours["patches"], ref):
-            for plane in "CMYK":
-                # Normalised at conversion time, so the printed maximum is
-                # the media ink limit; the reference magenta patch is above it.
-                target = min(want["planes"][plane], CALIBRATION_INK[plane])
-                self.assertLessEqual(abs(got["planes"][plane] - target) * 255, 4.0,
+            ours = measure.measure(hbp, "calibration")["patches"]
+        layout = pages.calibration_layout(*pages.SIZES_PT["A4"])
+        self.assertEqual(len(ours), len(layout))
+        table = inkchart.gen.load()
+        for got, patch in zip(ours, layout):
+            want = inkchart.ink_for(inkchart.rgb8(patch["rgb"]), *table)
+            for plane, ink in zip("CMYK", want):
+                self.assertLessEqual(abs(got["planes"][plane] - ink) * 255, 1.5,
                                      f"{got['label']} {plane}: "
-                                     f"{got['planes'][plane]:.3f} vs {target:.3f}")
+                                     f"{got['planes'][plane]:.3f} vs {ink:.3f}")
 
 
 class TestRequestMap(unittest.TestCase):

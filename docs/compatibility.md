@@ -49,7 +49,7 @@ installed or shipped. Their hashes are pinned in
 
 | Package | Used for |
 |---|---|
-| `mfcj470dwlpr-3.0.0-1.i386.deb` | The LPR filter, run offline over the test-page × option matrix to capture reference HBP ([HBP notes](protocol/hbp.md)) and to measure the plain-colour calibration |
+| `mfcj470dwlpr-3.0.0-1.i386.deb` | The LPR filter, run offline over the test-page × option matrix to capture reference HBP ([HBP notes](protocol/hbp.md)) and to measure the starting point of the plain-colour calibration |
 | `mfcj470dwcupswrapper-3.0.0-1.i386.deb` | The PPD's options and constraints |
 | `brscan4-0.4.11-1.amd64.deb` | The SANE backend, captured against the device on TCP 54921 ([scan notes](protocol/scan.md)) |
 | `brscan-skey-0.3.6-0.amd64.deb` | The button daemon, captured for SNMP registration and UDP events ([button notes](protocol/buttons.md)) |
@@ -71,7 +71,7 @@ inkjet Normal equals inkjet Photo.
 | Print dialog | Size, borderless, media type, Draft/Normal/High, colour/grey and two-sided appear in Linux print dialogs. The rendering path, ink-save and resolution do not, because CUPS drops vendor options; set them as defaults of a queue, or let `brother-rendering=auto` pick the path (user guide: [second queue](usage.md#a-second-queue-for-the-other-way), [auto](usage.md#let-the-driver-choose)). |
 | 300 / 600 dpi | Both accepted as input. Native prints 600×300 (plain) or 1200×2400 (HQ media); the printer path sends 300 dpi. |
 | Six media types plus custom media | Seven `media-type` values (plain, heavyweight plain, inkjet, matte, glossy, high-gloss, transparency), each with Brother's captured mode and ink limit on the native path. No custom media types; sizes are the fixed measured list. |
-| Natural / Vivid / VividText colour | Not offered. Native plain colour uses one table measured from the Linux filter on plain paper; HQ colour and mono use the uncalibrated conversion. |
+| Natural / Vivid / VividText colour | Not offered. Native plain colour uses one table, fitted to the printer's own rendering on plain paper; HQ colour and mono use the uncalibrated conversion. |
 | Ink Save (outline style) | `brother-ink-save` scales native ink × 0.7; it is not the Windows outline effect. Ignored on the printer path. |
 | Duplex, long and short edge | Plain paper on A4, Letter, Executive or A5, not borderless. Verified on paper: native both edges, printer path long edge. |
 | Borderless | A4, Letter, A6, 4×6, 5×7, 5×8 and Photo L. Not yet checked on paper on either path. |

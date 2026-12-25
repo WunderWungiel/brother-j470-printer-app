@@ -241,6 +241,50 @@ def calibration_dark_precomp(w, h):
                              calibration_dark_precomp_layout(w, h))
 
 
+# Registration marks for pages that are printed and scanned back (scanread.py).
+# Squares in the corners fix position, skew and scale; the extra one halfway
+# down the left edge tells which way up the sheet lay on the glass.
+MARK_PT = 10
+MARK_EDGE_PT = 14
+
+
+def scan_marks(w, h):
+    """(corners TL, TR, BL, BR; orientation mark), as centres in points from
+    the bottom left."""
+    e = MARK_EDGE_PT + MARK_PT / 2
+    return [(e, h - e), (w - e, h - e), (e, e), (w - e, e)], (e, h / 2)
+
+
+def _scan_page(title, layout):
+    def page(w, h):
+        corners, orient = scan_marks(w, h)
+        marks = "\n".join(f"{x - MARK_PT / 2:.2f} {y - MARK_PT / 2:.2f} {MARK_PT} {MARK_PT} rectfill"
+                          for x, y in corners + [orient])
+        # Exact 8-bit colours, so Ghostscript's rounding can't pick another one.
+        patches = [dict(p, print_rgb=tuple(round(c * 255) / 255 for c in p["rgb"]))
+                   for p in layout(w, h)]
+        return [_calibration_body(w, h, title, patches)[0] + "\n0 setgray\n" + marks]
+    return page
+
+
+# Ink chart: 83 known ink mixtures. Each is printed by a build whose colour
+# table maps that patch's sRGB "address" to the mixture (inkchart.py). Only
+# table points that 8-bit sRGB hits closely are used as addresses.
+INK_SATS = (0.25, 0.5, 0.75, 1.0)
+
+
+def ink_layout(w, h):
+    colours = [(i / 10,) * 3 for i in range(11)]
+    for _name, hue in CALIBRATION_HUES:
+        for sat in INK_SATS:
+            for val in CALIBRATION_VALS:
+                colours.append(colorsys.hsv_to_rgb(hue / 360.0, sat, val))
+    return _calibration_positions(w, h, colours)
+
+
+SCAN_LAYOUTS = {"scan-patches": calibration_layout, "scan-dark": calibration_dark_layout,
+                "scan-ink": ink_layout}
+
 PAGES = {"white": white, "k100": k100, "cmyk-patches": cmyk_patches, "grey-ramp": grey_ramp,
          "rgb-ramp": rgb_ramp, "text-10pt": text_10pt, "photo-like": photo_like,
          "duplex-4p": duplex_4p, "edge-marks": edge_marks,
@@ -248,7 +292,8 @@ PAGES = {"white": white, "k100": k100, "cmyk-patches": cmyk_patches, "grey-ramp"
          "exit-chart": exit_chart, "calibration-patches": calibration_patches,
          "calibration-dark": calibration_dark,
          "calibration-precomp": calibration_precomp,
-         "calibration-dark-precomp": calibration_dark_precomp}
+         "calibration-dark-precomp": calibration_dark_precomp,
+         **{name: _scan_page(name, layout) for name, layout in SCAN_LAYOUTS.items()}}
 
 
 def main(argv):

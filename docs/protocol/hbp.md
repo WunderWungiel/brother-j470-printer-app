@@ -543,39 +543,30 @@ the limit depends only on the media.
 - `libbrj` scales each plane by its limit, then scales all planes down
   together if their sum passes the cap (`brj_media_type_t.ink_max`,
   `ink_total`).
-- **Stationery calibration.** The measured RGB patches of
-  `calibration-patches` give slightly different solid levels from the
-  `cmyk-patches` squares: RGB magenta reaches M 0.595, above the 0.572
-  media limit, while RGB cyan is 0.554 and RGB yellow 0.586. The
-  conversion stores normalised ink fractions and clamps each plane at the
-  media limit, so plain magenta prints about 6/255 below that measurement.
-  The measured conversion and its validation are in
-  `docs/acceptance/recovery-and-calibration.md`.
-  - **Inputs.** `tools/rig/print/run-filter.sh` encoded the
-    `calibration-precomp` and `calibration-dark-precomp` pages through
-    Brother's filter, and `tools/rig/print/measure.py` sampled the patch
-    interiors. The committed numeric tables are
-    `docs/calibration/stationery.json` (119 patches) and
-    `stationery-dark.json` (72). The capture and reference HBP stay
-    private/gitignored.
-  - **Fit.** Trilinear interpolation in HSV uses 11 neutral steps plus
-    6 hues × 6 saturations × 5 values. Values below saturation 0.05 blend
-    into the neutral axis. Below value 0.1, the chromatic curves interpolate
-    from the measured black point to the darkest chromatic samples. The
-    1.18 per-channel contrast of the printer path is folded
-    into the measured table (the pages print contrast-expanded colour and
-    the table is indexed by the original colour). `gen-color-table.py`
-    emits `libbrj/color_calibration.h`; no Brother file is shipped.
-  - **Scope.** Measurements cover plain colour on `stationery` at normal
-    quality. Other plain-colour settings use the same conversion with
-    their media ink limits and quality scaling. HQ composite colour and
-    plain mono keep the uncalibrated conversion.
-  - **Result.** Against Brother's uncapped reference, the contrast-compensated
-    fit has RMS errors of 0.58/0.92/0.71/0.67 counts for C/M/Y/K. The
-    maximum is 6.04 at the magenta patch limited by the ink cap, and 3.44
-    against the capped reference. Live round 2 was accepted with the caveat
-    that native remains slightly less vivid than the printer path. The
-    default stays `printer` until the remaining media checks close.
+- **What `libbrj` uses for plain paper.** C, M and Y go up to **0.70**, not
+  the filter's 0.57–0.59. The printer's own rendering is stronger than the
+  filter: scanned side by side, its solid C, M and Y match native patches at
+  0.72–0.75. On large solid areas 0.75 rippled the paper a little more than
+  the printer's own print until it dried, so the limit is 0.70, at a predicted
+  cost of under 1 % in colour intensity. K and the 1.50 total are unchanged.
+  `stationery-heavyweight` uses the same values, unmeasured.
+- **Stationery calibration.** Plain colour uses a table of ink per sRGB
+  colour, fitted so that native patches scan like the same patches printed by
+  the printer's own renderer. Method, results and limits are in
+  [the calibration record](../acceptance/recovery-and-calibration.md#matching-the-printers-own-rendering-2026-12-25).
+  - **Inputs.** `docs/calibration/stationery-scan.json`: scans of both
+    renderings and of known ink mixtures. The starting point is Brother's
+    filter (`stationery.json`, `stationery-dark.json`), measured from
+    `run-filter.sh` output with `measure.py`.
+  - **Fit.** `fit_scan.py` writes `stationery-fit.json`;
+    `gen-color-table.py` turns it into `libbrj/color_calibration.h`.
+    Interpolation is trilinear in HSV: 11 neutral steps plus 6 hues ×
+    6 saturations × 5 values. Below saturation 0.05 colours blend into the
+    neutral axis, and below value 0.1 they converge on black. No Brother
+    file is shipped.
+  - **Scope.** Measured for colour on `stationery` at normal quality. Other
+    plain-colour settings use the same table with their quality scaling. HQ
+    composite colour and plain mono keep the uncalibrated conversion.
 
 The first version had no limits and filled solids at 0.94–1.0 on every media. The
 first live page (plain A4 `cmyk-patches`) cockled under the cyan patch and

@@ -157,6 +157,10 @@ test('pages', python3,
   args: ['-I', meson.project_source_root() / 'tests' / 'tools' / 'test_pages.py'])
 test('measure', python3,
   args: ['-I', meson.project_source_root() / 'tests' / 'tools' / 'test_measure.py'])
+# Skips the patch reader's cases without numpy and Pillow.
+test('scanread', python3,
+  args: ['-I', meson.project_source_root() / 'tests' / 'tools' / 'test_scanread.py'],
+  timeout: 120)
 
 # Capture-tool decoders: synthetic cases always run; cases that replay
 # fixtures/private/{hbp,scan,skey} are logged as skipped (with the reason)
