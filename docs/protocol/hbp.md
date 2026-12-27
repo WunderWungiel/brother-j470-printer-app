@@ -132,7 +132,7 @@ once before the body. The NUL runs are constant: 4608 before the first
 | `N 05` u8 | | media: 0 Plain/PlainDuplex, 1 Inkjet/BP60, 4 Transparencies, 6 Glossy, 7 BP71 |
 | `P` u8 u8 u8 | `P 80 xx yy` | `80` constant. `xx`: 1 plain bordered, 0 borderless or envelope, 7 HQ bordered. `yy`: 0xD1 (209), or 0xCA (202) for HQ borderless. Observed, not decoded. |
 | `T` u8 | `T 03` | constant 3 (observed) |
-| `s` u8 | | paper size code (table below) |
+| `s` u8 | | paper size code (table below). Windows custom size `ff` adds a little-endian u16 before `S` (see the [VM review](../superpowers/plans/2026-12-27-windows-parity.md#vm-review-2026-12-27)) |
 | `S` i16×4 | | margins/offsets in 1/600 in (table below) |
 | `2S` u8 | duplex only | duplex mode: 0 Normal, 1 Duplex1, 2 Duplex2 |
 | `2R` u8 | duplex only | side: 1 front, 2 back |

@@ -4,7 +4,7 @@
 
 **Goal:** For every setting in Brother's Windows print dialog, send the printer the same page Brother's Windows driver sends for the same pixels.
 
-**Architecture:** The reference is the real driver, running in a Windows 11 VM and printing to a file. 108 captured jobs, plus 37 from the first of two independent reviews, are stored privately; a comparison tool checks every dot, pass and header byte of ours against them. Work goes: page geometry, bands and halftone state, stream, then two new kernels (one for Draft, one for Photographic and all photo papers), then options, then dither, which is an engine of its own.
+**Architecture:** The reference is the real driver, running in a Windows 11 VM and printing to a file. 108 original jobs, 37 review jobs and 16 follow-up jobs are stored privately; a comparison tool checks every dot, pass and header byte of ours against them. Work goes: page geometry, bands and halftone state, stream, then two new kernels (one for Draft, one for Photographic and all photo papers), then options, then dither, which is an engine of its own.
 
 **Tech Stack:** C11, meson, CUPS/PAPPL, Python 3 (stdlib) for tools and tests; private Windows captures as test data.
 
@@ -12,7 +12,7 @@
 
 ## Where we are
 
-Measured on 2026-12-27 against the captures. "Exact" means 0 differing dots in every ink, same pass positions.
+Measured on 2026-12-27 against the captures. In this historical table “exact” means dots and pass positions only (Task 1 status `dots`).
 
 | Setting | Repo today | Scratch build with the fixes below |
 |---|---|---|
@@ -85,13 +85,43 @@ Borderless `S` is −62 −58 −62 −58, except Letter −62 −58 −38 −34
 | 5×7 | 3212×4412 | 3000×4200 | 189120 |
 | 5×8 | 3212×5012 | 3000×4800 | 205920 |
 
-Windows adds 212 pixels in each direction, whatever the size, and applications draw onto that page. A picture fitted to it prints slightly bigger than the paper. Stretching a paper-sized page to it would distort it: A4 by 4.3 % across but 3.0 % down, 4×6 by 8.8 % and 5.9 %. On the paper itself, the A4 area starts at about −62,−62. A custom size sends size code `FF` followed by an extra `b` field (`62 01` in the 100×150 mm capture). Its bands, dots and direction bytes follow the normal rules; only the `b` field and the area formula are open. A3 and Ledger are scaled onto A4 by the driver and are out of scope.
+Windows adds 212 pixels in each direction, whatever the size, and applications draw onto that page. A picture fitted to it prints slightly bigger than the paper. Stretching a paper-sized page to it would distort it: A4 by 4.3 % across but 3.0 % down, 4×6 by 8.8 % and 5.9 %. On the paper itself, the A4 area starts at about −62,−62. For custom paper see the VM review below. A3 and Ledger are scaled onto A4 by the driver and are out of scope.
 
 **Stream differences from ours:** `T 01` (ours 03), 2 NULs after `X` (ours 4610), `4Y<user>\0` in the header, one `I` per band in the body, the `S` values above. The last envelope pass sits at the feed total (C5: 174880) and we drop it. Feed totals follow the existing rule in `hbp.md` §7.3 with `T_end` 291760 for A4 plain Normal, on both sides of a sheet: the total depends on where the last pass with ink is. In a one-sided job of several pages, a byte `t` (0x74) comes before the form feed on every page but the last; two-sided jobs have none.
 
 **Where `I` goes:** at the start of each band; a pass is written in the band where its last row ends. In 300 dpi rows, `end = first row + 209` (210 for borderless and envelopes); the pass follows `I` number `ceil(end / (band height / 2))`, or the last `I` if `end` is past the page. Right for every pass on 60 of 61 plain Normal pages; the exception is pass 7 of `bl-a6` (Windows 34, rule 35). Not tested on other modes. Borderless pages also write their blank 210-row feeds inside the bands; do not merge them.
 
-**Copies:** two copies of a two-page job are sent as pages 1,1,2,2 one-sided and 1,2,1,2 two-sided. Every repeat is byte-identical and moves no state. With DEVMODE collate set (`y-coll`), one-sided copies become 1,2,1,2. One-sided jobs with copies end without a form feed either way.
+### VM review, 2026-12-27
+
+Private evidence in `captures/audit470/`. Run `rig/matrix.cs` on M0 with each saved .txt request and check the accepted .dm. Fresh `base`, `two` and `c1` streams matched `plain-normal-c`, `r-copies2` and `size-custom100x150` byte for byte.
+
+**Copies.** Two pages cannot distinguish repeating a sheet from repeating a duplex document. With two copies the following sequences were observed. B is a generated blank back with feed 291760.
+
+| Capture | Settings | Emitted pages |
+|---|---|---|
+| one | simplex | 1 1 |
+| two | simplex | 1 1 2 2 |
+| review/y-coll | simplex collated | 1 2 1 2 |
+| three | long edge | 1 2 1 2 3 B 3 B |
+| four | short edge | 1 2 1 2 3 4 3 4 |
+| coll | long edge, dmCollate=1 | 1 2 3 B 1 2 3 B |
+
+Repeated duplex page bytes matched from the header through form feed. Simplex copies need position-dependent framing. In `one` and `two` all but the last page end with `74 0c`, and the last goes straight to `1b 40` without form feed. Single-copy `base` ends in `0c 1b 40`.
+
+**Custom paper.** After `s ff` read a little-endian u16, then the ordinary `S` command. The first byte happened to be ASCII b in the original sample. The private review decoder consumes the S as data in that case and fails on other widths. Recheck custom margins with a corrected parser.
+
+| Capture | mm | Bytes after ff | Value | Printable pixels at 600 dpi |
+|---|---|---|---|---|
+| c1 | 100 × 150 | 62 01 | 354 | 2224 × 3404 |
+| c2 | 110 × 150 | 85 01 | 389 | 2460 × 3404 |
+| c3 | 100 × 160 | 62 01 | 354 | 2224 × 3640 |
+| c4 | 105.3 × 157.1 | 75 01 | 373 | 2348 × 3572 |
+| c5 | 100.1 × 150 | 62 01 | 354 | 2224 × 3404 |
+| c6 | 100.2 × 150 | 63 01 | 355 | 2228 × 3404 |
+
+Width drives the value in these samples. Units and rounding still need a code trace.
+
+**Dither.** Changing byte 0x23a to 1 changed the Draft stream (`draft` versus `plain-draft-c`). Plain Photographic colour was byte-identical with and without that change at both tested direction settings (`photo0` versus `plain-photo-c`, `photo` versus `photo1`). These are pattern-page results only.
 
 **Landscape:** the portrait pixel (X, Y) is the landscape pixel (6875 − Y, X). Dots are exact with that turn and wrong with the opposite one.
 
@@ -195,7 +225,7 @@ repeat: n++;  stop if H < 500 and height <= n*H;  H = floor8((n + height) / (n +
 
 - Capture new jobs on queues M0–M2. The saved defaults of `J470` were changed while mapping the dialog.
 
-- [ ] **Step 1:** Write the test. It skips unless `captures/matrix/SHA256SUMS` exists and matches. An `exact` case asserts 0 differing dots, equal passes, equal `D`, equal header apart from `4Y`, and more than 0 dots. A `dots` case asserts the dots and passes only. A `todo` case must still differ, so a fixed case has to be promoted. Expected: FAIL, tool missing.
+- [ ] **Step 1:** Write the test. Skip absent private suites. For matrix, review and audit470, fail on missing listed files or checksum mismatches in a present suite. Qualify case names by suite. An `exact` case asserts 0 differing dots, equal passes, equal `D`, equal header apart from `4Y`, and the expected blank or inked status per page. Also compare ordered stream commands including I placement, feed splits, padding, page endings and final reset. Ignore only the parsed 4Y field. Reject malformed or trailing data even for todo cases. A `dots` case asserts the dots and passes only. A `todo` case must still differ, so a fixed case has to be promoted. Expected: FAIL, tool missing.
 - [ ] **Step 2:** Port the generator and comparison from `rig/genpwg.c` and `rig/cmpc.c`, one statement per line, with bounds checks on the stream. Fix what the review found in `cmpc.c`: a different page count must fail, no row may be dropped or overwritten silently, all `D` bytes are compared, and `t` is understood. `rig/review/dec.py` is an independent second opinion.
 - [ ] **Step 3:** Teach `hbpdump.py` the `4Y` field, the `t` byte, `I` inside the body, and short header padding.
 - [ ] **Step 4:** Add the negative control: `cmp --flip` changes one dot in memory and must report exactly one difference.
@@ -235,9 +265,9 @@ typedef struct brj_plain_state brj_plain_state_t;  // noise row and drift; owned
 - [ ] **Step 2:** Implement. Leave the `4Y` user field out: it only carries the login name. Record that as our one deliberate difference.
 - [ ] **Step 3:** Implement where `I` goes. Look at `bl-a6` pass 7 first; if it stays unexplained, keep that one case at `dots` and note it in `hbp.md`.
 - [ ] **Step 4:** Implement the direction rule exactly as listed. `plain.c` reports per-row tile sums; the writer adds them up per pass. Unit-test each limit just below and just above, a pass that starts with a white band, and a 210-row pass.
-- [ ] **Step 5:** Copies: one-sided uncollated jobs repeat each finished page; two-sided and collated jobs repeat the document. The job's IPP collation request decides. Repeats reuse the finished bytes. For JPEG and PNG, PAPPL sends copies as extra pages, which would move the page-to-page state: detect the repeats or take over the copying.
+- [ ] **Step 5:** Copies: one-sided uncollated jobs repeat each finished page; uncollated duplex repeats each finished sheet including any blank back. Collated jobs repeat the document after any duplex padding. Test all six sequences above and emit framing by output position. The job's IPP collation request decides. Repeats reuse the finished bytes. For JPEG and PNG, PAPPL sends copies as extra pages, which would move the page-to-page state: use explicit copy metadata or take over copying. Identical source pages still advance state.
 - [ ] **Step 6:** Landscape: print a landscape test page through CUPS and compare the turn with `captures/review/r-land`.
-- [ ] **Step 7:** Promote to `exact`: every plain Normal case, bordered, borderless, envelopes, two-sided, multi-page and copies. Restore the "matches Windows" wording in the docs for exactly these. Commit.
+- [ ] **Step 7:** Promote only verified plain Normal diffusion pattern cases with default options (keep unresolved cases at `dots` or `todo`), bordered, borderless, envelopes, two-sided, multi-page and copies. Restore the "matches Windows" wording in the docs for exactly these. Commit.
 
 ### Task 5: Draft
 
@@ -272,7 +302,7 @@ typedef struct brj_plain_state brj_plain_state_t;  // noise row and drift; owned
 - [ ] **Step 2:** Colour enhancement: port `FUN_00436c68`, `FUN_00436d78`, `FUN_00437718` for density, white balance, brightness, contrast, red, green, blue. Capture both ends of each slider in the VM first.
 - [ ] **Step 3:** Ink save: port `FUN_00422ecc`, `FUN_00422e10`, `FUN_00423074`. It uses one band for the whole page. Replaces our 30 % reduction.
 - [ ] **Step 4:** Capture a page of fine line patterns to see what pattern correction and data transfer mode do. If still nothing, document them as having no effect.
-- [ ] **Step 5:** Decode the custom-size `b` field from three captured sizes, then allow custom sizes.
+- [ ] **Step 5:** Trace the custom width and area calculations and test c1–c6 before enabling custom sizes.
 - [ ] **Step 6:** Promote all `plain-opt-*` cases except dither. Commit per option.
 
 ### Task 9: Head correction
@@ -297,7 +327,7 @@ typedef struct brj_plain_state brj_plain_state_t;  // noise row and drift; owned
 ### Task 12: Dither
 
 - [ ] **Step 1:** Plain one-sided dither runs kernels `0x438a70` and `0x439564` with table `0x53f040` and matrices of its own *(code)*. Trace which kernel serves which quality, and where the matrices are.
-- [ ] **Step 2:** Capture Draft and Photographic with dither; only Normal, colour and grey, exists.
+- [ ] **Step 2:** Use the Draft and Photographic pairs above. Check grey and other media separately.
 - [ ] **Step 3:** Port, add `brother-halftone=diffusion|dither`, promote `plain-opt-dither` and `plain-opt-ditherg`. Commit.
 
 ## Order

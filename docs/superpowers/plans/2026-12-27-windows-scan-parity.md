@@ -29,17 +29,23 @@ From strings and settings in the driver files, not yet from running them:
 
 ---
 
+### Review gates for exact parity
+
+- Identify the Windows API for every reference. The private WIA DLL `brwia12c.dll` is x64 and imports `wiasWritePageBufToFile`. Both TWAIN helpers `brtwds.dll` and `brtwdscn.dll` are x86. Verify the installed data source and use a matching client. A WIA capture cannot establish TWAIN behaviour.
+- Save negotiated properties, driver version, request, response and lossless API output together. Compare dimensions, page order and every sample after unpacking stride, orientation and channel order. Record any profile conversion. Avoid a second lossy encode.
+- Replay the same recorded scanner response through the app and compare decoded eSCL output too. Include truncated feeder pages and partial final rows. Separate physical scans measure repeatability only. Windows pixel parity remains unverified until replay passes.
+
 ### Task 1: Read the Windows scan drivers
 
 **Files:** Create `fixtures/private/re/decompiled/scan-*.c` (private); modify `docs/protocol/scan.md`
 
-- [ ] **Step 1:** Install a decompiler after asking the owner which one. Decompile the WIA and TWAIN drivers.
+- [ ] **Step 1:** Check for the existing print RE toolchain first. Decompile the WIA and TWAIN drivers.
 - [ ] **Step 2:** For this model's settings, trace: the fields of the `X` request, every step from received bytes to delivered pixels, and where its tables come from.
 - [ ] **Step 3:** Write the findings into `scan.md` as *(code)* facts, with a list of open questions for Task 2.
 
 ### Task 2: Record real Windows scans
 
-**Files:** Create `tools/rig/scan/proxy.py`, `tools/rig/scan/wiascan.cs`
+**Files:** Create `tools/rig/scan/proxy.py`, `tools/rig/scan/wiascan.cs` and a TWAIN capture client
 
 - [ ] **Step 1:** Write the proxy: listens for the VM, forwards to the scanner, saves both directions. Test it against the existing fake scanner.
 - [ ] **Step 2:** Install the scan driver in the VM from the installer already there. Take a snapshot first.
@@ -56,7 +62,7 @@ From strings and settings in the driver files, not yet from running them:
 
 - [ ] **Step 1:** From Task 2's pairs, list each processing step: resampling, colour conversion, grey table, gamma, edge cropping.
 - [ ] **Step 2:** One step at a time: failing test that feeds the recorded raw data, port, test passes.
-- [ ] **Step 3:** The JPEG decoder may differ from Windows' own by ±1 per value. Measure this on the raw data first and agree the tolerance with the owner.
+- [ ] **Step 3:** Compare JPEG decoding on identical compressed bytes. Record mismatch counts and maximum error per channel. Even ±1 fails exact parity.
 - [ ] **Step 4:** Offer the steps over eSCL as the default, with an option to switch them off.
 
 ### Task 5: Check through the app
