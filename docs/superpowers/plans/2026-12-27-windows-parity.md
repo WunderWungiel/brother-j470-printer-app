@@ -4,7 +4,7 @@
 
 **Goal:** For every setting in Brother's Windows print dialog, send the printer the same page Brother's Windows driver sends for the same pixels.
 
-**Architecture:** The reference is the real driver, running in a Windows 11 VM and printing to a file. 108 original jobs, 37 review jobs and 16 follow-up jobs are stored privately; a comparison tool checks every dot, pass and header byte of ours against them. Work goes: page geometry, bands and halftone state, stream, then two new kernels (one for Draft, one for Photographic and all photo papers), then options, then dither, which is an engine of its own.
+**Architecture:** The reference is the real driver, running in a Windows 11 VM and printing to a file. 108 original jobs, 37 review jobs and 21 follow-up jobs are stored privately. Task 1 will compare native output against them. Work goes: page geometry, bands and halftone state, stream, then two new kernels (one for Draft, one for Photographic and all photo papers), then options, then dither, which is an engine of its own.
 
 **Tech Stack:** C11, meson, CUPS/PAPPL, Python 3 (stdlib) for tools and tests; private Windows captures as test data.
 
@@ -93,7 +93,7 @@ Windows adds 212 pixels in each direction, whatever the size, and applications d
 
 ### VM review, 2026-12-27
 
-Private evidence in `captures/audit470/`. Run `rig/matrix.cs` on M0 with each saved .txt request and check the accepted .dm. Fresh `base`, `two` and `c1` streams matched `plain-normal-c`, `r-copies2` and `size-custom100x150` byte for byte.
+Private evidence in `captures/audit470/` and five independent controls in `captures/verify470/`. Run `rig/matrix.cs` on M0 with each saved .txt request and check the accepted .dm. Fresh `base`, `two` and `c1` streams matched `plain-normal-c`, `r-copies2` and `size-custom100x150` byte for byte.
 
 **Copies.** Two pages cannot distinguish repeating a sheet from repeating a duplex document. With two copies the following sequences were observed. B is a generated blank back with feed 291760.
 
@@ -106,9 +106,9 @@ Private evidence in `captures/audit470/`. Run `rig/matrix.cs` on M0 with each sa
 | four | short edge | 1 2 1 2 3 4 3 4 |
 | coll | long edge, dmCollate=1 | 1 2 3 B 1 2 3 B |
 
-Repeated duplex page bytes matched from the header through form feed. Simplex copies need position-dependent framing. In `one` and `two` all but the last page end with `74 0c`, and the last goes straight to `1b 40` without form feed. Single-copy `base` ends in `0c 1b 40`.
+Repeated duplex page bytes matched from the header through form feed. Compare each page of `three` and `coll` to its indexed page in `review/r-dup3`, and `four` to `verify470/short4`. These single-copy controls establish source page identity independently of repetition. Simplex copies need position-dependent framing. In `one` and `two` all but the last page end with `74 0c`, and the last goes straight to `1b 40` without form feed. Single-copy `base` ends in `0c 1b 40`.
 
-**Custom paper.** After `s ff` read a little-endian u16, then the ordinary `S` command. The first byte happened to be ASCII b in the original sample. The private review decoder consumes the S as data in that case and fails on other widths. Recheck custom margins with a corrected parser.
+**Custom paper.** After `s ff` read a little-endian u16, then the ordinary `S` command. The first byte happened to be ASCII b in the original sample. The private review decoder consumes the S as data in that case and fails on other widths. Assert all four margins. In c5 the raw `S` values are `68 68 68 72`. In c1–c4 and c6 they are `68 68 68 68`. Windows reports a physical width of 2364 pixels for c5 and 2360 for c1 despite identical printable dimensions and identical custom fields.
 
 | Capture | mm | Bytes after ff | Value | Printable pixels at 600 dpi |
 |---|---|---|---|---|
@@ -121,7 +121,14 @@ Repeated duplex page bytes matched from the header through form feed. Simplex co
 
 Width drives the value in these samples. Units and rounding still need a code trace.
 
-**Dither.** Changing byte 0x23a to 1 changed the Draft stream (`draft` versus `plain-draft-c`). Plain Photographic colour was byte-identical with and without that change at both tested direction settings (`photo0` versus `plain-photo-c`, `photo` versus `photo1`). These are pattern-page results only.
+**Dither.** Same-queue M0 controls. In each pair the accepted settings differ only at 0x23a (0 to 1) and the checksum. Results apply to the colour pattern page only.
+
+| Mode | Byte 0x181 | Header D | Off → on | Whole stream |
+|---|---|---|---|---|
+| Draft | 01 | 00 | verify470/draft0 → audit470/draft | different |
+| Plain Photographic | 00 | FF | verify470/photo00 → audit470/photo0 | identical |
+| Plain Photographic | 01 | 00 | audit470/photo1 → audit470/photo | identical |
+| Plain Photographic | 03 | 00 | verify470/photo3 → verify470/photo3d | identical |
 
 **Landscape:** the portrait pixel (X, Y) is the landscape pixel (6875 − Y, X). Dots are exact with that turn and wrong with the opposite one.
 
@@ -194,7 +201,7 @@ repeat: n++;  stop if H < 500 and height <= n*H;  H = floor8((n + height) / (n +
 |---|---|---|
 | Slow-drying paper | 15e=1 | colour identical to the two-sided front page's dots |
 | Two-sided 1 / 2 | 6d9=1 / 2 | `2S 01` with the same dots as normal / `2S 02` with less ink |
-| Both directions | 181 | plain bit 0, photo bit 1 |
+| Both directions | 181 | plain paper including Photographic uses bit 0 in the tested cases (00 versus 01), photo media bit 1 |
 | Pattern correction | 178=1 | none on the test page |
 | Data transfer mode | 80c=1, 2 | none on the test page |
 | Dither instead of diffusion | 23a=1 | plain: different dots |
@@ -225,10 +232,10 @@ repeat: n++;  stop if H < 500 and height <= n*H;  H = floor8((n + height) / (n +
 
 - Capture new jobs on queues M0–M2. The saved defaults of `J470` were changed while mapping the dialog.
 
-- [ ] **Step 1:** Write the test. Skip absent private suites. For matrix, review and audit470, fail on missing listed files or checksum mismatches in a present suite. Qualify case names by suite. An `exact` case asserts 0 differing dots, equal passes, equal `D`, equal header apart from `4Y`, and the expected blank or inked status per page. Also compare ordered stream commands including I placement, feed splits, padding, page endings and final reset. Ignore only the parsed 4Y field. Reject malformed or trailing data even for todo cases. A `dots` case asserts the dots and passes only. A `todo` case must still differ, so a fixed case has to be promoted. Expected: FAIL, tool missing.
+- [ ] **Step 1:** Write the test. Skip absent private suites. For matrix, review, audit470 and verify470, fail on missing listed files or checksum mismatches in a present suite. Qualify case names by suite. An `exact` case asserts 0 differing dots, equal passes, equal `D`, equal header apart from `4Y`, and the expected blank or inked status per page. Also compare ordered stream commands including I placement, feed splits, padding, page endings and final reset. Reject any native `4Y`. Require byte-for-byte equality of the entire job after removing only the parsed Windows `4Y` field from each reference header, including identical compressed `G` payloads. Report literal equality separately. Label the privacy exception explicitly in every parity claim. Reject malformed or trailing data even for todo cases. A `dots` case asserts the dots and passes only. A `todo` case must still differ, so a fixed case has to be promoted. Expected: FAIL, tool missing.
 - [ ] **Step 2:** Port the generator and comparison from `rig/genpwg.c` and `rig/cmpc.c`, one statement per line, with bounds checks on the stream. Fix what the review found in `cmpc.c`: a different page count must fail, no row may be dropped or overwritten silently, all `D` bytes are compared, and `t` is understood. `rig/review/dec.py` is an independent second opinion.
 - [ ] **Step 3:** Teach `hbpdump.py` the `4Y` field, the `t` byte, `I` inside the body, and short header padding.
-- [ ] **Step 4:** Add the negative control: `cmp --flip` changes one dot in memory and must report exactly one difference.
+- [ ] **Step 4:** Add the negative control: `cmp --flip` changes one dot in memory and must report exactly one difference. Also reject an inserted native `4Y`, a different encoding of the same dots and a changed page terminator.
 - [ ] **Step 5:** Mark every case `todo`. Run cases in parallel, one page file per size; target under a minute. Expected: OK. Move the captures away: SKIP. Commit.
 
 ### Task 2: Windows page geometry

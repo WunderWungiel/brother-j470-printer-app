@@ -33,7 +33,7 @@ From strings and settings in the driver files, not yet from running them:
 
 - Identify the Windows API for every reference. The private WIA DLL `brwia12c.dll` is x64 and imports `wiasWritePageBufToFile`. Both TWAIN helpers `brtwds.dll` and `brtwdscn.dll` are x86. Verify the installed data source and use a matching client. A WIA capture cannot establish TWAIN behaviour.
 - Save negotiated properties, driver version, request, response and lossless API output together. Compare dimensions, page order and every sample after unpacking stride, orientation and channel order. Record any profile conversion. Avoid a second lossy encode.
-- Replay the same recorded scanner response through the app and compare decoded eSCL output too. Include truncated feeder pages and partial final rows. Separate physical scans measure repeatability only. Windows pixel parity remains unverified until replay passes.
+- Replay the same recorded scanner response through the app and explicitly request `image/png` for the decoded eSCL comparison. Test JPEG delivery separately. The JPEG path in `src/escl.c` and `libbrj/scan_out.c` re-encodes at quality 90. Include truncated feeder pages and partial final rows. Separate physical scans measure repeatability only. Windows pixel parity remains unverified until replay passes.
 
 ### Task 1: Read the Windows scan drivers
 
