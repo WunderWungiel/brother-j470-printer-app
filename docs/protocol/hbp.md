@@ -132,7 +132,7 @@ once before the body. The NUL runs are constant: 4608 before the first
 | `N 05` u8 | | media: 0 Plain/PlainDuplex, 1 Inkjet/BP60, 4 Transparencies, 6 Glossy, 7 BP71 |
 | `P` u8 u8 u8 | `P 80 xx yy` | `80` constant. `xx`: 1 plain bordered, 0 borderless or envelope, 7 HQ bordered. `yy`: 0xD1 (209), or 0xCA (202) for HQ borderless. Observed, not decoded. |
 | `T` u8 | `T 03` | constant 3 (observed) |
-| `s` u8 | | paper size code (table below). Windows custom size `ff` adds a little-endian u16 before `S` (see the [VM review](../superpowers/plans/2026-12-27-windows-parity.md#vm-review-2026-12-27)) |
+| `s` u8 | | paper size code (table below). Windows custom size `ff` adds a little-endian u16 equal to `floor(dmPaperWidth × 90 / 254)` (width in tenths of a millimetre) before `S` (see the [VM review](../superpowers/plans/2026-12-27-windows-parity.md#vm-review-2026-12-27)) |
 | `S` i16×4 | | margins/offsets in 1/600 in (table below) |
 | `2S` u8 | duplex only | duplex mode: 0 Normal, 1 Duplex1, 2 Duplex2 |
 | `2R` u8 | duplex only | side: 1 front, 2 back |
@@ -217,7 +217,7 @@ imageable width in 600-dpi pixels from §7.1 (already a multiple of 8).
 For example A4 is 2404 bytes: 4808 px in plain mode, 9616 px in HQ.
 
 **The encoding must be Brother's, not just any valid one.** Every one of
-the 1 211 159 `G` rows in the captures follows these rules, and the
+the 1 211 159 `G` rows in the Linux captures follows these rules, and the
 encoder in `libbrj` reproduces each of them byte for byte:
 
 - **Full width.** The trailing zeros are written out (`0x1F` per 31, then
@@ -236,6 +236,24 @@ encoder in `libbrj` reproduces each of them byte for byte:
 - **`0x00`** is never a control byte.
 - A blank row is usually `Z`, but sometimes a `G` of zero runs. Both
   occur on the same page.
+
+**Windows JPEG transfer (2026-12-27).** The dot-row grammar does not apply
+to the three `transfer470/*2.prn` speed-mode samples. Both prologue and
+page use `1b 7c 02 00 0c` where dot jobs use `1b 7c 01 00 0c`. After the
+page header and two NULs, each data block is `47 len_lo len_hi 00` plus
+that many bytes. Concatenating the 2,687 payloads gives one 2,087,155-byte
+baseline 4820×6876 JPEG (4:2:2). All three JPEGs match byte for byte.
+The single-page jobs end in `47 00 00 ff 1b 40`. See the
+[transfer controls](../superpowers/plans/2026-12-27-windows-parity.md#transfer-mode-controls)
+for settings and scope.
+
+**Windows comparison (2026-12-27).** Across 174 dot-stream jobs (245 pages),
+604,129 of 4,759,714 `G` payloads expand to all zeros. These occur in 49 jobs,
+including `review/x-inkq3`. Re-encoding every nonblank payload with
+`brj_hbp_compress_row` and every blank payload as full-width zero runs
+reproduced the original payload bytes. The current writer drops a zero
+length compression result and emits `Z`. The selection rule for explicit
+zero `G` versus `Z` still needs to be traced. Equal dots cannot detect this.
 
 `hbpdump.py --strict` and the test decoder reject a row that breaks any
 of these rules, or whose width differs from the other rows on its page.

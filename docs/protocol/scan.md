@@ -8,8 +8,14 @@ captures unless it is marked **unverified**.
 Verification: `tests/tools/test_scandump.py` rebuilds the 18-case flatbed
 matrix (Colour / Grey / Line-art × 100 / 300 / 600 dpi × full / sub-area),
 the 6 resolution cases added later (24 in all) and the ADF cases from the
-wire. The output is **byte-identical** to
-scanimage's output in every case.
+wire. These tests allow a PSNR threshold for colour and special handling
+of asymmetric leases. In the 2026-12-27 review, strict comparison of parsed
+PNM dimensions and samples from `scandump` matched 23 of 24 flatbed cases.
+For `fb-grey-1200-sub` the wire yielded 1184 × 2362 and scanimage delivered
+2368 × 2362. Colour feeder page 1 at 300 dpi differed in 12 samples.
+The app has a separate replay path. The current `build/brj` matched the
+requests of all 21 supported flatbed cases, with equal dimensions and
+samples in 20. The exception was `fb-colour-100`. These are Linux results.
 
 Prior art and how it compares: `prior-art.md`.
 
@@ -188,8 +194,8 @@ off size
 - The concatenated payloads form one JFIF file per page: 3 components,
   4:2:0 subsampling (Y 2×2), with SOF dimensions equal to the requested `A`
   extent.
-- Decode with any baseline JPEG decoder. libjpeg-turbo's output is
-  byte-identical to brscan4's.
+- The stream uses baseline JPEG. For exact samples, record the decoder,
+  its settings and the handling of incomplete final rows (§4.3).
 
 ### 4.2 RLENGTH (Grey, Line-art)
 

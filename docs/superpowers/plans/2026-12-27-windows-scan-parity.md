@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A scan through our app has the same pixels as the same scan through Brother's Windows driver.
+**Goal:** For each Windows API and accepted setting, reproduce the scanner conversation and every delivered pixel on identical response bytes. Test WIA 2 and native TWAIN separately. If they differ, keep separate profiles and document which is selected. Never combine one API's request with the other's image.
 
-**Architecture:** Scan parity has two halves: the request sent to the scanner, and what the driver does to the returned data. Today only Brother's *Linux* driver has been compared (24 byte-identical cases). This plan first learns what Windows does, then ports it. Tasks 3 and 4 depend on what Tasks 1 and 2 find, so they get their details then.
+**Baseline:** No Windows scan has passed replay. The [Linux measurements](../../protocol/scan.md) distinguish the wire decoder (23/24 flatbed images exact) from the current app (20/21 supported flatbed images exact against scanimage). Before changes, save the app's requests, decoded samples, dimensions, errors and page counts for both sources as the compatibility baseline.
 
 **Tech Stack:** C11, Python 3 (stdlib), the Windows VM, the private scan rig in `tools/rig/scan`.
 
@@ -16,56 +16,44 @@
 - The VM may reach only the scanner's TCP port 54921, through a recording proxy on the host. No other network access.
 - Brother's files and all scans stay in `fixtures/private/`.
 - Scans contain what is on the glass: use a test sheet, never a personal document.
-- Existing Linux-driver cases stay byte-identical when the new processing is off.
+- The compatibility profile preserves the current app’s request and output behaviour. Keep the existing Linux replay and synthetic tests.
 
-## Known facts
+## Task 1. Identify and trace both driver chains
 
-From strings and settings in the driver files, not yet from running them:
+**Evidence:** These are installer and binary observations. Confirm the active code paths at runtime.
 
-- The WIA drivers contain sRGB profile conversion, a grey correction table and gamma code.
-- The TWAIN driver contains colour matching (`BrLutCm.dat`), `brmfgray.bin` and noise reduction. Neither data file was found by name in the installer.
-- Whether any of this runs for this model is unknown.
-- Driver settings file: optical 1200×2400 dpi, glass 8421×11614, feeder 8421×13921, `EnCmpJ=1`, `CmpRate=2`.
+- The network model section `MFCJ470DW.NET.SCN.NT` in private `re/scan/inf.txt` selects `BrWia20MiniDrvLAN` (`BrWi212c.dll` and `BrJDec.dll` in `re/win/amd64/`). `BrWia12c.dll` belongs to WIA 1. The WIA settings report optical 1200×2400, glass 8421×11614, feeder 8421×13921, `EnCmpJ=1` and `CmpRate=2`.
+- The original installer contains the x86 TWAIN source `BrTwdFe.ds`, `TWMFJ470DWN.ini`, helpers `brtwds.dll` and `brtwdscn.dll`, `BrTwJDec.dll` and `BrScnFlt.dll`. The LAN INI specifies model 23, `NoUseQcmd=1`, `ScanCmdVer=9`, device brightness and contrast, margins of 40, auto crop and paper detection. These are leads, not measured behaviour.
 
----
+- [ ] **Step 1:** Use the existing RE toolchain if available. Keep binary hashes, versions, extracted files and decompilation private. Trace network transport including `BrNetSti.dll`, request construction, decoder selection, scaling, clipping, grey conversion, colour profiles, gamma, noise reduction and thresholding. Check for actual reads of `BrLutCm.dat` and `brmfgray.bin`.
+- [ ] **Step 2:** Snapshot the VM before installation. Verify the installed modules and hashes. Use a WIA 2 client and an x86 TWAIN client bound to the native LAN source. Reject a WIA bridge as a native TWAIN reference. Record default, supported, requested and returned properties separately for each.
+- [ ] **Step 3:** Document code evidence and open questions in `docs/protocol/scan.md`. A registry setting or string alone cannot establish that a transform runs.
 
-### Review gates for exact parity
+## Task 2. Capture and replay Windows sessions
 
-- Identify the Windows API for every reference. The private WIA DLL `brwia12c.dll` is x64 and imports `wiasWritePageBufToFile`. Both TWAIN helpers `brtwds.dll` and `brtwdscn.dll` are x86. Verify the installed data source and use a matching client. A WIA capture cannot establish TWAIN behaviour.
-- Save negotiated properties, driver version, request, response and lossless API output together. Compare dimensions, page order and every sample after unpacking stride, orientation and channel order. Record any profile conversion. Avoid a second lossy encode.
-- Replay the same recorded scanner response through the app and explicitly request `image/png` for the decoded eSCL comparison. Test JPEG delivery separately. The JPEG path in `src/escl.c` and `libbrj/scan_out.c` re-encodes at quality 90. Include truncated feeder pages and partial final rows. Separate physical scans measure repeatability only. Windows pixel parity remains unverified until replay passes.
+**Files:** `tools/rig/scan/{proxy.py,wiascan.cs,twainscan.cs}`, `tools/scandump.py`, `tests/integration/fake54921.py`.
 
-### Task 1: Read the Windows scan drivers
+- [ ] **Step 1:** Preflight against a fake endpoint only. Use explicit addressing and an isolated VM link with no route to hardware. If setup needs discovery outside the approved port, record the blocker. Keep the real forwarding target disabled until approved.
+- [ ] **Step 2:** Record ordered connect, bytes in both directions, EOF, cancel and error events per connection. Add a reader for this format or convert it to the streams used by the PCAP tools. Replay by protocol boundaries, independent of TCP segmentation. Fail on early closure, extra requests, unconsumed events or missing pages. Test split and coalesced reads, busy, empty feeder, cancellation, truncated data and disconnects.
+- [ ] **Step 3:** After approval, use a stationary test chart on the glass and identifiable sheets in a mixed-length feeder batch. Start with colour, grey and line-art at 100, 300 and 600 dpi, then 150, 200 and 400 for full advertised coverage. Include full area, offset regions with odd widths, clipping and page boundaries. Test brightness and contrast separately at defaults, endpoints and intermediate values in the API's actual units. Record rejected or coerced settings. Track remaining Windows resolutions and options as uncovered.
+- [ ] **Step 4:** Store a checksummed private bundle per case with API, driver and client versions, properties, transfer format, complete trace, raw payloads and lossless delivered image per page. Keep temporary images, spool and logs private. Include a second run with identical response bytes through Windows to detect nondeterminism. Reserve independent cases for validation.
+- [ ] **Step 5:** Inspect the raw bytes before applying any Linux conventions. `scandump.page_to_pnm` uses external `djpeg`, whitens incomplete JPEGs and pads or truncates RLENGTH rows. Preserve received row counts, partial rows and original compressed bytes. Use decoder intermediates or controlled probes to distinguish decoding from later processing.
 
-**Files:** Create `fixtures/private/re/decompiled/scan-*.c` (private); modify `docs/protocol/scan.md`
+## Task 3. Match the request and negotiation
 
-- [ ] **Step 1:** Check for the existing print RE toolchain first. Decompile the WIA and TWAIN drivers.
-- [ ] **Step 2:** For this model's settings, trace: the fields of the `X` request, every step from received bytes to delivered pixels, and where its tables come from.
-- [ ] **Step 3:** Write the findings into `scan.md` as *(code)* facts, with a list of open questions for Task 2.
+- [ ] **Step 1:** Compare every connection, greeting, query, lease, start, page acknowledgement and termination against the corresponding Windows trace. In particular test whether TWAIN omits the initial query that `libbrj/scan.c` currently sends. Compare raw command bytes and field order as well as parsed values.
+- [ ] **Step 2:** Add failing replay tests, then implement the selected profile across `scan_proto.c`, `scan.c`, model caps, request types, CLI and eSCL. Map units, origins, rounding and negotiated X/Y resolutions explicitly. The current model offers six square resolutions. The session rejects asymmetric leases and feeder regions. `escl_xml.c` ignores feeder regions and brightness/contrast. Implement verified mappings or report unsupported combinations explicitly.
+- [ ] **Step 3:** Verify the accepted settings reach the actual wire through both CLI and service. Check cancellation, device lock release and subsequent jobs. Run the compatibility baseline with Windows processing and Windows request changes disabled together.
 
-### Task 2: Record real Windows scans
+## Task 4. Match the pixels
 
-**Files:** Create `tools/rig/scan/proxy.py`, `tools/rig/scan/wiascan.cs` and a TWAIN capture client
+- [ ] **Step 1:** Implement each measured operation in driver order with a failing recorded-input test first. Cover `scan_page.c`, `scan_out.c` and the service handoff. Check integer rounding, resampling, colour management, polarity, cropping and missing bottom rows. Never repeat an adjustment already performed on device.
+- [ ] **Step 2:** Compare identical compressed input through both decoders. Log dimensions, channel mismatch counts, first mismatch and maximum error. Require zero sample differences including ±1. Normalize only storage conventions such as stride, channel order, bit packing and orientation. Test odd row lengths and feeder truncation.
+- [ ] **Step 3:** Test JPEG delivery separately. `scan_out.c` passes intact colour JPEG through unchanged and re-encodes other eligible pages at quality 90. Disable passthrough when a required transform would be skipped. Use lossless output for exact pixel acceptance.
+- [ ] **Step 4:** Expose the verified profile and a compatibility switch. Gate default changes on passing both the new acceptance matrix and the existing baseline. Report unsupported and untested cases separately from matches.
 
-- [ ] **Step 1:** Write the proxy: listens for the VM, forwards to the scanner, saves both directions. Test it against the existing fake scanner.
-- [ ] **Step 2:** Install the scan driver in the VM from the installer already there. Take a snapshot first.
-- [ ] **Step 3:** Ask the owner, then scan one test sheet without moving it: colour, grey and black-and-white at 100, 300 and 600 dpi; one sub-area; brightness and contrast at −50, 0 and +50; the same through the feeder.
-- [ ] **Step 4:** For each scan store the request, the raw data and the delivered image.
-- [ ] **Step 5:** Decode the raw data with `scandump.py` and compare it with the delivered image. This shows exactly what the driver changed, with no scan-to-scan noise.
+## Task 5. Verify the complete app
 
-### Task 3: Match the request
-
-- [ ] **Step 1:** Compare Windows' `X` fields with ours for each case and put the differences in a table in `scan.md`.
-- [ ] **Step 2:** Test, then implement each difference in `libbrj/scan_proto.c`.
-
-### Task 4: Match the processing
-
-- [ ] **Step 1:** From Task 2's pairs, list each processing step: resampling, colour conversion, grey table, gamma, edge cropping.
-- [ ] **Step 2:** One step at a time: failing test that feeds the recorded raw data, port, test passes.
-- [ ] **Step 3:** Compare JPEG decoding on identical compressed bytes. Record mismatch counts and maximum error per channel. Even ±1 fails exact parity.
-- [ ] **Step 4:** Offer the steps over eSCL as the default, with an option to switch them off.
-
-### Task 5: Check through the app
-
-- [ ] **Step 1:** Ask the owner, then scan the test sheet with SANE through our app and with Windows, one after the other. Compare average colour per patch.
-- [ ] **Step 2:** Record the result in `docs/acceptance/`.
+- [ ] **Step 1:** Extend `tests/integration/test_escl.py` beyond its synthetic fake. Replay the recorded sessions, explicitly request `image/png`, decode each returned PNG and compare every sample to the corresponding Windows API output. Assert negotiated dimensions, page order, count, final NextDocument 404 and complete trace consumption. Include held-out cases and negative controls for one changed pixel, one wrong command and one dropped page.
+- [ ] **Step 2:** Run per-API request and pixel checks together. Public tests may skip absent private fixtures. Acceptance requires a complete verified manifest, no skipped required cases and no mismatches. Document client-side changes separately (see `docs/acceptance/escl.md`).
+- [ ] **Step 3:** With separate session approval, compare physical scans through SANE and Windows for repeatability. Record patch measurements, client, dimensions and any padding in `docs/acceptance/`. Physical averages cannot certify exact replay.
