@@ -393,6 +393,25 @@ TEST(settings_slow_drying) {
   ASSERT_TRUE(strstr(s.warning, "slow-drying") != NULL);
 }
 
+TEST(settings_enhancement) {
+  brj_hbp_request_t rq = req(A4, "stationery");
+  brj_enhance_t *e = &rq.enhancement;
+  ASSERT_TRUE(brj_enhance_set(e, "density", "-2") && e->density == -2);
+  ASSERT_TRUE(brj_enhance_set(e, "blue", "20") && e->blue == 20);
+  ASSERT_TRUE(!brj_enhance_set(e, "density", "3"));
+  ASSERT_TRUE(!brj_enhance_set(e, "red", "21"));
+  ASSERT_TRUE(!brj_enhance_set(e, "red", "1x"));
+  ASSERT_TRUE(!brj_enhance_set(e, "red", ""));
+  ASSERT_TRUE(!brj_enhance_set(e, "purple", "1"));
+  rq.enhance = true;
+  brj_hbp_settings_t s;
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_TRUE(s.enhance && s.enhancement.density == -2);
+  rq.printer_colors = true;
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_TRUE(!s.enhance && s.warning[0]);
+}
+
 TEST(settings_two_sided_mode) {
   brj_hbp_request_t rq = req(A4, "stationery");
   rq.sides = "two-sided-long-edge";

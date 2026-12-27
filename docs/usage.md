@@ -311,6 +311,13 @@ These options take effect on `native` jobs:
 | `brother-slow-drying` | `on`, `off` | for plain paper that dries slowly: the ink of two-sided pages |
 | `brother-two-sided-mode` | `normal`, `1`, `2` | two-sided plain paper: `1` tells the printer so, `2` also uses still less ink |
 | `brother-bidirectional` | `auto`, `on`, `off` | whether the head prints both ways (faster); `auto` does as the Windows dialog for the paper and quality |
+| `brother-color-enhancement` | `off`, `on` | the Windows dialog's Colour Enhancement, with the numbers below |
+| `brother-density`, `brother-white-balance` | -2 to 2 | colour strength; tint of near-white areas |
+| `brother-brightness`, `brother-contrast`, `brother-red`, `brother-green`, `brother-blue` | -20 to 20 | as named |
+
+Colour enhancement changes the page a little even with every number at 0. As in
+Brother's driver, the brightness it aims for depends on the page's top left
+pixel only. It has no effect with `brother-color-match=printer`.
 
 How quality and media combine:
 
@@ -349,7 +356,7 @@ On the `printer` path:
 | borderless on a size not listed above | with borders |
 | `draft` quality | `normal` |
 | 600 dpi | 300 dpi |
-| `brother-ink-save`, `brother-quality`, `brother-bidirectional`, `brother-color-mode`, `brother-slow-drying`, `brother-two-sided-mode` | ignored |
+| `brother-ink-save`, `brother-quality`, `brother-bidirectional`, `brother-color-mode`, `brother-slow-drying`, `brother-two-sided-mode`, `brother-color-enhancement` | ignored |
 
 ## Scanning
 

@@ -12,4 +12,18 @@
 brj_page_t *brj_filter_ink_save(const brj_page_t *in, unsigned dpi,
                                 unsigned width, unsigned height);
 
+// Brother's colour enhancement. All values can be zero: the page still gets
+// its levels stretched and its colours a little stronger.
+typedef struct {
+  int brightness, contrast, red, green, blue;
+  int density, white_balance; // -2 .. 2
+} brj_enhance_t;
+
+// Levels and colour strength. Like brj_filter_ink_save; band: lines per band
+// (hbp.md §7.0), of which only the first pixel counts for the levels, as in
+// Brother's driver; grey: the page prints in black only.
+brj_page_t *brj_filter_enhance(const brj_page_t *in, unsigned dpi, unsigned width,
+                               unsigned height, unsigned band, const brj_enhance_t *e,
+                               bool grey);
+
 #endif

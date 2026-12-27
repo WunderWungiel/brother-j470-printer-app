@@ -774,6 +774,21 @@ counts as 1. For each colour, `a` is the mean of `255 - v` over 19 × 19 pixels
 `338 / 1024` of it is added to each colour; the result goes through a table that
 lightens dark values a little. Solid areas fade to near white, thin lines stay.
 
+**Colour enhancement** (`brj_filter_enhance`) also changes the RGB page first,
+before ink-save, and keeps the bands. One table per colour maps a dark point to
+0, a light point to 255 and the mean of the page to `128 + brightness`; contrast
+moves both points. White balance and the red, green and blue settings scale the
+colours so that near white becomes white. Density changes the chroma in CIE Lab,
+pixel by pixel. The driver has mistakes that show in the dots, and matching it
+means keeping them:
+
+- The statistics count the first pixel of each band once for every pixel of the
+  band. No other pixel counts.
+- The sum behind the mean is 32 bits wide and wraps on most pages.
+- The search for the dark and light points reads the near-white counts instead
+  of the main ones.
+- If near white has no tint, white balance shifts the first colour only.
+
 ### 7.8 Print head data
 
 The Windows driver reads per-head data over port 9100 with PJL queries, which

@@ -54,4 +54,62 @@ TEST(ink_save_keeps_thin_lines) {
   ASSERT_EQ_INT(o[30][3 * 30], 255);
 }
 
+static brj_page_t *enhance(const brj_page_t *in, brj_enhance_t e, bool grey) {
+  brj_page_t *p = brj_filter_enhance(in, 300, W, H, 20, &e, grey);
+  if (!p)
+    abort();
+  return p;
+}
+
+// White left half, `rgb` right half.
+static brj_page_t *half(uint8_t r, uint8_t g, uint8_t b) {
+  brj_page_t *in = brj_page_new(W, H, 300, 3);
+  uint8_t line[3 * W];
+  memset(line, 255, sizeof line);
+  for (int x = W / 2; x < W; x++)
+    line[3 * x] = r, line[3 * x + 1] = g, line[3 * x + 2] = b;
+  for (int y = 0; y < H; y++)
+    brj_page_line(in, line);
+  return in;
+}
+
+TEST(enhancement_keeps_black_and_white) {
+  brj_page_t *in = half(0, 0, 0);
+  brj_page_t *p = enhance(in, (brj_enhance_t){.density = 2, .red = 5}, false);
+  uint8_t px[3];
+  brj_page_rgb(p, 0, 0, 1, px);
+  ASSERT_TRUE(px[0] == 255 && px[1] == 255 && px[2] == 255);
+  brj_page_rgb(p, 0, W - 1, W, px);
+  ASSERT_TRUE(px[0] == 0 && px[1] == 0 && px[2] == 0);
+  brj_page_free(p);
+  brj_page_free(in);
+}
+
+TEST(enhancement_density_moves_colours_from_grey) {
+  brj_page_t *in = half(170, 110, 100);
+  int spread[2];
+  for (int i = 0; i < 2; i++) {
+    brj_page_t *p = enhance(in, (brj_enhance_t){.density = i ? 2 : -2}, false);
+    uint8_t px[3];
+    brj_page_rgb(p, 5, W - 1, W, px);
+    spread[i] = px[0] - px[2];
+    brj_page_free(p);
+  }
+  ASSERT_TRUE(spread[1] > spread[0] + 10);
+  brj_page_free(in);
+}
+
+TEST(enhancement_brightness) {
+  brj_page_t *in = half(120, 120, 120);
+  uint8_t dark[3], light[3];
+  brj_page_t *p = enhance(in, (brj_enhance_t){.brightness = -20}, true);
+  brj_page_rgb(p, 5, W - 1, W, dark);
+  brj_page_free(p);
+  p = enhance(in, (brj_enhance_t){.brightness = 20}, true);
+  brj_page_rgb(p, 5, W - 1, W, light);
+  brj_page_free(p);
+  ASSERT_TRUE(light[0] > dark[0] + 10);
+  brj_page_free(in);
+}
+
 RUN_TESTS()

@@ -147,11 +147,30 @@ class Matrix {
     return White;
   }
 
+  // Fine lines, checks and coarse screens of one and two pixels.
+  static uint Lines(int x, int y, int W, int H) {
+    if (x < 200 || x >= W - 200) return White;
+    switch (y * 10 / H) {
+    case 1: return x % 4 == 0 ? 0 : White;
+    case 2: return y % 4 == 0 ? 0 : White;
+    case 3: return (x + y) % 6 == 0 ? 0xc00000u : White;
+    case 4: return ((x + y) & 1) == 0 ? 0 : White;
+    case 5: return (x & 1) == 0 && (y & 1) == 0 ? 0x0000ffu : White;
+    case 6: return x % 8 < 2 ? 0x808080u : 0xf0f0f0u;
+    case 7: return y % 6 < 2 ? 0x208040u : White;
+    case 8: return ((x >> 1) + (y >> 1) & 1) == 0 ? 0x4040ffu : 0xffff80u;
+    }
+    return White;
+  }
+
   static uint Pixel(string mode, int x, int y, int W, int H, int s, int page) {
+    // xRRGGBB: pat with this first pixel, which colour enhancement measures.
+    if (mode[0] == 'x' && x == 0 && y == 0) return Convert.ToUInt32(mode.Substring(1), 16);
     switch (mode) {
     case "gap": return Gap(x, y, W, H, s, page);
     case "dtest": return DTest(x, y);
     case "gapd": return GapD(x, y);
+    case "lines": return Lines(x, y, W, H);
     default: return Pat(x, y, W, H, s, page);
     }
   }

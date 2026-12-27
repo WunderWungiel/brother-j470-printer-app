@@ -38,6 +38,9 @@ static int usage(void) {
         "  collate (true|false),\n"
         "  brother-bidirectional (auto|on|off),\n"
         "  brother-color-mode (auto|natural|vivid|none),\n"
+        "  brother-color-enhancement (on|off) with brother-density,\n"
+        "  brother-white-balance (-2..2), brother-brightness, brother-contrast,\n"
+        "  brother-red, brother-green, brother-blue (-20..20),\n"
         "  brother-slow-drying (on|off), brother-two-sided-mode (normal|1|2),\n"        "  brother-color-match (windows|printer), head=FILE (from `brj head`)\n"
         "\n"
         "scan: --area is in mm from the glass's top-left corner; OUT's extension\n"
@@ -113,6 +116,12 @@ static bool set_option(const char *kv, brj_hbp_request_t *rq, int *copies,
   else if (KEY("brother-two-sided-mode")) {
     ok = strcmp(v, "normal") == 0 || strcmp(v, "1") == 0 || strcmp(v, "2") == 0;
     rq->duplex_mode = ok ? atoi(v) : 0;
+  } else if (KEY("brother-color-enhancement"))
+    ok = parse_bool(v, "on", "off", &rq->enhance);
+  else if (strncmp(kv, "brother-", 8) == 0 && klen < 32) {
+    char name[32] = "";
+    memcpy(name, kv + 8, klen - 8);
+    ok = brj_enhance_set(&rq->enhancement, name, v);
   } else if (KEY("head"))
     ok = *(*head = v) != '\0';
   else if (KEY("borderless"))

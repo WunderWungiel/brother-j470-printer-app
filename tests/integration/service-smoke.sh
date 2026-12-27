@@ -263,7 +263,7 @@ cat >"$TMP/vendor.test" <<'TEST'
   ATTR charset attributes-charset utf-8
   ATTR language attributes-natural-language en
   ATTR uri printer-uri $uri
-  ATTR keyword requested-attributes brother-color-match-supported,brother-color-match-default,brother-quality-supported,brother-quality-default,brother-ink-save-supported,brother-ink-save-default,brother-bidirectional-supported,brother-bidirectional-default,brother-color-mode-supported,brother-slow-drying-supported,brother-two-sided-mode-supported,brother-rendering-supported,brother-rendering-default
+  ATTR keyword requested-attributes brother-color-match-supported,brother-color-match-default,brother-quality-supported,brother-quality-default,brother-ink-save-supported,brother-ink-save-default,brother-bidirectional-supported,brother-bidirectional-default,brother-color-mode-supported,brother-slow-drying-supported,brother-two-sided-mode-supported,brother-color-enhancement-supported,brother-density-supported,brother-brightness-supported,brother-brightness-default,brother-rendering-supported,brother-rendering-default
   STATUS successful-ok
 }
 TEST
@@ -277,6 +277,10 @@ grep -q 'brother-quality-supported (1setOf keyword) = standard,photographic$' <<
   grep -q 'brother-slow-drying-supported (1setOf keyword) = off,on$' <<<"$VATTRS" &&
   grep -q 'brother-two-sided-mode-supported (1setOf keyword) = normal,1,2$' <<<"$VATTRS" &&
   grep -q 'brother-bidirectional-default (keyword) = auto$' <<<"$VATTRS" &&
+  grep -q 'brother-color-enhancement-supported (1setOf keyword) = off,on$' <<<"$VATTRS" &&
+  grep -q 'brother-density-supported (rangeOfInteger) = -2-2$' <<<"$VATTRS" &&
+  grep -q 'brother-brightness-supported (rangeOfInteger) = -20-20$' <<<"$VATTRS" &&
+  grep -q 'brother-brightness-default (integer) = 0$' <<<"$VATTRS" &&
   grep -q 'brother-color-match-supported (1setOf keyword) = windows,printer$' <<<"$VATTRS" &&
   grep -q 'brother-color-match-default (keyword) = windows$' <<<"$VATTRS" &&
   grep -q 'brother-rendering-supported (1setOf keyword) = native,printer,auto$' <<<"$VATTRS" &&
@@ -595,6 +599,19 @@ check_hbp "$newest" 4
 rm "$newest"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the picture"
 
+# Colour enhancement takes numbers, from the job and from the saved defaults.
+cli modify -d Second -o brother-brightness=-7 -o brother-red=4 ||
+  fail "could not set the second printer's colour defaults"
+job_test "$TMP/enhance.test" 'ATTR keyword brother-color-enhancement on' \
+  'ATTR integer brother-red -3' 'ATTR integer brother-density 1'
+ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI/Second" "$TMP/enhance.test" ||
+  fail "a job with colour enhancement was refused"
+wait_for 20 has_raw $((RAWS + 1)) || fail "the enhanced job did not reach the fake 9100"
+rm "$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)"
+wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the enhanced job"
+grep -Fq 'Colour enhancement: density 1, white-balance 0, brightness -7, contrast 0, red -3, green 0, blue 0.' \
+  "$TMP/service.log" || fail "the job did not use its colour enhancement values"
+
 # 6e. A state.conf written by the earliest, pass-through-only service works
 # unchanged: it keeps pass-through (the default), and switches to native on request.
 stop_service
@@ -623,6 +640,8 @@ fi
 
 # 8. Native printing waits until the eSCL scanner releases the device.
 if command -v curl >/dev/null; then
+  cli modify -d "$(cli default | head -n 1)" -o brother-brightness=-7 ||
+    fail "could not set the printer's brightness default"
   stop_service
   SCAN_PORT=$(free_port)
   ESCL_PORT=$(free_port)
@@ -634,6 +653,8 @@ if command -v curl >/dev/null; then
   VATTRS=$(ipptool -tv "$URI" "$TMP/vendor.test")
   grep -q 'brother-rendering-default (keyword) = native$' <<<"$VATTRS" ||
     fail "saved native rendering preference did not survive service restart"
+  grep -q 'brother-brightness-default (integer) = -7$' <<<"$VATTRS" ||
+    fail "saved brightness did not survive service restart: $VATTRS"
 
   cat >"$TMP/scan.xml" <<'XML'
 <scan:ScanSettings

@@ -9,6 +9,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -127,6 +128,31 @@ static bool fast_choice(const brj_hbp_settings_t *s, const brj_hbp_request_t *rq
   }
 }
 
+const brj_enhance_value_t brj_enhance_values[BRJ_ENHANCE_VALUES] = {
+    {"density", 2, offsetof(brj_enhance_t, density)},
+    {"white-balance", 2, offsetof(brj_enhance_t, white_balance)},
+    {"brightness", 20, offsetof(brj_enhance_t, brightness)},
+    {"contrast", 20, offsetof(brj_enhance_t, contrast)},
+    {"red", 20, offsetof(brj_enhance_t, red)},
+    {"green", 20, offsetof(brj_enhance_t, green)},
+    {"blue", 20, offsetof(brj_enhance_t, blue)},
+};
+
+bool brj_enhance_set(brj_enhance_t *e, const char *name, const char *value) {
+  char *end;
+  long n = strtol(value, &end, 10);
+  if (end == value || *end)
+    return false;
+  for (int i = 0; i < BRJ_ENHANCE_VALUES; i++) {
+    const brj_enhance_value_t *v = &brj_enhance_values[i];
+    if (strcmp(name, v->name) == 0 && n >= -v->most && n <= v->most) {
+      *(int *)((char *)e + v->offset) = (int)n;
+      return true;
+    }
+  }
+  return false;
+}
+
 bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
                      brj_hbp_settings_t *out, char *err, size_t errlen) {
   if (err && errlen)
@@ -229,6 +255,10 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
   s->ink_scale = 1.0f;
   if (draft && !s->exact) // the printer's own colours have no Draft
     s->ink_scale *= 0.8f;
+  s->enhance = rq->enhance && s->exact;
+  s->enhancement = rq->enhancement;
+  if (rq->enhance && !s->exact)
+    warn(s, "colour enhancement needs brother-color-match=windows; ignored.");
   s->ink_save = rq->ink_save && s->exact;
   if (s->ink_save) // Brother's filter needs the whole page
     s->band_lines = s->src_height;

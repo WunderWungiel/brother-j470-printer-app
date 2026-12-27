@@ -6,7 +6,8 @@
 // The page is PAGE_W x PAGE_H pixels at 600/SCALE dpi, white except for the
 // W x H printable area at X, Y. "turn" draws a landscape page (H x W) and
 // turns it the way the driver does: portrait (x, y) is landscape (H - 1 - y, x).
-// PATTERN: pat, blank2 (page 2 is white), gap, dtest, gapd.
+// PATTERN: pat, blank2 (page 2 is white), gap, dtest, gapd, lines, or xRRGGBB (pat
+// with this first pixel, which colour enhancement measures).
 #include <cups/raster.h>
 #include <fcntl.h>
 #include <stdbool.h>
@@ -106,14 +107,36 @@ static uint32_t gapd(int x, int y) {
   return WHITE;
 }
 
-static const char *const names[] = {"pat", "blank2", "gap", "dtest", "gapd"};
-enum { PAT, BLANK2, GAP, DTEST, GAPD, NUM_PATTERNS };
+// Fine lines, checks and coarse screens of one and two pixels.
+static uint32_t lines(int x, int y, int W, int H) {
+  if (x < 200 || x >= W - 200)
+    return WHITE;
+  switch (y * 10 / H) {
+  case 1: return x % 4 == 0 ? 0 : WHITE;
+  case 2: return y % 4 == 0 ? 0 : WHITE;
+  case 3: return (x + y) % 6 == 0 ? 0xc00000 : WHITE;
+  case 4: return ((x + y) & 1) == 0 ? 0 : WHITE;
+  case 5: return (x & 1) == 0 && (y & 1) == 0 ? 0x0000ff : WHITE;
+  case 6: return x % 8 < 2 ? 0x808080 : 0xf0f0f0;
+  case 7: return y % 6 < 2 ? 0x208040 : WHITE;
+  case 8: return (((x >> 1) + (y >> 1)) & 1) == 0 ? 0x4040ff : 0xffff80;
+  }
+  return WHITE;
+}
+
+static const char *const names[] = {"pat", "blank2", "gap", "dtest", "gapd", "lines"};
+enum { PAT, BLANK2, GAP, DTEST, GAPD, LINES, NUM_PATTERNS, FIRST = NUM_PATTERNS };
+
+static uint32_t first; // of kind FIRST
 
 static uint32_t pixel(int kind, int x, int y, int W, int H, int s, int page) {
+  if (kind == FIRST && x == 0 && y == 0)
+    return first;
   switch (kind) {
   case GAP: return gap(x, y, W, H, s, page);
   case DTEST: return dtest(x, y);
   case GAPD: return gapd(x, y);
+  case LINES: return lines(x, y, W, H);
   default: return pat(x, y, W, H, s, page);
   }
 }
@@ -137,7 +160,13 @@ int main(int argc, char **argv) {
   ok = ok && number(argv[10], 1, 99, &pages);
   while (ok && kind < NUM_PATTERNS && strcmp(argv[9], names[kind]) != 0)
     kind++;
-  ok = ok && kind < NUM_PATTERNS && (v[6] == 1 || v[6] == 2);
+  if (ok && kind == NUM_PATTERNS && argv[9][0] == 'x' && strlen(argv[9]) == 7) {
+    char *end;
+    first = (uint32_t)strtoul(argv[9] + 1, &end, 16);
+    ok = !*end;
+  } else
+    ok = ok && kind < NUM_PATTERNS;
+  ok = ok && (v[6] == 1 || v[6] == 2);
   bool turn = ok && strcmp(argv[11], "turn") == 0;
   if (!ok || (!turn && strcmp(argv[11], "upright") != 0) || v[2] + v[4] > v[0] ||
       v[3] + v[5] > v[1]) {

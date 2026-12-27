@@ -77,6 +77,7 @@ inkjet Normal equals inkjet Photo.
 | Natural / Vivid / VividText colour | Native plain paper uses the tables and dot method of the Windows default (Draft, Normal and Photographic quality, VividText). Captured Windows pages of graphics at this setting come out byte for byte the same, but for the login name Windows adds ([hbp.md §7.0](protocol/hbp.md#70-the-windows-driver)); `brother-color-match=printer` imitates the printer's own rendering instead. Natural is not offered. Photo, inkjet and transparency media use the Windows default there (Natural), with the same result. |
 | Print head correction | Native plain paper uses the nozzle and droplet data the printer reports, following the Windows driver's code; not yet compared with a corrected Windows print ([hbp.md §7.8](protocol/hbp.md#78-print-head-data)). |
 | Ink Save (outline style) | `brother-ink-save` is the Windows driver's outline effect on the native path. With `brother-color-match=printer` it scales the ink × 0.7 instead. Ignored on the printer path. |
+| Colour Enhancement | `brother-color-enhancement` with a number per slider, native path, `brother-color-match=windows`. Captured at both ends of the ranges offered: byte for byte the same. Ignored on the printer path. |
 | Duplex, long and short edge | Plain paper on A4, Letter, Executive or A5, not borderless. Verified on paper: native both edges, printer path long edge. |
 | Borderless | A4, Letter, A6, 4×6, 5×7, 5×8 and Photo L. Not yet checked on paper on either path. |
 | A3 / Tabloid | Not offered: the driver data marks A3 not printable. |

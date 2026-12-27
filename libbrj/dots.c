@@ -258,7 +258,13 @@ bool brj_dots_page(brj_dots_t *p, const brj_page_t *page, bool turned,
   int16_t *err = calloc(4 * elen, sizeof *err);
   uint8_t *bytes = malloc(3 * n + 4 * p->s.row_bytes);
   bool ok = ink && err && bytes;
-  brj_page_t *saved = NULL;
+  brj_page_t *enhanced = NULL, *saved = NULL;
+  if (ok && p->s.enhance) {
+    page = enhanced = brj_filter_enhance(page, p->s.src_dpi, p->s.src_width, p->s.src_height,
+                                         p->s.band_lines, &p->s.enhancement,
+                                         !p->s.color || p->s.grey);
+    ok = enhanced != NULL;
+  }
   if (ok && p->s.ink_save) {
     page = saved = brj_filter_ink_save(page, p->s.src_dpi, p->s.src_width, p->s.src_height);
     ok = saved != NULL;
@@ -273,6 +279,7 @@ bool brj_dots_page(brj_dots_t *p, const brj_page_t *page, bool turned,
       w.d.err[1][i] = brj_ink_seed[i & 255];
     ok = bands(p, &w);
   }
+  brj_page_free(enhanced);
   brj_page_free(saved);
   free(ink);
   free(err);

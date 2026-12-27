@@ -6,6 +6,7 @@
 #ifndef BRJ_HBP_SETTINGS_H
 #define BRJ_HBP_SETTINGS_H
 
+#include "filters.h"
 #include "hbp_passes.h"
 #include "model.h"
 
@@ -38,6 +39,8 @@ typedef struct brj_hbp_request_s {
   brj_bidi_t bidirectional; // brother-bidirectional
   brj_colors_t color_mode;  // brother-color-mode
   bool slow_drying;  // brother-slow-drying: plain paper that dries slowly
+  bool enhance;      // brother-color-enhancement=on, with the values below
+  brj_enhance_t enhancement;
   int duplex_mode;   // brother-two-sided-mode: 0, 1 or 2 (still less ink)
   bool ink_save;     // brother-ink-save=on
   bool borderless;   // all four media-col margins are 0
@@ -54,6 +57,8 @@ typedef struct brj_hbp_settings_s {
   bool exact;      // Brother's own halftoning (libbrj/dots.c)
   brj_duplex_t duplex;
   int duplex_mode;     // header '2S'
+  bool enhance;        // Brother's colour enhancement (filters.h)
+  brj_enhance_t enhancement;
   bool ink_save;       // Brother's filter (filters.h), not ink_scale
   bool slow_drying;    // prints with the ink of two-sided pages
   brj_colors_t colors; // never AUTO
@@ -87,6 +92,19 @@ void brj_hbp_set_mode(brj_hbp_settings_t *s, brj_mode_t mode);
 // driver asks programs for fits exactly; one of the paper's size is centred.
 void brj_hbp_area_origin(const brj_hbp_layout_t *l, unsigned in_w,
                          unsigned in_h, unsigned dpi, int *x, int *y);
+
+// The values of the colour enhancement: option name without the "brother-",
+// range -most .. most, and place in brj_enhance_t.
+typedef struct {
+  const char *name;
+  int most;
+  size_t offset;
+} brj_enhance_value_t;
+enum { BRJ_ENHANCE_VALUES = 7 };
+extern const brj_enhance_value_t brj_enhance_values[BRJ_ENHANCE_VALUES];
+
+// Sets one of them. false: no such name, or not a number in its range.
+bool brj_enhance_set(brj_enhance_t *e, const char *name, const char *value);
 
 // false only when HBP can't print this at all (unknown or unmeasured size);
 // err says why.

@@ -192,6 +192,8 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
     // Plain paper: less ink for paper that dries slowly, or on two sides.
     { "brother-slow-drying", "off", { "off", "on" } },
     { "brother-two-sided-mode", "normal", { "normal", "1", "2" } },
+    // Native: on uses the numbers below (brj_enhance_values).
+    { "brother-color-enhancement", "off", { "off", "on" } },
     // Native plain paper: like Brother's Windows driver, or like the printer.
     { "brother-color-match", "windows", { "windows", "printer" } },
     // Keep "printer" until the live text, duplex and media checks for
@@ -213,6 +215,17 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
     snprintf(name, sizeof(name), "%s-default", vendor[i].name);
     ippAddString(*driver_attrs, IPP_TAG_PRINTER, IPP_TAG_KEYWORD, name, NULL,
                  vendor[i].dflt);
+  }
+  static char numbers[BRJ_ENHANCE_VALUES][32];
+  for (int i = 0; i < BRJ_ENHANCE_VALUES; i++) {
+    const int most = brj_enhance_values[i].most;
+    char name[128];
+    snprintf(numbers[i], sizeof(numbers[i]), "brother-%s", brj_enhance_values[i].name);
+    d->vendor[d->num_vendor++] = numbers[i];
+    snprintf(name, sizeof(name), "%s-supported", numbers[i]);
+    ippAddRange(*driver_attrs, IPP_TAG_PRINTER, name, -most, most);
+    snprintf(name, sizeof(name), "%s-default", numbers[i]);
+    ippAddInteger(*driver_attrs, IPP_TAG_PRINTER, IPP_TAG_INTEGER, name, 0);
   }
   return true;
 }
@@ -336,6 +349,25 @@ static bool vendor_is(const pappl_pr_options_t *o, ipp_t *printer_attrs,
   return v && strcmp(v, value) == 0;
 }
 
+// The colour enhancement's numbers, from the same places; 0 for one out of
+// range.
+static brj_enhance_t vendor_enhancement(const pappl_pr_options_t *o, ipp_t *printer_attrs) {
+  brj_enhance_t e = {0};
+  for (int i = 0; i < BRJ_ENHANCE_VALUES; i++) {
+    char name[64], value[32];
+    snprintf(name, sizeof(name), "brother-%s", brj_enhance_values[i].name);
+    const char *v = cupsGetOption(name, o->num_vendor, o->vendor);
+    if (!v) {
+      strcat(name, "-default");
+      ipp_attribute_t *a = ippFindAttribute(printer_attrs, name, IPP_TAG_ZERO);
+      ippAttributeString(a, value, sizeof(value));
+      v = a ? value : "0";
+    }
+    brj_enhance_set(&e, brj_enhance_values[i].name, v);
+  }
+  return e;
+}
+
 // Zero margins on a size the device prints borderless (its media-col-database
 // has the same sizes as the model table).
 static bool passthru_borderless(const pappl_media_col_t *mc) {
@@ -371,6 +403,8 @@ static void warn_passthru_ignored(pappl_job_t *job, brj_job_t *bj,
     strcat(ignored, ", slow-drying paper");
   if (!vendor_is(o, pattrs, "brother-two-sided-mode", "normal"))
     strcat(ignored, ", two-sided mode");
+  if (vendor_is(o, pattrs, "brother-color-enhancement", "on"))
+    strcat(ignored, ", colour enhancement");
   if (!vendor_is(o, pattrs, "brother-bidirectional", "auto"))
     strcat(ignored, ", bidirectional printing");
   if (ignored[0])
@@ -500,6 +534,8 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     .duplex_mode = vendor_is(o, pattrs, "brother-two-sided-mode", "1")   ? 1
                    : vendor_is(o, pattrs, "brother-two-sided-mode", "2") ? 2
                                                                          : 0,
+    .enhance = vendor_is(o, pattrs, "brother-color-enhancement", "on"),
+    .enhancement = vendor_enhancement(o, pattrs),
     .borderless = margins_zero(&o->media),
     .printer_colors = vendor_is(o, pattrs, "brother-color-match", "printer"),
   };
@@ -579,6 +615,13 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     papplLogJob(job, PAPPL_LOGLEVEL_INFO, "Native HBP to %s:%d (%s, %ux%u).",
                 host, brj_raw_port, s.type->pwg,
                 s.x_dpi, s.y_dpi);
+    const brj_enhance_t *e = &s.enhancement;
+    if (s.enhance)
+      papplLogJob(job, PAPPL_LOGLEVEL_INFO,
+                  "Colour enhancement: density %d, white-balance %d, brightness %d, "
+                  "contrast %d, red %d, green %d, blue %d.",
+                  e->density, e->white_balance, e->brightness, e->contrast, e->red,
+                  e->green, e->blue);
   } else if (!start_passthru(job, o, bj, host, port, resource,
                              raster ? o->copies : 1)) {
     job_free(bj);
