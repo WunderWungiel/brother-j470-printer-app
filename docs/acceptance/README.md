@@ -18,6 +18,8 @@ Device hostnames appear as `BRWxxxxxxxxxxxx.local`, the PC's LCD name as
 [architecture](../architecture.md); what is and is not supported is in
 [compatibility](../compatibility.md).
 
+See also the [Windows parity checks](windows-parity.md) for the current branch’s offline results and pending paper tests.
+
 ## Outstanding hardware checks
 
 These were open at the review follow-up's audited revision (`c249153`) and
