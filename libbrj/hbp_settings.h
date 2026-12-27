@@ -23,12 +23,15 @@ typedef struct brj_hbp_request_s {
   bool photographic; // brother-quality=photographic
   bool ink_save;     // brother-ink-save=on
   bool borderless;   // all four media-col margins are 0
+  bool printer_colors; // plain paper: imitate the printer's own rendering
+                       // instead of Brother's Windows driver
 } brj_hbp_request_t;
 
 typedef struct brj_hbp_settings_s {
   brj_hbp_mode_t mode;
   bool color;      // stream carries C, M, Y (and K in plain mode); HQ is always colour
   bool use_k, bidir, borderless;
+  bool exact;      // plain paper through libbrj/plain.c (Windows-exact)
   brj_duplex_t duplex;
   const brj_media_size_t *size;
   const brj_media_type_t *type;

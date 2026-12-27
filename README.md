@@ -94,5 +94,9 @@ or private captures are skipped, and the reason is recorded in
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
 
-This project is not affiliated with Brother. It does not include or load
-any Brother software or data.
+One exception: `libbrj/plain_tables.c` holds colour, ink-curve and noise
+tables copied from Brother's MFC-J470DW driver, so that plain-paper prints
+match it exactly. Those numbers are Brother's, not ours, and the GPL grant
+does not cover them. No Brother program code is included or loaded.
+
+This project is not affiliated with Brother.

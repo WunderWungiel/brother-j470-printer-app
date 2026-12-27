@@ -21,6 +21,10 @@ extern pappl_pr_driver_t brj_drivers[1];
 // job runs).
 extern char brj_passthru_spool_dir[1024];
 extern char brj_hbp_spool_dir[1024];
+// Where the printer's head data is kept between jobs.
+extern char brj_state_dir[900];
+// false: print without asking the printer for its head data.
+extern bool brj_use_head_data;
 // The device's raw print port; its host is the brj-ipp URI's host.
 extern int brj_raw_port;
 // How long a sent native job waits for the device to close; 0: libbrj's

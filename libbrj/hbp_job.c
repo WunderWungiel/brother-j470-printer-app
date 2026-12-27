@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Native HBP job (tests/test_hbp_job.c): colour -> halftone -> writer into a
+// Native HBP job (tests/test_hbp_job.c): plain (Windows-exact plain paper) or
+// colour -> halftone (everything else) -> writer into a
 // spool file of page sections; finish() frames them with the job prologue
 // and epilogue and sends them to the raw port.
 #define _POSIX_C_SOURCE 200809L
@@ -7,6 +8,7 @@
 #include "color.h"
 #include "halftone.h"
 #include "hbp_writer.h"
+#include "plain.h"
 #include "net.h"
 #include "util.h"
 
@@ -30,6 +32,8 @@ struct brj_hbp_job_s {
   void *cancel_ctx;
   brj_hbp_settings_t s; // the writer points here
   int copies;
+  bool has_head;
+  brj_head_t head;
 
   char spool_path[PATH_MAX];
   FILE *spool;
@@ -40,6 +44,7 @@ struct brj_hbp_job_s {
   bool in_page, rotate;
   cups_page_header2_t hdr;
   unsigned channels, next_y;
+  brj_plain_t *plain;  // s.exact; then color, ht, pk and rot stay unused
   brj_color_t *color;
   brj_halftone_t *ht[4];
   unsigned np;
@@ -64,6 +69,8 @@ static void set_err(brj_hbp_job_t *j, const char *fmt, ...) {
 }
 
 static void page_free(brj_hbp_job_t *j) {
+  brj_plain_free(j->plain);
+  j->plain = NULL;
   brj_color_free(j->color);
   j->color = NULL;
   for (int i = 0; i < 4; i++) {
@@ -122,6 +129,10 @@ brj_hbp_job_t *brj_hbp_begin(const brj_hbp_cfg_t *cfg,
   j->cancel_ctx = cfg->cancel_ctx;
   j->s = *s;
   j->copies = copies > 0 ? copies : 1;
+  if (cfg->head) {
+    j->head = *cfg->head;
+    j->has_head = true;
+  }
 
   if (!j->host || !brj_make_dirs(cfg->spool_dir) ||
       snprintf(j->spool_path, sizeof j->spool_path, "%s/brj-job-XXXXXX",
@@ -180,22 +191,28 @@ bool brj_hbp_start_page(brj_hbp_job_t *j, const cups_page_header2_t *hdr,
   j->next_y = 0;
   j->np = s->color ? 4 : 1;
   j->rb = ((size_t)s->width_px * s->bits + 7) / 8;
-  j->color = brj_color_new(s, hdr->cupsWidth, hdr->cupsHeight, dpi, ch);
+
+  // Duplex: odd pages are fronts. Long-edge fronts are turned 180°.
+  unsigned sheet_side = j->pages % 2 + 1;
+  int side = s->duplex == BRJ_DUPLEX_NONE ? 0 : (int)sheet_side;
+  j->rotate = s->duplex == BRJ_DUPLEX_LONG && side == 1;
+
   j->white = malloc(hdr->cupsBytesPerLine);
-  bool ok = j->color && j->white;
-  for (unsigned i = 0; i < j->np && ok; i++) {
+  if (s->exact)
+    j->plain = brj_plain_new(s, hdr->cupsWidth, hdr->cupsHeight, dpi, ch,
+                             j->has_head ? &j->head : NULL, j->rotate);
+  else
+    j->color = brj_color_new(s, hdr->cupsWidth, hdr->cupsHeight, dpi, ch);
+  bool ok = (j->plain || j->color) && j->white;
+  for (unsigned i = 0; i < j->np && ok && !j->plain; i++) {
     j->ht[i] = brj_halftone_new(s->width_px, s->levels, s->bits);
     j->pk[i] = malloc(j->rb);
     ok = j->ht[i] && j->pk[i];
   }
 
-  // Duplex: odd pages are fronts. Long-edge fronts are turned 180°, which
-  // needs the whole page of device rows.
-  unsigned sheet_side = j->pages % 2 + 1;
-  int side = s->duplex == BRJ_DUPLEX_NONE ? 0 : (int)sheet_side;
-  j->rotate = s->duplex == BRJ_DUPLEX_LONG && side == 1;
+  // plain.c turns the page itself; here it takes a page of device rows.
   j->dev_rows = (unsigned)((unsigned long)s->layout->height_px * s->y_dpi / 600);
-  if (ok && j->rotate) {
+  if (ok && j->rotate && !j->plain) {
     j->rot = calloc((size_t)j->dev_rows * j->np, sizeof *j->rot);
     ok = j->rot != NULL;
   }
@@ -239,6 +256,16 @@ static bool emit_row(void *ctx, const uint8_t *const *ink) {
   return true;
 }
 
+static bool emit_plain(void *ctx, const uint8_t *const *planes) {
+  brj_hbp_job_t *j = ctx;
+  bool any = planes[0] || planes[1] || planes[2] || planes[3];
+  return brj_hbp_writer_row(j->w, any ? planes : NULL);
+}
+
+static unsigned next_nozzle(void *ctx) {
+  return brj_hbp_writer_next_nozzle(((brj_hbp_job_t *)ctx)->w);
+}
+
 bool brj_hbp_write_line(brj_hbp_job_t *j, unsigned y, const unsigned char *line) {
   if (!j || !line || j->failed || !j->in_page)
     return false;
@@ -247,12 +274,16 @@ bool brj_hbp_write_line(brj_hbp_job_t *j, unsigned y, const unsigned char *line)
             j->hdr.cupsHeight);
     return false;
   }
-  for (; j->next_y <= y; j->next_y++)
-    if (!brj_color_line(j->color, j->next_y == y ? line : j->white, emit_row,
-                        j)) {
-      set_err(j, "cannot write page %u to the spool file", j->pages + 1);
+  for (; j->next_y <= y; j->next_y++) {
+    const uint8_t *l = j->next_y == y ? line : j->white;
+    if (j->plain ? !brj_plain_line(j->plain, l)
+                 : !brj_color_line(j->color, l, emit_row, j)) {
+      set_err(j, j->plain ? "out of memory for page %u"
+                          : "cannot write page %u to the spool file",
+              j->pages + 1);
       return false;
     }
+  }
   return true;
 }
 
@@ -291,8 +322,10 @@ bool brj_hbp_end_page(brj_hbp_job_t *j) {
   if (!j || j->failed || !j->in_page)
     return false;
   errno = 0; // a failure without errno is an allocation or encoding one
-  bool ok = brj_color_flush(j->color, emit_row, j) &&
-            (!j->rotate || emit_rotated(j)) && brj_hbp_writer_page_end(j->w);
+  bool ok = j->plain ? brj_plain_finish(j->plain, emit_plain, next_nozzle, j)
+                     : brj_color_flush(j->color, emit_row, j) &&
+                           (!j->rotate || emit_rotated(j));
+  ok = ok && brj_hbp_writer_page_end(j->w);
   int e = errno;
   page_free(j);
   if (!ok) {

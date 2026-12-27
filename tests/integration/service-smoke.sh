@@ -262,7 +262,7 @@ cat >"$TMP/vendor.test" <<'TEST'
   ATTR charset attributes-charset utf-8
   ATTR language attributes-natural-language en
   ATTR uri printer-uri $uri
-  ATTR keyword requested-attributes brother-quality-supported,brother-quality-default,brother-ink-save-supported,brother-ink-save-default,brother-rendering-supported,brother-rendering-default
+  ATTR keyword requested-attributes brother-color-match-supported,brother-color-match-default,brother-quality-supported,brother-quality-default,brother-ink-save-supported,brother-ink-save-default,brother-rendering-supported,brother-rendering-default
   STATUS successful-ok
 }
 TEST
@@ -271,6 +271,8 @@ grep -q 'brother-quality-supported (1setOf keyword) = standard,photographic$' <<
   grep -q 'brother-quality-default (keyword) = standard$' <<<"$VATTRS" &&
   grep -q 'brother-ink-save-supported (1setOf keyword) = off,on$' <<<"$VATTRS" &&
   grep -q 'brother-ink-save-default (keyword) = off$' <<<"$VATTRS" &&
+  grep -q 'brother-color-match-supported (1setOf keyword) = windows,printer$' <<<"$VATTRS" &&
+  grep -q 'brother-color-match-default (keyword) = windows$' <<<"$VATTRS" &&
   grep -q 'brother-rendering-supported (1setOf keyword) = native,printer,auto$' <<<"$VATTRS" &&
   grep -q 'brother-rendering-default (keyword) = printer$' <<<"$VATTRS" ||
   fail "vendor attributes wrong: $VATTRS"
@@ -377,6 +379,10 @@ job_status "$JOB_ID"
 wait_for 20 has_raw 1 || fail "no HBP job reached the fake 9100 within 20 s"
 check_hbp "$TMP/raw-out/job-2.hbp" 1
 (($(num_output) == 1)) || fail "the native job also reached the IPP fake"
+# The driver asked the printer for its head data first, and kept the answer.
+grep -q '^head data: 54 queries$' "$TMP/raw.log" || fail "no print head query"
+HEAD_FILE=$(echo "$TMP"/state/head-*.pjl)
+[[ $(stat -c %a "$HEAD_FILE") == 600 ]] || fail "print head data was not saved privately"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the native job"
 ln -sfn "$TMP/spool" "$TMP/spool-link"
 

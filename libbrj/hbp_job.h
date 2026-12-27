@@ -6,6 +6,7 @@
 #define BRJ_HBP_JOB_H
 
 #include "hbp_settings.h"
+#include "head.h"
 
 #include <cups/raster.h>
 #include <stdbool.h>
@@ -22,6 +23,7 @@ typedef struct brj_hbp_cfg_s {
   // After the last byte the device keeps the connection open while it works
   // through its buffer: 13-18 s for a two-page job. 0: 120000.
   int close_timeout_ms;
+  const brj_head_t *head;              // print head data, copied; NULL: none
   bool (*canceled)(void *ctx); void *cancel_ctx; // checked during connect, send and retry
 } brj_hbp_cfg_t;
 

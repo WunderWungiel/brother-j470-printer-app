@@ -5,5 +5,13 @@ Source: https://github.com/WunderWungiel/brother-j470-printer-app
 Files: *
 Copyright: 2026 Wunder Wungiel
 License: GPL-3.0-or-later
+
+Files: libbrj/plain_tables.c
+Copyright: Brother Industries, Ltd.
+License: Brother-data
+ Numeric tables taken from Brother's MFC-J470DW printer driver. Brother's
+ packages say "All Rights Reserved"; no redistribution licence is known.
+
+License: GPL-3.0-or-later
  On Debian systems, the full text of the GNU General Public License
  version 3 is in /usr/share/common-licenses/GPL-3.

@@ -24,6 +24,9 @@ libbrj = static_library('brj',
   'libbrj/hbp_writer.c',
   'libbrj/color.c',
   'libbrj/halftone.c',
+  'libbrj/plain.c',
+  'libbrj/plain_tables.c',
+  'libbrj/head.c',
   'libbrj/net.c',
   'libbrj/hbp_job.c',
   'libbrj/scan_proto.c',
@@ -67,7 +70,7 @@ brother_j470 = executable('brother-j470',
 
 test_inc = include_directories('tests')
 foreach t : ['model', 'status', 'raster_util', 'passthru', 'hbp_settings',
-           'color', 'halftone', 'scan_proto', 'scan_page', 'scan_out', 'escl_xml', 'skey',
+           'color', 'halftone', 'plain', 'head', 'scan_proto', 'scan_page', 'scan_out', 'escl_xml', 'skey',
            'util']
   test(t, executable('test_' + t, 'tests/test_' + t + '.c',
     include_directories: test_inc,
@@ -179,6 +182,13 @@ test('hbp-encoder', python3,
   env: {'BRJ': brj.full_path()},
   depends: brj,
   timeout: 600)
+
+# Every dot of plain pages against Brother's captures, when they are present.
+test('plain-exact', python3,
+  args: ['-I', meson.project_source_root() / 'tests' / 'tools' / 'test_plain_exact.py'],
+  env: {'BRJ': brj.full_path()},
+  depends: brj,
+  timeout: 300)
 
 # `brj scan` against fake54921.py: synthetic always, capture replay when
 # fixtures/private/scan is present.

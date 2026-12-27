@@ -338,6 +338,8 @@ static pappl_system_t *create_service_system(int num_options, cups_option_t *opt
   snprintf(brj_hbp_spool_dir, sizeof(brj_hbp_spool_dir),
            "/proc/self/fd/%d", children[HBP].fd);
 
+  snprintf(brj_state_dir, sizeof(brj_state_dir), "%s", state_dir);
+  brj_use_head_data = strcmp(env_or("BRJ_HEAD_DATA", "on"), "off") != 0;
   snprintf(state_file, sizeof(state_file), "%s/state.conf", state_dir);
   if (!brj_make_dirs(state_dir)) {
     fprintf(stderr, "brother-j470: cannot create state directory '%s': %s\n",

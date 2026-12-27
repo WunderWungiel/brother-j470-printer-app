@@ -132,6 +132,7 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
 
   // 10-12.
   s->use_k = s->mode == BRJ_HBP_PLAIN;
+  s->exact = s->use_k && !rq->printer_colors;
   s->bidir = !(rq->quality == IPP_QUALITY_HIGH && s->mode == BRJ_HBP_PLAIN);
   s->ink_scale = 1.0f;
   if (rq->quality == IPP_QUALITY_DRAFT)

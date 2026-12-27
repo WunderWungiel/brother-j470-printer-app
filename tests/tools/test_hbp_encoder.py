@@ -252,7 +252,6 @@ def ink_in_boxes(data, boxes):
 PATCH_BOXES = [(15, 105, 15, 105), (175, 265, 15, 105), (15, 105, 175, 265), (175, 265, 175, 265)]
 BLACK_PAGES = ("k100", "square-0in", "square-1in", "square-2in")
 INK_TOL = 0.10   # relative
-PLAIN_LIMIT = 0.70   # C, M, Y on plain paper (libbrj/model.c)
 
 
 @unittest.skipUnless(os.path.exists(MANIFEST), "fixtures/private/hbp absent")
@@ -367,10 +366,8 @@ class TestEncoderVsBrother(unittest.TestCase):
                     self.assertLessEqual(abs(o[3] - t[3]), TOL_Y, msg)
 
     def test_solid_ink(self):
-        # Ink limits per media type (hbp.md §7.6): on HQ media a solid C, M or
-        # Y patch carries Brother's ink on its own plane. Plain colour is
-        # deliberately stronger, up to PLAIN_LIMIT, to match the printer's own
-        # rendering. Pure black carries Brother's total everywhere. Over-inking cockles plain paper into
+        # Ink per media type (hbp.md §7.6): a solid C, M or Y patch carries
+        # Brother's ink on its own plane. Pure black carries Brother's total everywhere. Over-inking cockles plain paper into
         # the head (docs/acceptance/printing.md, Step 2).
         checked = 0
         for case, opts in self.cases:
@@ -384,8 +381,7 @@ class TestEncoderVsBrother(unittest.TestCase):
             with self.subTest(case=name, opts=opts):
                 if case["page"] == "cmyk-patches":
                     x0, x1, y0, y1, _ = ink_bbox(theirs)[0]
-                    hq = hbpdump.parse(theirs)[1][0].get("I") == hbpdump.MODE_HQ
-                    dpi = 1200 if hq else 600
+                    dpi = 1200 if hbpdump.parse(theirs)[1][0].get("I") == hbpdump.MODE_HQ else 600
                     if (x1 - x0) * 72 / dpi < 275 or (y1 - y0) * 72 / hbpdump.FEED_UNITS_PER_INCH < 275:
                         continue   # page narrower than the 280 pt patch grid: patches clipped
                     o = ink_in_boxes(ours, PATCH_BOXES)
@@ -394,12 +390,7 @@ class TestEncoderVsBrother(unittest.TestCase):
                         continue   # mono: one K plane, nothing per colour
                     for i, pl in enumerate("CMY"):
                         msg = f"{pl} patch: ours {o[i]} Brother {t[i]}"
-                        if hq:
-                            self.assertLessEqual(abs(o[i][pl] - t[i][pl]),
-                                                 INK_TOL * t[i][pl], msg)
-                        else:
-                            self.assertLessEqual(o[i][pl], PLAIN_LIMIT + 0.005, msg)
-                            self.assertGreaterEqual(o[i][pl], t[i][pl], msg)
+                        self.assertLessEqual(abs(o[i][pl] - t[i][pl]), INK_TOL * t[i][pl], msg)
                 else:
                     o, = ink_in_boxes(ours, [(0, 30, 0, 30)])
                     t, = ink_in_boxes(theirs, [(0, 30, 0, 30)])
@@ -441,7 +432,8 @@ class TestCalibrationCoverage(unittest.TestCase):
                   "-sOutputFile=" + pwg, ps])
             _run([os.environ["BRJ"], "hbp", pwg, hbp,
                   "-o", "media=iso_a4_210x297mm", "-o", "media-type=stationery",
-                  "-o", "print-color-mode=color", "-o", "print-quality=normal"])
+                  "-o", "print-color-mode=color", "-o", "print-quality=normal",
+                  "-o", "brother-color-match=printer"])
             ours = measure.measure(hbp, "calibration")["patches"]
         layout = pages.calibration_layout(*pages.SIZES_PT["A4"])
         self.assertEqual(len(ours), len(layout))

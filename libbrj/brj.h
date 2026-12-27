@@ -12,6 +12,8 @@
 #include "halftone.h"
 #include "net.h"
 #include "hbp_job.h"
+#include "head.h"
+#include "plain.h"
 #include "scan_proto.h"
 #include "scan_page.h"
 #include "scan.h"

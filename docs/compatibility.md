@@ -71,7 +71,8 @@ inkjet Normal equals inkjet Photo.
 | Print dialog | Size, borderless, media type, Draft/Normal/High, colour/grey and two-sided appear in Linux print dialogs. The rendering path, ink-save and resolution do not, because CUPS drops vendor options; set them as defaults of a queue, or let `brother-rendering=auto` pick the path (user guide: [second queue](usage.md#a-second-queue-for-the-other-way), [auto](usage.md#let-the-driver-choose)). |
 | 300 / 600 dpi | Both accepted as input. Native prints 600×300 (plain) or 1200×2400 (HQ media); the printer path sends 300 dpi. |
 | Six media types plus custom media | Seven `media-type` values (plain, heavyweight plain, inkjet, matte, glossy, high-gloss, transparency), each with Brother's captured mode and ink limit on the native path. No custom media types; sizes are the fixed measured list. |
-| Natural / Vivid / VividText colour | Not offered. Native plain colour uses one table, fitted to the printer's own rendering on plain paper; HQ colour and mono use the uncalibrated conversion. |
+| Natural / Vivid / VividText colour | Native plain paper prints as the Windows default (Normal quality, VividText), with the same tables and dot placement ([hbp.md §7.7](protocol/hbp.md#77-plain-paper-exactly-as-brothers-driver)); `brother-color-match=printer` imitates the printer's own rendering instead. Natural is not offered. HQ media use the uncalibrated conversion. |
+| Print head correction | Native plain paper uses the nozzle and droplet data the printer reports, as Windows does ([hbp.md §7.8](protocol/hbp.md#78-print-head-data)). |
 | Ink Save (outline style) | `brother-ink-save` scales native ink × 0.7; it is not the Windows outline effect. Ignored on the printer path. |
 | Duplex, long and short edge | Plain paper on A4, Letter, Executive or A5, not borderless. Verified on paper: native both edges, printer path long edge. |
 | Borderless | A4, Letter, A6, 4×6, 5×7, 5×8 and Photo L. Not yet checked on paper on either path. |
@@ -90,8 +91,8 @@ inkjet Normal equals inkjet Photo.
 - Windows utilities and any desktop GUI beyond the standard dialogs and
   the service's web pages.
 - Sibling models and packaging for other distributions.
-- Brother binaries, tables or data files at runtime: none are shipped or
-  loaded.
+- Brother programs: none are shipped or loaded. The only Brother data is the
+  plain-paper tables in `libbrj/plain_tables.c`.
 
 Open live checks (borderless and envelope stock, mid-send cancel, panel
 copy contention, mail attachments) are tracked in the

@@ -517,6 +517,19 @@ bool brj_hbp_writer_row(brj_hbp_writer_t *w, const uint8_t *const *planes) {
   return flush_static(w, &y);
 }
 
+unsigned brj_hbp_writer_next_nozzle(brj_hbp_writer_t *w) {
+  if (!w || !w->in_page || w->k >= w->max_rows)
+    return 0;
+  unsigned y = w->y0 + w->step * w->k;
+  if (w->sched == SCHED_PLAIN_BORDERED) {
+    // These passes use nozzles 1..209 (Brother's pass table; P[1] = 1).
+    bool same = w->has_open && y <= w->open.pos + NOZZLE_PITCH * (w->rpp - 1);
+    return 1 + (same ? (y - w->open.pos) / NOZZLE_PITCH : 0);
+  }
+  long c = assign(w, y, w->T - 8400);
+  return c < 0 ? 0 : (y - w->cands[c].pos) / NOZZLE_PITCH;
+}
+
 bool brj_hbp_writer_page_end(brj_hbp_writer_t *w) {
   if (!w || w->failed || !w->in_page)
     return false;

@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 
 pappl_pr_driver_t brj_drivers[1] = {
@@ -20,6 +21,8 @@ pappl_pr_driver_t brj_drivers[1] = {
 
 char brj_passthru_spool_dir[1024];
 char brj_hbp_spool_dir[1024];
+char brj_state_dir[900];
+bool brj_use_head_data = true;
 int brj_raw_port = 9100;
 int brj_raw_close_timeout_ms = 0;
 const char *brj_device_host = NULL;
@@ -182,6 +185,8 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
   static const struct { const char *name, *dflt, *values[3]; } vendor[] = {
     { "brother-quality", "standard", { "standard", "photographic" } },
     { "brother-ink-save", "off", { "off", "on" } },
+    // Native plain paper: like Brother's Windows driver, or like the printer.
+    { "brother-color-match", "windows", { "windows", "printer" } },
     // Keep "printer" until the live text, duplex and media checks for
     // native default promotion pass (docs/acceptance/README.md).
     { "brother-rendering", "printer", { "native", "printer", "auto" } },
@@ -387,6 +392,49 @@ static bool start_passthru(pappl_job_t *job, pappl_pr_options_t *o,
   return true;
 }
 
+// The printer's own nozzle and droplet data, which Brother's Windows driver
+// corrects plain paper with. Kept in the state directory and read again once
+// a day; a printer that can't answer now only costs the correction.
+static bool head_data(pappl_job_t *job, const char *host, brj_head_t *h) {
+  static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+  static time_t retry_at; // after a failure, leave the printer alone a while
+  if (!brj_use_head_data)
+    return false;
+  char path[1200], name[256];
+  snprintf(name, sizeof(name), "%s", host);
+  for (char *p = name; *p; p++)
+    if (*p == '/')
+      *p = '_';
+  snprintf(path, sizeof(path), "%s/head-%s.pjl", brj_state_dir, name);
+
+  pthread_mutex_lock(&mutex);
+  struct stat st;
+  time_t now = time(NULL);
+  bool have = brj_head_load(path, h);
+  bool fresh = have && stat(path, &st) == 0 && st.st_mtime <= now &&
+               now - st.st_mtime < 24 * 60 * 60;
+  if (!fresh && now >= retry_at && brj_devlock_try(BRJ_DEV_PROBE)) {
+    brj_head_t got;
+    char *raw;
+    bool ok = brj_head_query(host, brj_raw_port, 8000, &got, &raw,
+                             job_canceled, job);
+    brj_devlock_release();
+    if (ok) {
+      *h = got;
+      have = true;
+      if (!brj_head_save(path, raw))
+        papplLogJob(job, PAPPL_LOGLEVEL_WARN,
+                    "Unable to save the print head data in '%s'.", path);
+      free(raw);
+    } else
+      retry_at = now + 10 * 60;
+  }
+  pthread_mutex_unlock(&mutex);
+  papplLogJob(job, PAPPL_LOGLEVEL_INFO, "Print head correction: %s.",
+              have ? "from the printer" : "none, the printer sent no data");
+  return have;
+}
+
 static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
                       pappl_device_t *device) {
   (void)device;
@@ -421,6 +469,7 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     .photographic = vendor_is(o, pattrs, "brother-quality", "photographic"),
     .ink_save = vendor_is(o, pattrs, "brother-ink-save", "on"),
     .borderless = margins_zero(&o->media),
+    .printer_colors = vendor_is(o, pattrs, "brother-color-match", "printer"),
   };
   if (vendor_is(o, pattrs, "brother-rendering", "auto")) {
     const char *reason;
@@ -451,7 +500,10 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
   if (native) {
     if (s.warning[0])
       job_note(job, bj, "%s", s.warning);
+    brj_head_t head;
+    bool have_head = s.exact && head_data(job, host, &head);
     brj_hbp_cfg_t cfg = {
+      .head = have_head ? &head : NULL,
       .host = host, .port = brj_raw_port,
       .spool_dir = brj_hbp_spool_dir,
       .max_attempts = 3, .retry_delay_ms = 10000,

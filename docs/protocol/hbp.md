@@ -92,8 +92,8 @@ SlowDrying is plain-only.
 On plain paper it also tries `lut/brheadparadc_12.bin` and
 `lut/brheadparan0_12.bin`, which are missing too. So **Linux plain-paper
 output uses the filter's built-in fallback colour conversion**, not a tuned
-table. `libbrj` does its own colour management and does not aim to match
-Linux plain-paper output byte-for-byte.
+table. That fallback is the Windows driver's plain-paper table too, and
+`libbrj` reproduces its output dot for dot (§7.7).
 
 The filter takes RGB only (gs `ppmraw`). Gray-0 / RGB (0,0,0) maps to pure
 K. CMYK `0 0 0 1` in the PostScript becomes rich black (C+M+Y+K) after
@@ -543,7 +543,8 @@ the limit depends only on the media.
 - `libbrj` scales each plane by its limit, then scales all planes down
   together if their sum passes the cap (`brj_media_type_t.ink_max`,
   `ink_total`).
-- **What `libbrj` uses for plain paper.** C, M and Y go up to **0.70**, not
+- **`brother-color-match=printer`.** The rest of this section describes this
+  option; by default plain paper follows §7.7. C, M and Y go up to **0.70**, not
   the filter's 0.57–0.59. The printer's own rendering is stronger than the
   filter: scanned side by side, its solid C, M and Y match native patches at
   0.72–0.75. On large solid areas 0.75 rippled the paper a little more than
@@ -567,6 +568,66 @@ the limit depends only on the media.
   - **Scope.** Measured for colour on `stationery` at normal quality. Other
     plain-colour settings use the same table with their quality scaling. HQ
     composite colour and plain mono keep the uncalibrated conversion.
+
+### 7.7 Plain paper exactly as Brother's driver
+
+From the decompiled Windows driver (`breni13a.dll`) and Linux filter. For
+plain paper both hold the same tables and the same algorithm.
+`libbrj/plain.c` implements it; `tests/tools/test_plain_exact.py` compares
+every dot with the Linux filter's captures: 0 differences on `base`, `k100`,
+`grey-ramp`, `rgb-ramp`, `photo-like`, `mono` and `k100-mono`. No print
+stream from Windows itself has been captured.
+
+Input is the imageable area at 600×600 dpi; output is 600×300 dpi.
+
+1. **Colour.** 254 counts as 255. A 17³ RGB lattice gives C, M, Y, K
+   (0–1023) by tetrahedral interpolation; the lattice is the driver's
+   "Vivid", its default for plain paper. Mono uses
+   `255 − (30R + 59G + 11B)/100` and a curve of its own, K only.
+2. **Ink curves**, one for C, M and Y and one for K. If the sum passes 1148,
+   C, M and Y are scaled down to fit.
+3. **Vertical smoothing.** Row *k* is (line 2k−1 + 2 × line 2k + line 2k+1)/4.
+4. **Head correction** (§7.8), Windows only: × droplet factor.
+5. **Error diffusion**, serpentine, with noise-modulated thresholds, over the
+   columns between the page's leftmost and rightmost ink. Dot sizes 1–4 stand
+   for 166, 235, 489 and 1023 ink (K: 195, 209, 465, 1023).
+
+Details that change dots:
+
+- The noise field is 256×256, mirrored per plane. Its row, the three-row error
+  phase and the direction count from the first row of the imageable area,
+  blank rows included.
+- The error rows start at 0, except cyan's, which starts from a fixed table.
+- The Linux filter takes the page's full width as the right ink edge. The
+  Windows driver trims it, and so does `libbrj`.
+- 808 of the 39 304 interpolation weights are one lower than the formula gives
+  (rounding in Brother's generator); `brj_plain_weight_fix` keeps them.
+
+Draft and ink-save scale the ink after step 4. That is ours, not Brother's.
+Two-sided pages use the same method; Brother has separate tables for them,
+which are not decoded.
+
+### 7.8 Print head data
+
+The Windows driver reads per-head data over port 9100 with PJL queries, which
+print nothing: `@PJL DINQUIRE <name>` after a UEL, each answered with a quoted
+hex string (last byte: 8-bit sum of the others) and a form feed.
+
+| Name | Bytes | Meaning |
+|---|---|---|
+| `{K,C,M,Y}{1,2,3}PARAM{0,1,2}` | 100 + 100 + 11 | strength of nozzles 0–209, three tables per ink |
+| `KCMYRATIO0…7` | 16 | weight per ink and dot size |
+| `KCMYCORRECTION0…8` | 85 | five 17-byte entries: ratio row, then a table number per ink and dot size (3, 2, 1, 4) |
+| `DROPLETCORRECTION0` | 8 | big-endian thousandths for K, C, M, Y |
+
+- **Droplets:** ink × factor/1000, capped at 1023. The factor is lowered if the
+  ink curve's end would pass full scale.
+- **Nozzles:** the ink a dot stands for becomes
+  `(v × weight/128 + 1023) × ink/1023`, so a strong nozzle places fewer dots.
+  Strength bytes above F7 mean 4 × byte − 744. Thresholds do not change. Plain
+  normal quality uses the first correction entry.
+- Bordered passes print with nozzles 1–209; borderless pages and envelopes use
+  0–209.
 
 The first version had no limits and filled solids at 0.94–1.0 on every media. The
 first live page (plain A4 `cmyk-patches`) cockled under the cyan patch and

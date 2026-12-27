@@ -19,8 +19,8 @@ browser ─HTTP─ PAPPL web UI and /buttons ───────▶ ┘   PAPP
                      MFC-J470DW: IPP 631, raw 9100, scan TCP 54921, SNMP 161, button events to UDP 54925
 ```
 
-The design goal is one process and one settings place, no Brother binary,
-table or data file at runtime, and nothing worse than the printer's own
+The design goal is one process and one settings place, no Brother program
+at runtime (the only Brother data is `libbrj/plain_tables.c`), and nothing worse than the printer's own
 driverless printing: removing the service leaves the user where they
 started.
 
@@ -29,8 +29,8 @@ started.
 | Program | Source | Role |
 |---|---|---|
 | `brother-j470` | `src/main.c` → `papplMainloop` | The service (`server` sub-command). Other PAPPL sub-commands talk to a running service over PAPPL's Unix socket; for those, `brj_cli_system_cb` creates a metadata-only system that touches no spool or state. |
-| `brj` | `src/brj.c` | Development and scripting CLI over `libbrj`: `hbp` (PWG → HBP file), `send` (file to port 9100), `status`, `scan`. It is a separate process and does not take the service's device lock. |
-| `libbrj` | `libbrj/` | Everything Brother-specific: model tables (`model`), status query (`status`), pass-through (`passthru`), HBP settings, writer, compression, colour and halftone (`hbp_*`, `color`, `halftone`), TCP helpers (`net`), clock, sleep and directory helpers (`util`), scan protocol, page assembly and output (`scan_*`), eSCL XML (`escl_xml`) and button registration (`skey`). Unit-tested without PAPPL. |
+| `brj` | `src/brj.c` | Development and scripting CLI over `libbrj`: `hbp` (PWG → HBP file), `send` (file to port 9100), `status`, `head` (save the print head data), `scan`. It is a separate process and does not take the service's device lock. |
+| `libbrj` | `libbrj/` | Everything Brother-specific: model tables (`model`), status query (`status`), pass-through (`passthru`), HBP settings, writer, compression (`hbp_*`), Windows-exact plain paper (`plain`, `plain_tables`) with print head data (`head`), colour and halftone for everything else (`color`, `halftone`), TCP helpers (`net`), clock, sleep and directory helpers (`util`), scan protocol, page assembly and output (`scan_*`), eSCL XML (`escl_xml`) and button registration (`skey`). Unit-tested without PAPPL. |
 
 Inside the service:
 
@@ -58,8 +58,10 @@ reason. The two paths:
   to `ipp://<host>:631/ipp/print`.
 - **Native** (`libbrj/hbp_*`): `hbp_settings` resolves the request against
   the measured layouts and downgrades combinations the device cannot do;
-  `color` converts to ink amounts (the measured table for plain colour),
-  `halftone` diffuses, and `hbp_writer` schedules passes and writes the
+  `plain` turns plain-paper pages into the dots Brother's Windows driver
+  would print, once a page is complete; HQ media, and plain paper with
+  `brother-color-match=printer`, go through `color` (ink amounts) and
+  `halftone` (diffusion) line by line; then `hbp_writer` schedules passes and writes the
   HBP stream into a spool file, sent to `<host>:9100` when the job ends.
 
 **Vendor options and CUPS.** CUPS's `ipp` backend forwards standard job

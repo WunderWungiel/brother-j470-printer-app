@@ -26,6 +26,7 @@ static int usage(void) {
   fputs("usage: brj hbp <in.pwg> <out.hbp> [-o key=value ...]\n"
         "       brj send <file.hbp> [--host H] [--port 9100]\n"
         "       brj status [--host H]\n"
+        "       brj head <out.pjl> [--host H] [--port 9100]\n"
         "       brj scan [--host H] [--port N] [--source auto|flatbed|adf]\n"
         "                [--mode color|gray|lineart] [--resolution DPI]\n"
         "                [--area X,Y,W,H] [--brightness N] [--contrast N] -o OUT\n"
@@ -33,7 +34,8 @@ static int usage(void) {
         "\n"
         "hbp keys: media, media-type, sides, print-color-mode (color|monochrome),\n"
         "  print-quality (draft|normal|high), brother-quality (standard|photographic),\n"
-        "  brother-ink-save (on|off), borderless (true|false), copies\n"
+        "  brother-ink-save (on|off), borderless (true|false), copies,\n"
+        "  brother-color-match (windows|printer), head=FILE (from `brj head`)\n"
         "\n"
         "scan: --area is in mm from the glass's top-left corner; OUT's extension\n"
         "  (.pnm .ppm .pgm .pbm .png .jpg .jpeg) picks the format; with %d in OUT\n"
@@ -53,7 +55,8 @@ static bool parse_bool(const char *v, const char *yes, const char *no, bool *out
 }
 
 // One `key=value`. false: unknown key or bad value (message printed).
-static bool set_option(const char *kv, brj_hbp_request_t *rq, int *copies) {
+static bool set_option(const char *kv, brj_hbp_request_t *rq, int *copies,
+                       const char **head) {
   const char *eq = strchr(kv, '=');
   if (!eq || eq == kv) {
     fprintf(stderr, "brj: option '%s' is not key=value\n", kv);
@@ -89,6 +92,10 @@ static bool set_option(const char *kv, brj_hbp_request_t *rq, int *copies) {
          parse_bool(v, "photographic", "normal", &rq->photographic);
   else if (KEY("brother-ink-save"))
     ok = parse_bool(v, "on", "off", &rq->ink_save);
+  else if (KEY("brother-color-match"))
+    ok = parse_bool(v, "printer", "windows", &rq->printer_colors);
+  else if (KEY("head"))
+    ok = *(*head = v) != '\0';
   else if (KEY("borderless"))
     ok = parse_bool(v, "true", "false", &rq->borderless);
   else if (KEY("copies")) {
@@ -206,11 +213,12 @@ static int cmd_hbp(int argc, char **argv) {
   const char *in = NULL, *out = NULL;
   brj_hbp_request_t rq = {.color = true, .quality = IPP_QUALITY_NORMAL};
   int copies = 1;
+  const char *head_file = NULL;
   for (int i = 0; i < argc; i++) {
     if (strcmp(argv[i], "-o") == 0) {
       if (++i >= argc)
         return usage();
-      if (!set_option(argv[i], &rq, &copies))
+      if (!set_option(argv[i], &rq, &copies, &head_file))
         return 1;
     } else if (!in)
       in = argv[i];
@@ -230,6 +238,11 @@ static int cmd_hbp(int argc, char **argv) {
   }
   if (s.warning[0])
     fprintf(stderr, "brj: warning: %s\n", s.warning);
+  brj_head_t head;
+  if (head_file && !brj_head_load(head_file, &head)) {
+    fprintf(stderr, "brj: %s: not a file saved by `brj head`\n", head_file);
+    return 1;
+  }
 
   int ifd = open(in, O_RDONLY);
   if (ifd < 0) {
@@ -247,6 +260,7 @@ static int cmd_hbp(int argc, char **argv) {
     .host = "-", .port = 0, // unused: output goes to a file
     .spool_dir = tmp && *tmp ? tmp : "/tmp",
     .max_attempts = 1, .io_timeout_ms = IO_TIMEOUT_MS,
+    .head = head_file ? &head : NULL,
   };
   brj_hbp_job_t *j = brj_hbp_begin(&cfg, &s, copies);
   if (!j) {
@@ -574,6 +588,27 @@ static int cmd_scan(int argc, char **argv) {
   return 1;
 }
 
+// Saves the print head data. Queries only: prints nothing, changes nothing.
+static int cmd_head(int argc, char **argv) {
+  const char *host = getenv("BRJ_DEVICE_HOST"), *out = NULL;
+  int port = 9100;
+  if (!parse_net_args(argc, argv, &host, &port, &out) || !out)
+    return usage();
+  if (!have_host(host))
+    return 2;
+  brj_head_t h;
+  char *raw;
+  if (!brj_head_query(host, port, 30000, &h, &raw, NULL, NULL)) {
+    fprintf(stderr, "brj: no print head data from %s:%d\n", host, port);
+    return 1;
+  }
+  bool ok = brj_head_save(out, raw);
+  if (!ok)
+    fprintf(stderr, "brj: %s: %s\n", out, strerror(errno));
+  free(raw);
+  return ok ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
   if (argc < 2)
     return usage();
@@ -583,6 +618,8 @@ int main(int argc, char **argv) {
     return cmd_send(argc - 2, argv + 2);
   if (strcmp(argv[1], "status") == 0)
     return cmd_status(argc - 2, argv + 2);
+  if (strcmp(argv[1], "head") == 0)
+    return cmd_head(argc - 2, argv + 2);
   if (strcmp(argv[1], "scan") == 0)
     return cmd_scan(argc - 2, argv + 2);
   return usage();

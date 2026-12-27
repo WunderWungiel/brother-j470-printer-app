@@ -220,8 +220,9 @@ option (a third value, `auto`, [picks one for you](#let-the-driver-choose)):
 | Borderless | A4, Letter, A6, 4×6, 5×7, 5×8, Photo L | the same, except on transparency |
 | Two-sided | yes | plain paper, on A4, Letter, Executive or A5 |
 
-Native colour on plain paper is calibrated to match `printer`, though solid
-areas may show fine white lines that `printer` hides better. Native
+Native plain paper prints like Brother's Windows driver: the same colours and
+the same dots, corrected for your print head. To imitate the colours of
+`printer` instead, set `brother-color-match=printer`. Native
 photo-paper colour is not calibrated yet. For photos, stay with `printer`.
 
 To change the default, open <http://localhost:8631>, go to **Printing
@@ -296,6 +297,7 @@ These options take effect on `native` jobs:
 | `media-type` | `stationery`, `stationery-heavyweight`, `stationery-inkjet`, `photographic-matte`, `photographic-glossy`, `photographic-high-gloss`, `transparency` | print mode and maximum ink, matching Brother's driver |
 | `printer-resolution` | 300, 600 dpi | 600 dpi gives sharper text |
 | `brother-ink-save` | `off`, `on` | uses 30% less ink |
+| `brother-color-match` | `windows`, `printer` | plain paper: colours of Brother's Windows driver, or of the printer's own rendering |
 | `brother-quality` | `standard`, `photographic` | no effect; accepted for compatibility |
 
 How quality and media combine:
@@ -471,6 +473,7 @@ service.
 | `BRJ_DEVICE_HOST` | required | the printer's name; see the note below |
 | `BRJ_DEVICE_IPP_PORT` | `631` | the printer's IPP port |
 | `BRJ_DEVICE_RAW_PORT` | `9100` | the printer's port for native jobs |
+| `BRJ_HEAD_DATA` | `on` | `off` prints without reading the print head data from the printer |
 | `BRJ_LISTEN_PORT` | `8631` | the service's print port and web interface |
 | `BRJ_ESCL_PORT` | `8632` | the service's scanner port; also change `airscan.conf` if you set it there |
 | `BRJ_ESCL` | `on` | `off` turns desktop scanning off |
@@ -493,6 +496,7 @@ the new name and start the service again.
 |---|---|
 | `~/.local/state/brother-j470/state.conf` | the printer and its print defaults |
 | `~/.local/state/brother-j470/buttons.conf` | scan button settings (readable only by you) |
+| `~/.local/state/brother-j470/head-*.pjl` | print head data read from the printer once a day, before a native plain-paper job |
 | `~/.cache/brother-j470/spool/` | temporary job files, deleted after each job |
 
 These paths follow `XDG_STATE_HOME` and `XDG_CACHE_HOME` if you set them.

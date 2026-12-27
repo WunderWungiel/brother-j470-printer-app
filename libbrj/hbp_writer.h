@@ -37,6 +37,9 @@ bool brj_hbp_writer_page_begin(brj_hbp_writer_t *w, int side, bool rotated);
 // the layout can print are dropped.
 bool brj_hbp_writer_row(brj_hbp_writer_t *w, const uint8_t *const *planes);
 
+// The nozzle (0..209) that will print the next row, if that row has ink.
+unsigned brj_hbp_writer_next_nozzle(brj_hbp_writer_t *w);
+
 // Flushes the remaining passes, feeds the page out (hbp.md §7.3), writes FF.
 bool brj_hbp_writer_page_end(brj_hbp_writer_t *w);
 
