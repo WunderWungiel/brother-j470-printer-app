@@ -403,3 +403,20 @@ TEST(bad_arguments) {
 }
 
 RUN_TESTS()
+
+// A constant patch crosses the 344-line band boundary at dot row 172.
+// Its ordered pattern repeats after 128 dots in both directions.
+TEST(dither_tile_wrap) {
+  brj_hbp_settings_t s = settings(true);
+  s.dither = true;
+  static const uint8_t tint[3] = {135, 211, 255};
+  size_t rb = s.row_bytes;
+  uint8_t *dots = calloc(s.src_height / 2, rb);
+  ASSERT_TRUE(dots != NULL);
+  run(&s, tint, 121, 901, 195, 700, NULL, false, dots);
+  const uint8_t *a = dots + 80 * rb + 72;
+  ASSERT_TRUE(memcmp(a, a + 64, 64) == 0);
+  ASSERT_TRUE(memcmp(a, a + 128 * rb, 64) == 0);
+  ASSERT_TRUE(memcmp(a, a + rb, 64) != 0);
+  free(dots);
+}

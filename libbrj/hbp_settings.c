@@ -264,6 +264,12 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
   s->ink_scale = 1.0f;
   if (draft && !s->exact) // the printer's own colours have no Draft
     s->ink_scale *= 0.8f;
+  // Brother accepts the dither switch in other modes but uses diffusion.
+  s->dither = rq->dither && s->exact && !s->slow_drying &&
+              s->duplex == BRJ_DUPLEX_NONE &&
+              (s->mode == BRJ_MODE_NORMAL || s->mode == BRJ_MODE_DRAFT);
+  if (rq->dither && !s->exact)
+    warn(s, "dither needs brother-color-match=windows; ignored.");
   s->enhance = rq->enhance && s->exact;
   s->enhancement = rq->enhancement;
   if (rq->enhance && !s->exact)

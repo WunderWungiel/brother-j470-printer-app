@@ -107,3 +107,9 @@ TEST(says_why) {
 }
 
 RUN_TESTS()
+
+TEST(dither_follows_the_paper_route) {
+  ASSERT_TRUE(NATIVE(.media = A4, .dither = true));
+  ASSERT_TRUE(DRAFT(.media = A4, .dither = true));
+  ASSERT_TRUE(!NATIVE(.media = A4, .media_type = "photographic-glossy", .dither = true));
+}

@@ -640,3 +640,28 @@ TEST(settings_warnings_accumulate) {
 }
 
 RUN_TESTS()
+
+TEST(settings_dither) {
+  brj_hbp_request_t rq = req(A4, "stationery");
+  brj_hbp_settings_t s;
+  ASSERT_TRUE(resolve(&rq, &s) && !s.dither);
+  rq.dither = true;
+  ASSERT_TRUE(resolve(&rq, &s) && s.dither);
+  rq.quality = IPP_QUALITY_DRAFT;
+  ASSERT_TRUE(resolve(&rq, &s) && s.dither);
+  rq.slow_drying = true;
+  ASSERT_TRUE(resolve(&rq, &s) && !s.dither);
+  rq.slow_drying = false;
+  rq.sides = "two-sided-long-edge";
+  ASSERT_TRUE(resolve(&rq, &s) && !s.dither);
+  rq.sides = NULL;
+  rq.quality = IPP_QUALITY_NORMAL;
+  rq.photographic = true;
+  ASSERT_TRUE(resolve(&rq, &s) && !s.dither);
+  rq.photographic = false;
+  rq.printer_colors = true;
+  ASSERT_TRUE(resolve(&rq, &s) && !s.dither);
+  rq.printer_colors = false;
+  rq.media_type = "stationery-inkjet";
+  ASSERT_TRUE(resolve(&rq, &s) && !s.dither);
+}

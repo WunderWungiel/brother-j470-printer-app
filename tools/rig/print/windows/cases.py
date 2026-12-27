@@ -142,8 +142,8 @@ CASES = {
         "plain-opt-oneway": ("p181=00", "except-4Y", ""),
         "plain-opt-pattern": ("p178=01", "except-4Y", ""),
         "plain-opt-density": ("p238=01 p32a=01", "except-4Y", ""),
-        "plain-opt-dither": ("p23a=01", "unsupported", "dither"),
-        "plain-opt-ditherg": ("p23a=01 color=1", "unsupported", "dither"),
+        "plain-opt-dither": ("p23a=01", "except-4Y", ""),
+        "plain-opt-ditherg": ("p23a=01 color=1", "except-4Y", ""),
         "plain-opt-dup1": ("p6d9=01 duplex=2 pages=2", "except-4Y", ""),
         "plain-opt-dup2": ("p6d9=02 duplex=2 pages=2", "except-4Y", ""),
         "plain-opt-dup2g": ("p6d9=02 duplex=2 pages=2 color=1", "except-4Y", ""),
@@ -168,8 +168,7 @@ CASES = {
         "transp-g": ("media=0x2 q=4 p181=01 color=1 p22c=03 p239=03", "except-4Y", ""),
         "glossy-vivid": ("media=0x107 q=3 p181=01", "except-4Y", ""),
         "glossy-bidir": ("media=0x107 q=3" + PHOTO3, "except-4Y", ""),
-        "inkjet-dither": ("media=0x105 q=4 p181=01 p23b=01 p22c=03 p239=03", "unsupported",
-                          "dither"),
+        "inkjet-dither": ("media=0x105 q=4 p181=01 p23b=01 p22c=03 p239=03", "except-4Y", ""),
         "size-photo46": ("paper=265", "except-4Y", ""),
         "size-a5": ("paper=11", "except-4Y", ""),
         "size-a6": ("paper=70", "except-4Y", ""),
@@ -216,11 +215,11 @@ CASES = {
         "c5": ("paper=256 w=1001 l=1500", "except-4Y", ""),
         "c6": ("paper=256 w=1002 l=1500", "except-4Y", ""),
         "coll": ("q=2 p56=02 pages=3 duplex=2 p64=01", "except-4Y", ""),
-        "draft": ("q=1 res=300 p23a=01", "unsupported", "dither"),
+        "draft": ("q=1 res=300 p23a=01", "except-4Y", ""),
         "four": ("q=2 p56=02 pages=4 duplex=3", "except-4Y", ""),
         "one": ("q=2 p56=02", "except-4Y", ""),
-        "photo": ("q=4 p23a=01", "unsupported", "dither"),
-        "photo0": ("q=4 p181=00 p23a=01", "unsupported", "dither"),
+        "photo": ("q=4 p23a=01", "except-4Y", ""),
+        "photo0": ("q=4 p181=00 p23a=01", "except-4Y", ""),
         "photo1": ("q=4", "except-4Y", ""),
         "three": ("q=2 p56=02 pages=3 duplex=2", "except-4Y", ""),
         "two": ("q=2 p56=02 pages=2", "except-4Y", ""),
@@ -229,7 +228,7 @@ CASES = {
         "draft0": ("q=1 res=300", "except-4Y", ""),
         "photo00": ("q=4 p181=00", "except-4Y", ""),
         "photo3": ("q=4 p181=03", "except-4Y", ""),
-        "photo3d": ("q=4 p181=03 p23a=01", "unsupported", "dither"),
+        "photo3d": ("q=4 p181=03 p23a=01", "except-4Y", ""),
         "short4": ("q=2 pages=4 duplex=3", "except-4Y", ""),
     },
     "transfer470": {
@@ -406,7 +405,45 @@ for _key in ("N0", "N1", "N2", "W", "DC"):
 CASES["head470"] = {name: (request, "except-4Y", "") for name, request in _HEAD_REQUESTS.items()}
 
 
+CASES["dither470"] = {
+    "d-bl": ("paper=276 p23a=01", "except-4Y", ""),
+    "d-draft-duplex": ("q=1 res=300 duplex=2 pages=2 p23a=01", "except-4Y", ""),
+    "d-draft-lines": ("q=1 res=300 mode=lines p23a=01", "except-4Y", ""),
+    "d-draft2": ("q=1 res=300 pages=2 p23a=01", "except-4Y", ""),
+    "d-duplex": ("q=2 duplex=2 pages=2 p23a=01", "except-4Y", ""),
+    "d-envelope": ("q=2 paper=28 p23a=01", "except-4Y", ""),
+    "d-gap": ("q=2 mode=gap pages=2 p23a=01", "except-4Y", ""),
+    "d-gloss": ("media=0x107 q=3 p181=01 p22c=03 p239=03 p23b=01", "except-4Y", ""),
+    "d-grey": ("q=1 res=300 p23a=01 color=1", "except-4Y", ""),
+    "d-lines": ("q=2 mode=lines p23a=01", "except-4Y", ""),
+    "d-photo-g": ("q=4 p181=00 color=1 p23a=01", "except-4Y", ""),
+    "d-reset": ("q=2 p23a=01", "except-4Y", ""),
+    "d-restored": ("q=2 p23a=01", "except-4Y", ""),
+    "d-slow": ("q=2 p15e=01 p23a=01", "except-4Y", ""),
+    "dh-draft-off": ("q=1 res=300 p23a=01 p740=00", "except-4Y", ""),
+    "dh-draft": ("q=1 res=300 p23a=01", "except-4Y", ""),
+    "dh-gloss": ("media=0x107 q=3 p181=01 p22c=03 p239=03 p23b=01", "except-4Y", ""),
+    "dh-grey": ("q=2 color=1 p23a=01", "except-4Y", ""),
+    "dh-lines": ("q=2 mode=lines p23a=01", "except-4Y", ""),
+    "dh-normal": ("q=2 p23a=01", "except-4Y", ""),
+    "dh-off": ("q=2 p23a=01 p740=00", "except-4Y", ""),
+    "dh-photo": ("q=4 p181=00 p23a=01", "except-4Y", ""),
+}
+
+
+# Separate complete PJL inputs describe the driver's effective calibration
+# when individual binary queue values are missing.
+_DITHER_HEAD = {"probe": "probe", "N0": "neutral", "N1": "neutral",
+                "N2": "noN2", "W": "noW", "DC": "noDC"}
+for _key in _DITHER_HEAD:
+    CASES["dither470"]["dh-" + _key] = ("q=2 p23a=01", "except-4Y", "")
+
+
 def head_file(suite, name):
+    if suite == "dither470" and name.startswith("dh-"):
+        if name.endswith("-off"):
+            return "neutral.pjl"
+        return _DITHER_HEAD.get(name[3:], "real") + ".pjl"
     if suite != "head470" or name.startswith("baseline-") or name == "restored":
         return None
     if name.startswith("off-") or name in ("missing-N0", "missing-N1"):

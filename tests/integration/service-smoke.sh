@@ -263,7 +263,7 @@ cat >"$TMP/vendor.test" <<'TEST'
   ATTR charset attributes-charset utf-8
   ATTR language attributes-natural-language en
   ATTR uri printer-uri $uri
-  ATTR keyword requested-attributes media-supported,brother-color-match-supported,brother-color-match-default,brother-quality-supported,brother-quality-default,brother-ink-save-supported,brother-ink-save-default,brother-bidirectional-supported,brother-bidirectional-default,brother-color-mode-supported,brother-slow-drying-supported,brother-two-sided-mode-supported,brother-transfer-supported,brother-color-enhancement-supported,brother-density-supported,brother-brightness-supported,brother-brightness-default,brother-rendering-supported,brother-rendering-default
+  ATTR keyword requested-attributes media-supported,brother-color-match-supported,brother-color-match-default,brother-quality-supported,brother-quality-default,brother-ink-save-supported,brother-ink-save-default,brother-bidirectional-supported,brother-bidirectional-default,brother-color-mode-supported,brother-slow-drying-supported,brother-two-sided-mode-supported,brother-halftone-supported,brother-halftone-default,brother-transfer-supported,brother-color-enhancement-supported,brother-density-supported,brother-brightness-supported,brother-brightness-default,brother-rendering-supported,brother-rendering-default
   STATUS successful-ok
 }
 TEST
@@ -277,6 +277,8 @@ grep -q 'brother-quality-supported (1setOf keyword) = standard,photographic$' <<
   grep -q 'brother-slow-drying-supported (1setOf keyword) = off,on$' <<<"$VATTRS" &&
   grep -q 'brother-two-sided-mode-supported (1setOf keyword) = normal,1,2$' <<<"$VATTRS" &&
   grep -q 'brother-bidirectional-default (keyword) = auto$' <<<"$VATTRS" &&
+  grep -q 'brother-halftone-supported (1setOf keyword) = diffusion,dither$' <<<"$VATTRS" &&
+  grep -q 'brother-halftone-default (keyword) = diffusion$' <<<"$VATTRS" &&
   grep -q 'brother-transfer-supported (1setOf keyword) = quality,speed$' <<<"$VATTRS" &&
   grep -q 'brother-color-enhancement-supported (1setOf keyword) = off,on$' <<<"$VATTRS" &&
   grep -q 'brother-density-supported (rangeOfInteger) = -2-2$' <<<"$VATTRS" &&
@@ -495,10 +497,11 @@ wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the substitut
 cli() { TMPDIR="$TMP" SNAP_COMMON="$TMP" timeout 15 "$SERVICE" "$@"; }
 cli add -d Second -m brother_mfcj470dw -v "brj-ipp://127.0.0.1:$FAKE_PORT/ipp/print" ||
   fail "could not add a second printer"
-cli modify -d Second -o brother-rendering=native -o brother-ink-save=on ||
+cli modify -d Second -o brother-rendering=native -o brother-ink-save=on -o brother-halftone=dither ||
   fail "could not set the second printer's defaults"
 VATTRS=$(ipptool -tv "$URI/Second" "$TMP/vendor.test")
-grep -q 'brother-ink-save-default (keyword) = on$' <<<"$VATTRS" &&
+grep -q 'brother-halftone-default (keyword) = dither$' <<<"$VATTRS" &&
+  grep -q 'brother-ink-save-default (keyword) = on$' <<<"$VATTRS" &&
   grep -q 'brother-rendering-default (keyword) = native$' <<<"$VATTRS" ||
   fail "the second printer's defaults were not set: $VATTRS"
 VATTRS=$(ipptool -tv "$URI" "$TMP/vendor.test")
@@ -513,8 +516,22 @@ wait_for 20 has_raw 3 || fail "the second printer did not print natively within 
 (($(num_output) == OUTPUTS)) || fail "the second printer's job reached the IPP fake"
 SECOND=$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)
 check_hbp "$SECOND" 1
+"$BRJ" hbp "$TMP/page.pwg" "$TMP/dither.hbp" -o "head=$HEAD_FILE" \
+  -o brother-ink-save=on -o brother-halftone=dither >/dev/null
+cmp "$TMP/dither.hbp" "$SECOND" || fail "saved halftone and ink-save differ from CLI"
 rm "$SECOND"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the second printer's job"
+
+# Explicit job attributes on the original queue, including IPP Draft.
+job_test "$TMP/dither.test" 'ATTR keyword brother-rendering native' \
+  'ATTR keyword brother-halftone dither' 'ATTR enum print-quality 3'
+submit "$TMP/page.pwg" "$TMP/dither.test"
+wait_for 20 has_raw 3 || fail "Draft dither missed the raw sink"
+newest=$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)
+"$BRJ" hbp "$TMP/page.pwg" "$TMP/dither.hbp" -o "head=$HEAD_FILE" \
+  -o print-quality=draft -o brother-halftone=dither >/dev/null
+cmp "$TMP/dither.hbp" "$newest" || fail "explicit Draft dither differs from CLI"
+rm "$newest"
 
 # 6c. Deleted printers give up their status slots (MAX_SLOTS in driver.c is
 # 8, two are in use), so a printer added after many others still gets one.
@@ -556,8 +573,10 @@ auto_job() {
 }
 GLOSSY='ATTR collection media-col { MEMBER keyword media-type photographic-glossy }'
 set_rendering auto
-auto_job native 'plain paper' 'ATTR enum print-quality 4'
-auto_job printer 'glossy photo paper' "$GLOSSY"
+auto_job native 'plain paper' 'ATTR enum print-quality 4' 'ATTR keyword brother-halftone dither'
+auto_job printer 'glossy photo paper' "$GLOSSY" 'ATTR keyword brother-halftone dither'
+grep -Fq 'Ignored by the printer' "$TMP/service.log" && grep -Fq 'rendering: dither.' "$TMP/service.log" ||
+  fail "pass-through ignored dither without a notice"
 auto_job native 'ink-save' "$GLOSSY" 'ATTR keyword brother-ink-save on'
 # The job's own choice beats the saved auto, and auto works per job.
 job_test "$TMP/auto-printer.test" 'ATTR keyword brother-rendering printer'

@@ -43,6 +43,7 @@ typedef struct brj_hbp_request_s {
   brj_enhance_t enhancement;
   int duplex_mode;   // brother-two-sided-mode: 0, 1 or 2 (still less ink)
   bool ink_save;     // brother-ink-save=on
+  bool dither;         // brother-halftone=dither
   bool speed_transfer; // brother-transfer=speed: JPEG where Brother's driver can
   bool borderless;   // all four media-col margins are 0
   bool printer_colors; // plain paper: imitate the printer's own rendering
@@ -63,6 +64,7 @@ typedef struct brj_hbp_settings_s {
   bool ink_save;       // Brother's filter (filters.h), not ink_scale
   bool slow_drying;    // prints with the ink of two-sided pages
   brj_colors_t colors; // never AUTO
+  bool dither;         // ordered thresholds instead of diffusion
   bool jpeg;           // pages go out as JPEG (hbp_jpeg.h), not as dots
   brj_media_size_t size;
   const brj_media_type_t *type;

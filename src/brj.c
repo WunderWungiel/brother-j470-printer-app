@@ -34,6 +34,7 @@ static int usage(void) {
         "\n"
         "hbp keys: media, media-type, sides, print-color-mode (color|monochrome),\n"
         "  print-quality (draft|normal|high), brother-quality (standard|photographic),\n"
+        "  brother-halftone (diffusion|dither),\n"
         "  brother-transfer (quality|speed), brother-ink-save (on|off),\n"
         "  borderless (true|false), copies,\n"
         "  collate (true|false),\n"
@@ -97,6 +98,8 @@ static bool set_option(const char *kv, brj_hbp_request_t *rq, int *copies,
     // "standard" is the service's keyword; "normal" is kept for old scripts.
     ok = parse_bool(v, "photographic", "standard", &rq->photographic) ||
          parse_bool(v, "photographic", "normal", &rq->photographic);
+  else if (KEY("brother-halftone"))
+    ok = parse_bool(v, "dither", "diffusion", &rq->dither);
   else if (KEY("brother-transfer"))
     ok = parse_bool(v, "speed", "quality", &rq->speed_transfer);
   else if (KEY("brother-ink-save"))

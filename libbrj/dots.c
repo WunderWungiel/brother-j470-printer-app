@@ -24,9 +24,63 @@ struct brj_dots_s {
   int noise_max;
   bool correct_nozzles;
   int16_t sub[BRJ_NOZZLES][4][4];
+  uint16_t threshold[4][256][4]; // KCMY, tile value, size - 1
   int droplet[4];            // K, C, M, Y, thousandths; 0 = as is
   unsigned noise_row, drift; // carried from page to page
 };
+
+// The first part of a threshold ramp uses integer interpolation. After
+// crossing the next threshold, the driver switches to single precision
+// and aims for the largest dot. The first ramp starts at 1, never 0.
+static void dither_init(brj_dots_t *p) {
+  unsigned sizes = p->s.levels;
+  for (int c = 0; c < 4; c++) {
+    const brj_level_t *lv = &brj_dither_levels[sizes == 4][c];
+    for (unsigned k = 0; k < sizes; k++) {
+      int start = lv->th[k], span = lv->sub[k] - start;
+      int next = k + 1 < sizes ? lv->th[k + 1] : lv->sub[k];
+      for (int b = 0; b < 256; b++) {
+        int value = start + span * b / 255;
+        if (value > next) {
+          float split = (float)(next - start) / (float)span;
+          float slope = (float)(lv->sub[sizes - 1] - start - (k == 0)) /
+                        ((1.0f - split) * 255.0f);
+          value = (int)(slope * ((float)b - split * 255.0f) + (float)start);
+        }
+        p->threshold[c][b][k] = (uint16_t)(value + (k == 0));
+      }
+    }
+  }
+}
+
+static bool dither(const brj_dots_t *p, int c, const int16_t (*ink)[4],
+                   int plane, const int16_t sub[4], unsigned l, unsigned r,
+                   uint8_t *out) {
+  // The head factors are in the printer's size order (3, 2, 1, 4).
+  static const int order[] = {2, 1, 0, 3};
+  unsigned scale[4];
+  for (unsigned i = 0; i < p->s.levels; i++)
+    scale[i] = sub ? (unsigned)sub[order[i]] * 16384 / 1023 : 16384;
+  unsigned y = p->noise_row & 127, bits = p->s.bits, last = 8 / bits - 1;
+  bool any = false;
+  for (unsigned x = l; x < r; x++) {
+    unsigned v = (unsigned)ink[x / p->across][plane];
+    if (!v)
+      continue;
+    unsigned u = x & 127;
+    unsigned pos = c == 0 ? y * 128 + u : c == 1 ? y * 128 + 127 - u
+                      : (127 - u) * 128 + (c == 2 ? y : 127 - y);
+    const uint16_t *th = p->threshold[c][brj_dither_tile[pos]];
+    unsigned q = p->s.levels;
+    while (q && v < (th[q - 1] * scale[q - 1] >> 14))
+      q--;
+    if (q) {
+      out[x / (last + 1)] |= (uint8_t)(q << (last - (x & last)) * bits);
+      any = true;
+    }
+  }
+  return any;
+}
 
 void brj_dots_free(brj_dots_t *p) { free(p); }
 
@@ -44,12 +98,15 @@ brj_dots_t *brj_dots_new(const brj_hbp_settings_t *s, const brj_head_t *head) {
   p->smooth = s->mode == BRJ_MODE_NORMAL;
   p->twice = s->y_dpi > s->src_dpi;
   p->noise_max = p->twice ? 0x5FF : 0xFF;
+  if (s->dither)
+    dither_init(p);
   // The photo kernel fills a separate set of nozzle weights but diffuses
   // with the original levels. Only Normal and Draft use the adjusted ones.
   if (head && (s->mode == BRJ_MODE_NORMAL || s->mode == BRJ_MODE_DRAFT)) {
     int16_t base[4][4];
     for (int c = 0; c < 4; c++)
-      memcpy(base[c], set->level[c].sub, sizeof base[c]);
+      for (int k = 0; k < 4; k++)
+        base[c][k] = s->dither ? INK_MAX : set->level[c].sub[k];
     p->correct_nozzles = true;
     brj_head_levels(head, 0, s->levels,
                     (const int16_t(*)[4])base, p->sub);
@@ -180,7 +237,8 @@ static bool emit(brj_dots_t *p, work_t *w, unsigned l, unsigned r) {
   const int16_t(*sub)[4] = (const int16_t(*)[4])own;
   for (int c = 0; c < 4; c++)
     memcpy(own[c], p->ink.set->level[c].sub, sizeof own[c]);
-  if (p->correct_nozzles && w->out->nozzle)
+  bool corrected = p->correct_nozzles && w->out->nozzle;
+  if (corrected)
     sub = (const int16_t(*)[4])p->sub[w->out->nozzle(w->out->ctx) % BRJ_NOZZLES];
   w->d.drift = p->drift;
   w->d.noise_row = p->noise_row;
@@ -189,8 +247,12 @@ static bool emit(brj_dots_t *p, work_t *w, unsigned l, unsigned r) {
   for (int c = p->s.color ? 3 : 0; c >= 0; c--) { // table order K, C, M, Y
     int plane = (c + 3) & 3;                       // stream order C, M, Y, K
     uint8_t *o = w->dots + (size_t)plane * rb;
-    if (!diffuse(&w->d, p, c, (const int16_t(*)[4])w->put, plane, sub[c],
-                 l * p->across, r * p->across, o))
+    const int16_t (*put)[4] = (const int16_t(*)[4])w->put;
+    unsigned left = l * p->across, right = r * p->across;
+    bool any = p->s.dither
+                   ? dither(p, c, put, plane, corrected ? sub[c] : NULL, left, right, o)
+                   : diffuse(&w->d, p, c, put, plane, sub[c], left, right, o);
+    if (!any)
       continue;
     if (w->turned)
       mirror(o, rb, p->s.bits);

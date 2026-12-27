@@ -23,7 +23,7 @@ CAPS = os.environ.get("WINDOWS_CAPTURES") or os.path.join(
 BRJ, GENPWG, CMP = (os.environ.get(k) for k in ("BRJ", "GENPWG", "WINCMP"))
 RECAP = "recap470"
 SUITES = ("matrix", "review", "audit470", "verify470", "transfer470", RECAP,
-          "enhance470", "transfer471", "custom470", "head470", "gdi470")
+          "enhance470", "transfer471", "custom470", "head470", "gdi470", "dither470")
 
 
 # ---- a tiny stream, for the comparator's own tests --------------------------
@@ -235,6 +235,25 @@ class TestInventory(unittest.TestCase):
                         size.reverse()
                     self.assertEqual([int(v) for v in args[2:6]], size + offset)
 
+    @unittest.skipUnless(present("dither470"), "no dither controls")
+    def test_dither_controls(self):
+        for name, (request, _, _) in cases.CASES["dither470"].items():
+            with self.subTest(case=name):
+                with open(os.path.join(CAPS, "dither470", name + ".dm"), "rb") as f:
+                    dm = f.read()
+                self.assertEqual(dm[0x23b if "p23b" in request else 0x23a], 1)
+                self.assertEqual(dm[0x740], int("p740=00" not in request))
+        def digest(name):
+            return cases.sha256(os.path.join(CAPS, "dither470", name + ".prn"))
+
+        self.assertEqual(digest("d-restored"), digest("d-reset"))
+        for key in ("N0", "N1"):
+            self.assertEqual(digest("dh-" + key), digest("dh-off"))
+        for mode in ("normal", "draft"):
+            on = "dh-" + mode
+            off = "dh-off" if mode == "normal" else "dh-draft-off"
+            self.assertNotEqual(digest(on), digest(off))
+
     @unittest.skipUnless(present("head470"), "no head controls")
     def test_head_controls(self):
         def digest(name):
@@ -261,13 +280,20 @@ class TestInventory(unittest.TestCase):
         for key in ("N0", "N1"):
             self.assertEqual(digest("missing-" + key), digest("off-normal"))
 
-    @unittest.skipUnless(present("head470") and CMP, "no head controls or comparator")
+    @unittest.skipUnless(CMP and (present("head470") or present("dither470")),
+                         "no head controls or comparator")
     def test_single_nozzle_changes_only_black(self):
         # Only black nozzle 96 was strengthened in the probe.
-        folder = os.path.join(CAPS, "head470")
-        _, pages = compare(os.path.join(folder, "baseline-normal.prn"),
-                           os.path.join(folder, "h-probe.prn"))
-        self.assertEqual([k for k, ink in pages[0]["inks"].items() if ink["differ"]], ["K"])
+        for suite, base, probe in (("head470", "baseline-normal", "h-probe"),
+                                   ("dither470", "d-reset", "dh-probe")):
+            if not present(suite):
+                continue
+            with self.subTest(suite=suite):
+                folder = os.path.join(CAPS, suite)
+                _, pages = compare(os.path.join(folder, base + ".prn"),
+                                   os.path.join(folder, probe + ".prn"))
+                changed = [k for k, ink in pages[0]["inks"].items() if ink["differ"]]
+                self.assertEqual(changed, ["K"])
 
     @unittest.skipUnless(present(RECAP), "no recaptured suite")
     def test_recaptured_jobs_equal_the_first_ones(self):

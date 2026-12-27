@@ -16,6 +16,8 @@ bool brj_auto_native(const brj_model_t *m, const brj_hbp_request_t *rq,
 
   if (size && size->native_only)
     return *reason = "paper size only native has", true;
+  // Dither follows the existing route. It applies to plain Draft and
+  // Normal, and must not promote unchecked borderless or envelope jobs.
   // Only native saves ink.
   if (rq->ink_save)
     return *reason = "ink-save", true;

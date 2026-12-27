@@ -196,6 +196,7 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
     // Plain paper: less ink for paper that dries slowly, or on two sides.
     { "brother-slow-drying", "off", { "off", "on" } },
     { "brother-two-sided-mode", "normal", { "normal", "1", "2" } },
+    { "brother-halftone", "diffusion", { "diffusion", "dither" } },
     // speed: photo pages as JPEG, where Brother's driver can do it.
     { "brother-transfer", "quality", { "quality", "speed" } },
     // Native: on uses the numbers below (brj_enhance_values).
@@ -411,6 +412,8 @@ static void warn_passthru_ignored(pappl_job_t *job, brj_job_t *bj,
     strcat(ignored, ", two-sided mode");
   if (vendor_is(o, pattrs, "brother-color-enhancement", "on"))
     strcat(ignored, ", colour enhancement");
+  if (vendor_is(o, pattrs, "brother-halftone", "dither"))
+    strcat(ignored, ", dither");
   if (vendor_is(o, pattrs, "brother-transfer", "speed"))
     strcat(ignored, ", speed transfer");
   if (!vendor_is(o, pattrs, "brother-bidirectional", "auto"))
@@ -530,6 +533,7 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
              o->header.cupsColorSpace != CUPS_CSPACE_W,
     .quality = o->print_quality,
     .photographic = vendor_is(o, pattrs, "brother-quality", "photographic"),
+    .dither = vendor_is(o, pattrs, "brother-halftone", "dither"),
     .ink_save = vendor_is(o, pattrs, "brother-ink-save", "on"),
     .speed_transfer = vendor_is(o, pattrs, "brother-transfer", "speed"),
     .bidirectional = vendor_is(o, pattrs, "brother-bidirectional", "on")    ? BRJ_BIDI_ON

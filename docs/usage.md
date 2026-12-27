@@ -315,6 +315,7 @@ These options take effect on `native` jobs:
 | `brother-slow-drying` | `on`, `off` | for plain paper that dries slowly: the ink of two-sided pages |
 | `brother-two-sided-mode` | `normal`, `1`, `2` | two-sided plain paper: `1` tells the printer so, `2` also uses still less ink |
 | `brother-bidirectional` | `auto`, `on`, `off` | whether the head prints both ways (faster); `auto` does as the Windows dialog for the paper and quality |
+| `brother-halftone` | `diffusion`, `dither` | `diffusion` is the default. `dither` uses a repeating dot pattern for one-sided plain Normal and Draft with Windows colour matching. Two-sided, slow-drying, Photographic and specialty paper use diffusion. |
 | `brother-transfer` | `quality`, `speed` | `speed` sends photo and inkjet pages, and plain ones at `brother-quality=photographic`, as JPEG: smaller and a little less exact. Not for `high` on glossy paper, transparencies or two-sided pages, which print as with `quality` |
 | `brother-color-enhancement` | `off`, `on` | the Windows dialog's Colour Enhancement, with the numbers below |
 | `brother-density`, `brother-white-balance` | -2 to 2 | colour strength; tint of near-white areas |
@@ -361,7 +362,7 @@ On the `printer` path:
 | borderless on a size not listed above | with borders |
 | `draft` quality | `normal` |
 | 600 dpi | 300 dpi |
-| `brother-ink-save`, `brother-quality`, `brother-bidirectional`, `brother-color-mode`, `brother-slow-drying`, `brother-two-sided-mode`, `brother-transfer`, `brother-color-enhancement` | ignored |
+| `brother-ink-save`, `brother-quality`, `brother-bidirectional`, `brother-color-mode`, `brother-slow-drying`, `brother-two-sided-mode`, `brother-halftone`, `brother-transfer`, `brother-color-enhancement` | ignored |
 
 ## Scanning
 

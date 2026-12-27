@@ -823,6 +823,32 @@ means keeping them:
   of the main ones.
 - If near white has no tint, white balance shifts the first colour only.
 
+#### Ordered dither
+
+The native Windows path defaults to error diffusion. The dither selection
+is byte 0x23a on plain paper and 0x23b on the others. Windows accepts the
+setting but retains diffusion above quality 0x4ff, with both stream flags
+set (0x3000), or on slow-drying or two-sided plain paper. The printer's
+own rendering and JPEG transfer do their own halftoning.
+
+For plain one-sided Normal and Draft, `gen-ink-tables.py` checks the driver
+hash and reads rows 0x8201 and 0x4205 at 0x53f040 and the 128×128 tile at
+0x5a26e0. Normal uses four sizes and vertical smoothing. Draft uses three
+sizes and doubles each input pixel horizontally. For each size, interpolate
+from its starting threshold to its ink amount using integer division by
+255. If the result exceeds the next starting threshold, switch to a
+single-precision ramp ending at the largest dot's amount. The smallest
+size's ramp starts at 1. Nozzle correction scales these thresholds by
+14-bit fixed-point factors in table order (3, 2, 1, 4).
+
+The tile reads (x,y), (127−x,y), (y,127−x), (127−y,127−x) for K,C,M,Y.
+Use absolute x within the printable area, in dots. Count only processed
+rows for y and carry the counter across bands and pages. Both wrap at 128.
+The private `dither470` suite checks the accepted switches, grey, nonzero
+origins, gaps, multiple pages, envelopes, borderless and calibrated jobs.
+The matrix, audit470 and verify470 suites also cover the unchanged
+Photographic and inkjet cases. The comparator is the one in §7.8.
+
 ### 7.8 Print head data
 
 The Windows driver reads per-head data over port 9100 with PJL queries, which

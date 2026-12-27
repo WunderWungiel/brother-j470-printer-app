@@ -32,6 +32,8 @@ extern const brj_ink_set_t brj_ink_plain[3][4][3];
 // No grid: the driver has no such mode there.
 extern const brj_ink_set_t brj_ink_special[4][3][3];
 
+extern const uint8_t brj_dither_tile[128 * 128];
+extern const brj_level_t brj_dither_levels[2][4]; // Draft, Normal by KCMY
 extern const int16_t brj_ink_noise[65536]; // 256 x 256 threshold noise
 extern const int16_t brj_ink_seed[256];    // cyan's starting error, repeated
 extern const int16_t brj_pass_noise[1024]; // spreads Best's dots over passes

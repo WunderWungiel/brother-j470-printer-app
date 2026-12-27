@@ -196,6 +196,17 @@ def main():
         emit(f"const int16_t {name}[{n}]", struct.unpack(f"<{n}h", t.read(va, 2 * n)))
     for name, va in (("brj_ink_save_tone", 0x402BE0), ("brj_ink_save_light", 0x4028E0)):
         emit(f"const uint8_t {name}[256]", t.read(va, 256))
+    emit("const uint8_t brj_dither_tile[16384]", t.read(0x5A26E0, 16384))
+    print("\nconst brj_level_t brj_dither_levels[2][4] = {")
+    for row, code in ((6, 0x4205), (7, 0x8201)):
+        data = t.read(0x53F040 + 104 * row, 104)
+        assert struct.unpack_from("<I", data)[0] == code
+        print("  {")
+        for plane in range(4):
+            h = struct.unpack_from("<10h", data, 24 + 20 * plane)
+            print("    " + level((h[2], h[1], h[0], h[8]), (h[5], h[4], h[3], h[9]), h[6], h[7]) + ",")
+        print("  },")
+    print("};")
     # 1 / (255 - i), but not correctly rounded.
     print("\nconst float brj_ink_save_part[256] = {")
     part = struct.unpack("<256f", t.read(0x402DE0, 1024))
