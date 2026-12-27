@@ -228,7 +228,8 @@ driver does; that part has not been compared with a Windows print yet.
 Ink-save is this driver's own. Like on Windows, two-sided greyscale pages use
 colour ink as well as black. To imitate the colours of
 `printer` instead, set `brother-color-match=printer`. Native
-photo-paper colour is not calibrated yet. For photos, stay with `printer`.
+photo, inkjet and transparency printing follow the Windows driver in the same
+way, but have not been tried on paper yet. For photos, stay with `printer`.
 
 To change the default, open <http://localhost:8631>, go to **Printing
 Defaults** and set **brother-rendering**. The same page sets the default
@@ -250,11 +251,11 @@ from the settings a print dialog sends. The first matching row decides:
 | Legal paper | `native` | `printer` has no such size |
 | `brother-ink-save=on` | `native` | `printer` can't save ink |
 | envelope | `printer` | native envelopes are not yet checked on paper |
-| glossy photo paper | `printer` | native photo colour is not calibrated |
+| glossy photo paper | `printer` | native photo printing is not yet checked on paper |
 | heavyweight, matte, high-gloss or transparency | `native` | `printer` uses another media type |
 | borderless on plain or inkjet paper, if the size allows it | `printer` | native borderless is not yet checked on paper |
 | draft quality | `native` | `printer` prints it as normal |
-| inkjet paper | `printer` | native inkjet colour is not calibrated |
+| inkjet paper | `printer` | native inkjet printing is not yet checked on paper |
 | anything else on plain paper | `native` | sharper text |
 
 It looks only at the settings, not at the page: a photo on plain paper is
@@ -301,18 +302,24 @@ These options take effect on `native` jobs:
 | Option | Values | Effect |
 |---|---|---|
 | `print-quality` | `draft`, `normal`, `high` | see the next table |
-| `media-type` | `stationery`, `stationery-heavyweight`, `stationery-inkjet`, `photographic-matte`, `photographic-glossy`, `photographic-high-gloss`, `transparency` | print mode and maximum ink, matching Brother's driver |
+| `media-type` | `stationery`, `stationery-heavyweight`, `stationery-inkjet`, `photographic-matte`, `photographic-glossy`, `photographic-high-gloss`, `transparency` | print mode and colours, as in Brother's driver |
 | `printer-resolution` | 300, 600 dpi | 600 dpi gives sharper text |
-| `brother-ink-save` | `off`, `on` | uses 30% less ink |
+| `brother-ink-save` | `off`, `on` | solid areas fade and lines and edges stay, as in Brother's Windows driver; with `brother-color-match=printer`, 30% less ink instead |
 | `brother-color-match` | `windows`, `printer` | plain paper: colour tables of Brother's Windows driver, or of the printer's own rendering |
-| `brother-quality` | `standard`, `photographic` | `photographic`: plain paper at 1200×1200 dpi, one direction, slower; no effect on other media |
+| `brother-quality` | `standard`, `photographic` | `photographic`: plain paper at 1200×1200 dpi, one direction, slower; on other media the Windows dialog's Photographic: one direction, not the extra passes of `high` |
+| `brother-color-mode` | `auto`, `natural`, `vivid`, `none` | the Windows dialog's colour tables; `none` is no colour matching; `auto` is `vivid` on plain paper and `natural` on every other |
+| `brother-slow-drying` | `on`, `off` | for plain paper that dries slowly: the ink of two-sided pages |
+| `brother-two-sided-mode` | `normal`, `1`, `2` | two-sided plain paper: `1` tells the printer so, `2` also uses still less ink |
+| `brother-bidirectional` | `auto`, `on`, `off` | whether the head prints both ways (faster); `auto` does as the Windows dialog for the paper and quality |
 
 How quality and media combine:
 
 | Media | `draft` | `normal` | `high` |
 |---|---|---|---|
 | plain and heavyweight plain | 600×300 dpi from a 300 dpi page, 3 dot sizes instead of 4 | 600×300 dpi | the same as `normal`, as on Windows; see `brother-quality` |
-| inkjet, matte, glossy, high-gloss, transparency | 1200×2400 dpi, 20% less ink | 1200×2400 dpi | 1200×2400 dpi |
+| inkjet, matte | as `normal` | 1200×1200 dpi, both directions | the same, one direction |
+| glossy, high-gloss | 1200×1200 dpi, both directions; 4×6 and Photo L 600×1200 dpi | 1200×1200 dpi, one direction | the same in more passes |
+| transparency | as `normal` | 1200×1200 dpi, one direction | as `normal` |
 
 ### When a request can't be met
 
@@ -342,7 +349,7 @@ On the `printer` path:
 | borderless on a size not listed above | with borders |
 | `draft` quality | `normal` |
 | 600 dpi | 300 dpi |
-| `brother-ink-save`, `brother-quality` | ignored |
+| `brother-ink-save`, `brother-quality`, `brother-bidirectional`, `brother-color-mode`, `brother-slow-drying`, `brother-two-sided-mode` | ignored |
 
 ## Scanning
 
@@ -586,9 +593,10 @@ Try again after the print finishes.
 - **Not yet tried on real paper:** borderless photos and DL envelopes on
   either path, and the `printer` path's media mapping. The native output
   for these has been checked against Brother's format, but not printed.
-- **Native colour** is calibrated for colour on plain paper only. Solid
-  areas, mostly cyan, may show fine white lines. Photo media and black-and-white
-  printing use an uncalibrated conversion.
+- **Native photo, inkjet and transparency printing** gives the same data as
+  Brother's Windows driver in every captured case, but has not been tried on
+  paper either. On plain paper, solid areas, mostly cyan, may show fine white
+  lines.
 - **Envelopes on the `printer` path:** the printer needs about 22 mm at
   the top and bottom of an envelope but reports 3 mm, so keep text away
   from those edges.

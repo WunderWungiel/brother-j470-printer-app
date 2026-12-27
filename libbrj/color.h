@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Colour pipeline: plain colour uses the measured sRGB -> CMYK conversion
-// (libbrj/color_calibration.h, hbp.md §7.6); HQ keeps the uncalibrated
-// composite path. PAPPL lines (sRGB_8 / sGray_8 at in_dpi) become device rows of 8-bit
+// Plain paper in the colours of the printer's own rendering: the measured
+// sRGB -> CMYK conversion (libbrj/color_calibration.h, hbp.md §7.6). PAPPL lines (sRGB_8 / sGray_8 at in_dpi) become device rows of 8-bit
 // ink amounts per plane, on the settings' device grid, cropped to the
 // layout's imageable area.
 #ifndef BRJ_COLOR_H

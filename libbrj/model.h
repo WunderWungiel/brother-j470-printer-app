@@ -27,21 +27,26 @@ typedef struct brj_media_size_s {
   bool envelope;        // forces thickness Env
   bool duplex_ok;       // hbp.md §2: two-sided printing (either edge) allowed
   bool native_only;     // the printer's own IPP service has no such size
+  bool photo_sheet;     // glossy paper of this size has a Fast mode of its own
   brj_hbp_layout_t hbp, hbp_borderless;
 } brj_media_size_t;
+
+// Paper as Brother's Windows driver tells it apart.
+typedef enum {
+  BRJ_PAPER_PLAIN,
+  BRJ_PAPER_INKJET,
+  BRJ_PAPER_MATTE,      // inkjet's colours, other head corrections
+  BRJ_PAPER_GLOSSY,
+  BRJ_PAPER_HIGH_GLOSS,
+  BRJ_PAPER_TRANSPARENCY
+} brj_paper_t;
 
 typedef struct brj_media_type_s {
   const char *pwg;   // IPP media-type keyword
   uint8_t hbp_media; // header 'N 05'
   uint8_t thickness; // header 'N 04' (0 Regular, 2 Thick)
-  bool hq;           // uses HQ mode
+  brj_paper_t paper;
   bool borderless_ok, duplex_ok;
-  // Ink limits (hbp.md §7.6), fractions of full ink: per plane C, M, Y, K, and
-  // a cap on their sum, for brother-color-match=printer and for media without
-  // a kernel of their own yet. Measured from Brother's solid patches, except
-  // plain C, M and Y, which match the printer's own rendering. HQ media
-  // print black as composite CMY, so their K entry is unused (0).
-  float ink_max[4], ink_total;
 } brj_media_type_t;
 
 // Scanner limits, docs/protocol/scan.md §3 and §5.

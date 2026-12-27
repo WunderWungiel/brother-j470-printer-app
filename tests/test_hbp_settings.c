@@ -94,7 +94,7 @@ TEST(settings_hq_mono_is_composite) {
   brj_hbp_settings_t s;
   ASSERT_TRUE(resolve(&rq, &s));
   ASSERT_EQ_INT(s.I, 0x31);
-  ASSERT_TRUE(s.color);
+  ASSERT_TRUE(s.color && s.grey);
   ASSERT_TRUE(!s.use_k);
 }
 
@@ -302,6 +302,113 @@ TEST(settings_photo_paper_is_one_way) {
   ASSERT_TRUE(!s.direction_rule);
 }
 
+// Modes and directions of Brother's dialog on paper other than plain (§7.0).
+TEST(settings_qualities_on_other_paper) {
+  static const struct {
+    const char *media, *type;
+    ipp_quality_t quality;
+    bool photographic;
+    brj_mode_t mode;
+    uint8_t D;
+  } t[] = {
+      {A4, "photographic-glossy", IPP_QUALITY_DRAFT, false, BRJ_MODE_FINE, 0x00},
+      {A4, "photographic-glossy", IPP_QUALITY_NORMAL, false, BRJ_MODE_FINE, 0xFF},
+      {A4, "photographic-glossy", IPP_QUALITY_HIGH, false, BRJ_MODE_BEST, 0xFF},
+      {A4, "photographic-glossy", IPP_QUALITY_HIGH, true, BRJ_MODE_FINE, 0xFF},
+      {"na_index-4x6_4x6in", "photographic-high-gloss", IPP_QUALITY_DRAFT, false, BRJ_MODE_SMALL, 0x00},
+      {"oe_photo-l_3.5x5in", "photographic-glossy", IPP_QUALITY_DRAFT, false, BRJ_MODE_SMALL, 0x00},
+      {"na_5x7_5x7in", "photographic-glossy", IPP_QUALITY_DRAFT, false, BRJ_MODE_FINE, 0x00},
+      {A4, "stationery-inkjet", IPP_QUALITY_NORMAL, false, BRJ_MODE_FINE, 0x00},
+      {A4, "stationery-inkjet", IPP_QUALITY_HIGH, false, BRJ_MODE_FINE, 0xFF},
+      {A4, "photographic-matte", IPP_QUALITY_NORMAL, true, BRJ_MODE_FINE, 0xFF},
+      {A4, "transparency", IPP_QUALITY_DRAFT, false, BRJ_MODE_FINE, 0xFF},
+  };
+  for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+    brj_hbp_request_t rq = req(t[i].media, t[i].type);
+    rq.quality = t[i].quality;
+    rq.photographic = t[i].photographic;
+    brj_hbp_settings_t s;
+    ASSERT_TRUE(resolve(&rq, &s));
+    ASSERT_EQ_INT(s.mode, t[i].mode);
+    ASSERT_EQ_INT(s.D, t[i].D);
+    ASSERT_TRUE(s.exact && s.ink_scale == 1.0f);
+    ASSERT_TRUE(brj_ink_set_for(&s) != NULL);
+  }
+}
+
+TEST(settings_bidirectional) {
+  brj_hbp_request_t rq = req(A4, "stationery");
+  brj_hbp_settings_t s;
+  rq.bidirectional = BRJ_BIDI_OFF;
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.D, 0xFF);
+  ASSERT_TRUE(!s.direction_rule);
+  rq.bidirectional = BRJ_BIDI_ON;
+  rq.photographic = true;
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.D, 0x00);
+  rq = req(A4, "photographic-glossy");
+  rq.bidirectional = BRJ_BIDI_ON;
+  rq.quality = IPP_QUALITY_HIGH; // Brother's Best has one direction only
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.D, 0xFF);
+}
+
+static const brj_ink_set_t *ink_for(brj_hbp_request_t rq) {
+  brj_hbp_settings_t s;
+  return resolve(&rq, &s) ? brj_ink_set_for(&s) : NULL;
+}
+
+TEST(settings_color_mode) {
+  brj_hbp_request_t rq = req(A4, "stationery");
+  const brj_ink_set_t *vivid = ink_for(rq);
+  rq.color_mode = BRJ_COLORS_VIVID; // plain paper's default
+  ASSERT_TRUE(ink_for(rq) == vivid);
+  rq.color_mode = BRJ_COLORS_NATURAL;
+  const brj_ink_set_t *natural = ink_for(rq);
+  ASSERT_TRUE(natural && natural->grid != vivid->grid);
+  ASSERT_TRUE(natural->cmy == vivid->cmy);
+  rq.color_mode = BRJ_COLORS_NONE;
+  ASSERT_TRUE(ink_for(rq)->grid != vivid->grid && ink_for(rq)->grid != natural->grid);
+  rq = req(A4, "photographic-glossy");
+  natural = ink_for(rq);
+  rq.color_mode = BRJ_COLORS_NATURAL; // the default of every other paper
+  ASSERT_TRUE(ink_for(rq) == natural);
+  rq.color_mode = BRJ_COLORS_VIVID;
+  ASSERT_TRUE(ink_for(rq) && ink_for(rq) != natural);
+}
+
+TEST(settings_slow_drying) {
+  brj_hbp_request_t rq = req(A4, "stationery"), two = rq;
+  two.sides = "two-sided-long-edge";
+  rq.slow_drying = true; // the ink of two-sided pages
+  ASSERT_TRUE(ink_for(rq) == ink_for(two));
+  brj_hbp_settings_t s;
+  rq.color = false;
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_TRUE(s.color && s.grey);
+  rq = req(A4, "photographic-glossy");
+  rq.slow_drying = true;
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_TRUE(strstr(s.warning, "slow-drying") != NULL);
+}
+
+TEST(settings_two_sided_mode) {
+  brj_hbp_request_t rq = req(A4, "stationery");
+  rq.sides = "two-sided-long-edge";
+  const brj_ink_set_t *normal = ink_for(rq);
+  brj_hbp_settings_t s;
+  rq.duplex_mode = 1;
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.duplex_mode, 1);
+  ASSERT_TRUE(brj_ink_set_for(&s) == normal);
+  rq.duplex_mode = 2;
+  ASSERT_TRUE(ink_for(rq)->limit < normal->limit);
+  rq.sides = "one-sided";
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.duplex_mode, 0);
+}
+
 // Row bytes and header of every mode, from the Windows captures (hbp.md §7).
 TEST(settings_every_mode) {
   static const struct {
@@ -384,7 +491,11 @@ TEST(settings_ink_scale) {
   rq.ink_save = true;
   brj_hbp_settings_t s;
   ASSERT_TRUE(resolve(&rq, &s));
-  ASSERT_TRUE(fabsf(s.ink_scale - 0.7f) < 1e-6f);
+  ASSERT_TRUE(s.ink_save && s.ink_scale == 1.0f);
+  ASSERT_EQ_INT(s.band_lines, s.src_height); // one band, as on Windows
+  rq.printer_colors = true; // Brother's filter belongs to the Windows colours
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_TRUE(!s.ink_save && fabsf(s.ink_scale - 0.7f) < 1e-6f);
 
   brj_hbp_request_t rq2 = req(A4, "stationery");
   ASSERT_TRUE(resolve(&rq2, &s));

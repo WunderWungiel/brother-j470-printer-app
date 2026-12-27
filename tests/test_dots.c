@@ -280,15 +280,13 @@ TEST(blank_page_changes_nothing) {
 
 TEST(ink_save_uses_less_ink) {
   brj_hbp_settings_t s = settings(true);
-  static const uint8_t red[3] = {255, 0, 0};
+  static const uint8_t red[3] = {200, 0, 0};
   out_t a = run(&s, red, 1000, 1400, 1000, 1400, NULL, false, NULL);
-  s.ink_scale = 0.8f;
+  s.ink_save = true;
   out_t b = run(&s, red, 1000, 1400, 1000, 1400, NULL, false, NULL);
-  double r = (double)b.ink[1] / (double)a.ink[1];
-  ASSERT_TRUE(r > 0.75 && r < 0.85);
+  ASSERT_TRUE(b.ink[1] > 0 && b.ink[1] < a.ink[1] / 2);
 }
 
-// Draft: a 300 dpi page, one row per line, two dots across per pixel.
 TEST(draft_rows) {
   brj_hbp_settings_t s = draft_settings(true, NULL);
   static const uint8_t blue[3] = {0, 0, 255};
@@ -361,6 +359,30 @@ TEST(photographic_rows) {
   ASSERT_TRUE(in > 10000);
   ASSERT_EQ_INT(outside, 0);
   free(up);
+}
+
+// Glossy paper and transparencies take no black ink: its curve is all zero.
+// The head correction is measured for plain paper only.
+TEST(head_data_on_other_paper) {
+  static const char *const types[] = {"photographic-glossy", "photographic-high-gloss",
+                                      "transparency", "stationery-inkjet"};
+  brj_head_t head;
+  memset(&head, 0, sizeof head);
+  for (int c = 0; c < 4; c++)
+    head.droplet[c] = 1500;
+  static const uint8_t grey[3] = {90, 90, 90};
+  for (int i = 0; i < 4; i++) {
+    brj_hbp_request_t rq = {.color = true, .media_type = types[i],
+                            .quality = IPP_QUALITY_NORMAL};
+    brj_hbp_settings_t s;
+    char err[256];
+    ASSERT_TRUE(brj_hbp_resolve(brj_model_j470dw(), &rq, &s, err, sizeof err));
+    out_t a = run(&s, grey, 1000, 1200, 1000, 1200, NULL, false, NULL);
+    out_t b = run(&s, grey, 1000, 1200, 1000, 1200, &head, false, NULL);
+    for (int c = 0; c < 4; c++)
+      ASSERT_EQ_INT(a.ink[c], b.ink[c]);
+    ASSERT_TRUE(a.ink[0] > 0);
+  }
 }
 
 TEST(bad_arguments) {

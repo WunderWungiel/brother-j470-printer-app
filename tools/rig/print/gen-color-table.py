@@ -4,7 +4,7 @@
 The input is docs/calibration/stationery-fit.json, written by fit_scan.py from
 prints measured on the printer's own scanner (docs/acceptance/
 recovery-and-calibration.md). Its ink fractions are normalised here by the
-plain-media ink limits in libbrj/model.c, so libbrj can apply the same limits
+plain-media ink limits in libbrj/color.c, so libbrj can apply the same limits
 after conversion. Only numbers measured by us are stored here.
 """
 import json
@@ -13,7 +13,7 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 OUT = os.path.join(ROOT, "libbrj", "color_calibration.h")
-INK = {"C": 0.700, "M": 0.700, "Y": 0.700, "K": 0.940}  # as in libbrj/model.c
+INK = {"C": 0.700, "M": 0.700, "Y": 0.700, "K": 0.940}  # as in libbrj/color.c
 PLANES = ("C", "M", "Y", "K")
 HUES = 6
 SATS = 6

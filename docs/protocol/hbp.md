@@ -618,8 +618,8 @@ emitted pass that covers it, i.e. the one with `0 ≤ y − p ≤ 202·80` and
 `corm=Mono` on Glossy (`hq-mono`) produces the same stream as HQ colour:
 `I 0x31`, `R 03 06`, `US 00 01 00 53`, four planes, and the grey ramp is
 composite C+M+Y with an empty K plane (5004 inked rows each in C, M and Y,
-0 in K). It is not a mono mode. `libbrj` sends HQ mono jobs as HQ colour
-with equal C, M and Y.
+0 in K). It is not a mono mode. The Windows driver and `libbrj` do the same
+with the paper's grey lattice (§7.7).
 
 ### 7.6 Ink limits per media
 
@@ -648,11 +648,10 @@ the limit depends only on the media.
 - Plain total is capped at 1.50, the largest sum in Brother's `grey-ramp`
   (75 % grey: C .33 M .30 Y .36 K .50). With 100 % GCR our plain output
   never reaches it.
-- `libbrj` scales each plane by its limit, then scales all planes down
-  together if their sum passes the cap (`brj_media_type_t.ink_max`,
-  `ink_total`).
-- **`brother-color-match=printer`.** The rest of this section describes this
-  option; by default plain paper follows §7.7. C, M and Y go up to **0.70**, not
+- **`brother-color-match=printer`** on plain paper. The rest of this section
+  describes this option, the only use of these limits (`libbrj/color.c`): each
+  plane is scaled by its limit, then all planes together if their sum passes
+  the cap. Everything else follows §7.7. C, M and Y go up to **0.70**, not
   the filter's 0.57–0.59. The printer's own rendering is stronger than the
   filter: scanned side by side, its solid C, M and Y match native patches at
   0.72–0.75. On large solid areas 0.75 rippled the paper a little more than
@@ -674,10 +673,10 @@ the limit depends only on the media.
     neutral axis, and below value 0.1 they converge on black. No Brother
     file is shipped.
   - **Scope.** Measured for colour on `stationery` at normal quality. Other
-    plain-colour settings use the same table with their quality scaling. HQ
-    composite colour and plain mono keep the uncalibrated conversion.
+    plain-colour settings use the same table with their quality scaling. Mono
+    uses black ink by brightness.
 
-### 7.7 Plain paper with Brother's tables and method
+### 7.7 Brother's tables and method
 
 From the decompiled Windows driver (`breni13a.dll`) and Linux filter. For
 plain paper both hold the same tables and the same algorithm.
@@ -693,8 +692,8 @@ each with and without one printer's head data: 0 differing dots. The harness
 handed both sides the page as one piece, which Windows does not do, so it
 proves the kernel but not the page.
 
-Whole pages follow §7.0. Every captured plain-paper job at Draft,
-Normal or one-way Photographic quality that prints graphics comes out byte for byte the same, but for the login name
+Whole pages follow §7.0. Every captured job at the dialog's default
+colours that prints graphics comes out byte for byte the same, but for the login name
 (`tests/tools/test_windows_exact.py`; `cases.py` lists each job and what is
 not covered).
 
@@ -752,9 +751,28 @@ two-sided: 706, 1227, 1536); before noise they print from 0, 64 and 96. One-side
 pages have a limit of 1020, two-sided ones blocks `8813`, `8803`, `C813` and
 `E813` and a limit of 728. The dialog prints it one way (`D FF`).
 
-Not Brother's behaviour:
+**Other paper** takes the lattice, curves, limit, dot sizes and noise from its
+own file and prints natural colour by default:
 
-- Ink-save scales the ink after step 4.
+| Paper | File | Natural / vivid / grey | Limit |
+|---|---|---|---|
+| Inkjet, BP60 matte | `BRPRI13AA.BCM` | `8124` / `8114` / `8104` | 1144 |
+| Glossy (`600` and `700`; `508`) | `BRPRI13AD.BCM` | `8424`, `8426`; `8427` | 1380; 1648 |
+| BP71 (`600` and `700`; `508`) | `BRPRI13AE.BCM` | `8524`, `8526`; `8527` | 1592; 1792 |
+| Transparency | `BRPRI13AF.BCM` | `8624` / `8614` / `8604` | 1004 |
+
+The kernel is Photographic's; `508` gives one dot across per pixel instead of
+two. Greyscale is mixed from the coloured inks through the grey lattice. Glossy
+paper and transparencies take no black ink, inkjet paper does. The dialog's
+Fast on glossy paper always prints both ways, Best only one.
+
+**Ink-save** changes the RGB page first; the whole page is then one band. 0
+counts as 1. For each colour, `a` is the mean of `255 - v` over 19 × 19 pixels
+(rows first, each mean truncated; 255 beyond the page). `d` is 255 if
+`v + a >= 255`, else `tone[v * 255 / (255 - a)]`, with Brother's own table of
+`1 / (255 - a)`. If the sum of `d - v` over the three colours is positive,
+`338 / 1024` of it is added to each colour; the result goes through a table that
+lightens dark values a little. Solid areas fade to near white, thin lines stay.
 
 ### 7.8 Print head data
 

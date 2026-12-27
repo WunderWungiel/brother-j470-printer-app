@@ -6,6 +6,7 @@
 // changing any of them changes dots.
 #include "dots.h"
 
+#include "filters.h"
 #include "ink.h"
 
 #include <stdlib.h>
@@ -43,7 +44,8 @@ brj_dots_t *brj_dots_new(const brj_hbp_settings_t *s, const brj_head_t *head) {
   p->smooth = s->mode == BRJ_MODE_NORMAL;
   p->twice = s->y_dpi > s->src_dpi;
   p->noise_max = p->twice ? 0x5FF : 0xFF;
-  if (head) {
+  // The correction rows of other paper are not known yet.
+  if (head && s->type->paper == BRJ_PAPER_PLAIN) {
     int16_t base[4][4];
     for (int c = 0; c < 4; c++)
       memcpy(base[c], set->level[c].sub, sizeof base[c]);
@@ -207,14 +209,11 @@ static bool line_rows(brj_dots_t *p, work_t *w, unsigned y, unsigned l,
   } else {
     ink_line(p, w, y, l, r, w->ink);
   }
-  const float scale = p->s.ink_scale;
   for (unsigned x = l; x < r; x++)
     for (int i = 0; i < 4; i++) {
       int v = w->ink[x][i], f = p->droplet[(i + 1) & 3];
       if (p->smooth)
         v = (v + 2 * w->even[x][i] + w->prev[x][i]) / 4;
-      if (scale < 1.0f) // ink-save: ours, not Brother's
-        v = (int)((float)v * scale);
       w->ink[x][i] = (int16_t)v;
       if (f) {
         v = v * f / 1000;
@@ -259,6 +258,11 @@ bool brj_dots_page(brj_dots_t *p, const brj_page_t *page, bool turned,
   int16_t *err = calloc(4 * elen, sizeof *err);
   uint8_t *bytes = malloc(3 * n + 4 * p->s.row_bytes);
   bool ok = ink && err && bytes;
+  brj_page_t *saved = NULL;
+  if (ok && p->s.ink_save) {
+    page = saved = brj_filter_ink_save(page, p->s.src_dpi, p->s.src_width, p->s.src_height);
+    ok = saved != NULL;
+  }
   if (ok) {
     work_t w = {.page = page, .turned = turned, .out = out,
                 .rgb = bytes, .dots = bytes + 3 * n,
@@ -269,6 +273,7 @@ bool brj_dots_page(brj_dots_t *p, const brj_page_t *page, bool turned,
       w.d.err[1][i] = brj_ink_seed[i & 255];
     ok = bands(p, &w);
   }
+  brj_page_free(saved);
   free(ink);
   free(err);
   free(bytes);

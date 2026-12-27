@@ -21,6 +21,9 @@ import os
 import sys
 from dataclasses import dataclass
 
+# Signed 16-bit values of the colour enhancement in the driver's settings.
+ENHANCEMENT = {"brightness": 0x31E, "contrast": 0x320, "red": 0x322, "green": 0x324,
+               "blue": 0x326, "density": 0x32A, "white-balance": 0x32C}
 STATUSES = ("exact", "except-4Y", "dots", "todo", "unsupported", "observational")
 DRIVER = "Brother MFC-J470DW Printer 1.1.0.0, Windows 11 26H2, no head data"
 
@@ -79,7 +82,6 @@ MEDIA = {
 PHOTO = " p181=01 p22c=03 p239=03"      # what the dialog sets on photo papers
 PHOTO3 = " p181=03 p22c=03 p239=03"
 
-FINE = "Photographic and photo papers have a kernel of their own"
 JPEG = "speed-mode JPEG stream"
 
 # suite -> {name: (request, status, reason)}. Request keys: see matrix.cs.
@@ -111,47 +113,44 @@ CASES = {
         "plain-photo-scale": ("q=4 p181=00 mode=scale", "observational", "GDI scaling"),
         "plain-c5-g": ("paper=28 color=1", "except-4Y", ""),
         "plain-text-g": ("mode=text color=1", "observational", "GDI text"),
-        "plain-opt-natural": ("p22c=03 p239=03", "unsupported", "natural colour"),
-        "plain-opt-nomatch": ("p22c=00", "unsupported", "no colour matching"),
-        "plain-opt-slowdry": ("p15e=01", "unsupported", "slow-drying paper"),
-        "plain-opt-slowdryg": ("p15e=01 color=1", "unsupported", "slow-drying paper"),
-        "plain-opt-inksave": ("p6cc=01", "todo", "ink save is ours, not Brother's"),
+        "plain-opt-natural": ("p22c=03 p239=03", "except-4Y", ""),
+        "plain-opt-nomatch": ("p22c=00", "except-4Y", ""),
+        "plain-opt-slowdry": ("p15e=01", "except-4Y", ""),
+        "plain-opt-slowdryg": ("p15e=01 color=1", "except-4Y", ""),
+        "plain-opt-inksave": ("p6cc=01", "except-4Y", ""),
         "plain-opt-inksavetext": ("p6cc=01 mode=text", "observational", "GDI text"),
         "plain-opt-inksavescale": ("p6cc=01 mode=scale", "observational", "GDI scaling"),
         "plain-opt-xferq": ("p80c=01", "except-4Y", ""),
         "plain-opt-xfers": ("p80c=02", "except-4Y", ""),
-        "plain-opt-oneway": ("p181=00", "unsupported", "bidirectional off"),
+        "plain-opt-oneway": ("p181=00", "except-4Y", ""),
         "plain-opt-pattern": ("p178=01", "unsupported", "pattern correction"),
         "plain-opt-density": ("p238=01 p32a=01", "unsupported", "colour enhancement"),
         "plain-opt-dither": ("p23a=01", "unsupported", "dither"),
         "plain-opt-ditherg": ("p23a=01 color=1", "unsupported", "dither"),
-        "plain-opt-dup1": ("p6d9=01 duplex=2 pages=2", "unsupported", "two-sided mode 1"),
-        "plain-opt-dup2": ("p6d9=02 duplex=2 pages=2", "unsupported", "two-sided mode 2"),
-        "plain-opt-dup2g": ("p6d9=02 duplex=2 pages=2 color=1", "unsupported",
-                            "two-sided mode 2"),
-        "plain-opt-slowdup": ("p15e=01 duplex=2 pages=2", "unsupported", "slow-drying paper"),
-        "plain-opt-draftnatural": ("p22c=03 p239=03 q=1 res=300", "unsupported",
-                                   "natural colour"),
-        "plain-opt-draftslow": ("p15e=01 q=1 res=300", "unsupported", "slow-drying paper"),
-        "inkjet-q4-c": ("media=0x105 q=4" + PHOTO, "unsupported", FINE),
-        "inkjet-q2-c": ("media=0x105 q=2" + PHOTO, "unsupported", FINE),
-        "inkjet-g": ("media=0x105 q=4 p181=01 color=1 p22c=03 p239=03", "unsupported", FINE),
-        "bp60-q4-c": ("media=0x114 q=4" + PHOTO, "unsupported", FINE),
-        "bp60-q2-c": ("media=0x114 q=2" + PHOTO, "unsupported", FINE),
-        "bp60-g": ("media=0x114 q=4 p181=01 color=1 p22c=03 p239=03", "unsupported", FINE),
-        "glossy-q4-c": ("media=0x107 q=4" + PHOTO, "unsupported", FINE),
-        "glossy-q3-c": ("media=0x107 q=3" + PHOTO, "todo", FINE),
-        "glossy-q2-c": ("media=0x107 q=2" + PHOTO, "unsupported", FINE),
-        "glossy-g": ("media=0x107 q=3 p181=01 color=1 p22c=03 p239=03", "todo", FINE),
-        "bp71-q4-c": ("media=0x10f q=4" + PHOTO, "unsupported", FINE),
-        "bp71-q3-c": ("media=0x10f q=3" + PHOTO, "todo", FINE),
-        "bp71-q2-c": ("media=0x10f q=2" + PHOTO, "unsupported", FINE),
-        "bp71-g": ("media=0x10f q=3 p181=01 color=1 p22c=03 p239=03", "todo", FINE),
-        "transp-q4-c": ("media=0x2 q=4" + PHOTO, "unsupported", FINE),
-        "transp-g": ("media=0x2 q=4 p181=01 color=1 p22c=03 p239=03", "unsupported", FINE),
-        "glossy-vivid": ("media=0x107 q=3 p181=01", "unsupported", "vivid on photo paper"),
-        "glossy-bidir": ("media=0x107 q=3" + PHOTO3, "unsupported",
-                         "bidirectional on photo paper"),
+        "plain-opt-dup1": ("p6d9=01 duplex=2 pages=2", "except-4Y", ""),
+        "plain-opt-dup2": ("p6d9=02 duplex=2 pages=2", "except-4Y", ""),
+        "plain-opt-dup2g": ("p6d9=02 duplex=2 pages=2 color=1", "except-4Y", ""),
+        "plain-opt-slowdup": ("p15e=01 duplex=2 pages=2", "except-4Y", ""),
+        "plain-opt-draftnatural": ("p22c=03 p239=03 q=1 res=300", "except-4Y", ""),
+        "plain-opt-draftslow": ("p15e=01 q=1 res=300", "except-4Y", ""),
+        "inkjet-q4-c": ("media=0x105 q=4" + PHOTO, "except-4Y", ""),
+        "inkjet-q2-c": ("media=0x105 q=2" + PHOTO, "except-4Y", ""),
+        "inkjet-g": ("media=0x105 q=4 p181=01 color=1 p22c=03 p239=03", "except-4Y", ""),
+        "bp60-q4-c": ("media=0x114 q=4" + PHOTO, "except-4Y", ""),
+        "bp60-q2-c": ("media=0x114 q=2" + PHOTO, "except-4Y", ""),
+        "bp60-g": ("media=0x114 q=4 p181=01 color=1 p22c=03 p239=03", "except-4Y", ""),
+        "glossy-q4-c": ("media=0x107 q=4" + PHOTO, "except-4Y", ""),
+        "glossy-q3-c": ("media=0x107 q=3" + PHOTO, "except-4Y", ""),
+        "glossy-q2-c": ("media=0x107 q=2" + PHOTO, "except-4Y", ""),
+        "glossy-g": ("media=0x107 q=3 p181=01 color=1 p22c=03 p239=03", "except-4Y", ""),
+        "bp71-q4-c": ("media=0x10f q=4" + PHOTO, "except-4Y", ""),
+        "bp71-q3-c": ("media=0x10f q=3" + PHOTO, "except-4Y", ""),
+        "bp71-q2-c": ("media=0x10f q=2" + PHOTO, "except-4Y", ""),
+        "bp71-g": ("media=0x10f q=3 p181=01 color=1 p22c=03 p239=03", "except-4Y", ""),
+        "transp-q4-c": ("media=0x2 q=4" + PHOTO, "except-4Y", ""),
+        "transp-g": ("media=0x2 q=4 p181=01 color=1 p22c=03 p239=03", "except-4Y", ""),
+        "glossy-vivid": ("media=0x107 q=3 p181=01", "except-4Y", ""),
+        "glossy-bidir": ("media=0x107 q=3" + PHOTO3, "except-4Y", ""),
         "inkjet-dither": ("media=0x105 q=4 p181=01 p23b=01 p22c=03 p239=03", "unsupported",
                           "dither"),
         "size-photo46": ("paper=265", "except-4Y", ""),
@@ -181,12 +180,12 @@ CASES = {
         "r-blank2": ("q=2 pages=3 mode=blank2", "except-4Y", ""),
         "r-copies2": ("q=2 pages=2 p56=02", "except-4Y", ""),
         "r-dtest": ("q=2 mode=dtest", "except-4Y", ""),
-        "r-dtestslow": ("q=2 mode=dtest p15e=01", "unsupported", "slow-drying paper"),
+        "r-dtestslow": ("q=2 mode=dtest p15e=01", "except-4Y", ""),
         "r-dup3": ("q=2 duplex=2 pages=3", "except-4Y", ""),
         "r-dupblank": ("q=2 duplex=2 pages=3 mode=blank2", "except-4Y", ""),
         "r-gap": ("q=2 mode=gap pages=2", "except-4Y", ""),
         "r-gapd": ("q=2 mode=gapd", "except-4Y", ""),
-        "r-gapdslow": ("q=2 mode=gapd p15e=01", "unsupported", "slow-drying paper"),
+        "r-gapdslow": ("q=2 mode=gapd p15e=01", "except-4Y", ""),
         "r-land": ("q=2 p4c=02", "except-4Y", ""),
         "r-pages3": ("q=2 pages=3", "except-4Y", ""),
         "r-pat": ("q=2", "except-4Y", ""),
@@ -203,27 +202,27 @@ CASES = {
         "draft": ("q=1 res=300 p23a=01", "unsupported", "dither"),
         "four": ("q=2 p56=02 pages=4 duplex=3", "except-4Y", ""),
         "one": ("q=2 p56=02", "except-4Y", ""),
-        "photo": ("q=4 p23a=01", "unsupported", FINE),
-        "photo0": ("q=4 p181=00 p23a=01", "unsupported", FINE),
-        "photo1": ("q=4", "unsupported", "bidirectional Photographic"),
+        "photo": ("q=4 p23a=01", "unsupported", "dither"),
+        "photo0": ("q=4 p181=00 p23a=01", "unsupported", "dither"),
+        "photo1": ("q=4", "except-4Y", ""),
         "three": ("q=2 p56=02 pages=3 duplex=2", "except-4Y", ""),
         "two": ("q=2 p56=02 pages=2", "except-4Y", ""),
     },
     "verify470": {
         "draft0": ("q=1 res=300", "except-4Y", ""),
         "photo00": ("q=4 p181=00", "except-4Y", ""),
-        "photo3": ("q=4 p181=03", "unsupported", "bidirectional Photographic"),
-        "photo3d": ("q=4 p181=03 p23a=01", "unsupported", FINE),
+        "photo3": ("q=4 p181=03", "except-4Y", ""),
+        "photo3d": ("q=4 p181=03 p23a=01", "unsupported", "dither"),
         "short4": ("q=2 pages=4 duplex=3", "except-4Y", ""),
     },
     "transfer470": {
         "a5": ("q=2 paper=11 pages=2 duplex=2", "except-4Y", ""),
         "letter": ("q=2 paper=1 pages=2 duplex=2", "except-4Y", ""),
-        "gloss0": ("media=0x107 q=3" + PHOTO + " p80c=00", "todo", FINE),
-        "gloss1": ("media=0x107 q=3" + PHOTO + " p80c=01", "todo", FINE),
+        "gloss0": ("media=0x107 q=3" + PHOTO + " p80c=00", "except-4Y", ""),
+        "gloss1": ("media=0x107 q=3" + PHOTO + " p80c=01", "except-4Y", ""),
         "gloss2": ("media=0x107 q=3" + PHOTO + " p80c=02", "unsupported", JPEG),
-        "ink0": ("media=0x105 q=4" + PHOTO + " p80c=00", "unsupported", FINE),
-        "ink1": ("media=0x105 q=4" + PHOTO + " p80c=01", "unsupported", FINE),
+        "ink0": ("media=0x105 q=4" + PHOTO + " p80c=00", "except-4Y", ""),
+        "ink1": ("media=0x105 q=4" + PHOTO + " p80c=01", "except-4Y", ""),
         "ink2": ("media=0x105 q=4" + PHOTO + " p80c=02", "unsupported", JPEG),
         "photo0": ("q=4 p181=00 p80c=00", "except-4Y", ""),
         "photo1": ("q=4 p181=00 p80c=01", "except-4Y", ""),
@@ -234,32 +233,33 @@ CASES = {
 _GLOSSY_SIZES = {"photo46": (265, 280), "a6": (70, 276), "letter": (1, 275), "p57": (273, 279),
                  "i58": (266, 281), "photol": (272, 278)}
 for _size, (_std, _bl) in _GLOSSY_SIZES.items():
-    CASES["matrix"]["gsize-" + _size] = (f"paper={_std} media=0x107 q=3" + PHOTO, "todo", FINE)
-    CASES["matrix"]["gbl-" + _size] = (f"paper={_bl} media=0x107 q=3" + PHOTO, "todo", FINE)
-CASES["matrix"]["gbl-a4"] = ("paper=274 media=0x107 q=3" + PHOTO, "todo", FINE)
+    CASES["matrix"]["gsize-" + _size] = (f"paper={_std} media=0x107 q=3" + PHOTO, "except-4Y", "")
+    CASES["matrix"]["gbl-" + _size] = (f"paper={_bl} media=0x107 q=3" + PHOTO, "except-4Y", "")
+CASES["matrix"]["gbl-a4"] = ("paper=274 media=0x107 q=3" + PHOTO, "except-4Y", "")
 for _name, _q in (("gfast", 2), ("gbest", 4)):
     for _size, _id in (("photo46", 265), ("photol", 272), ("bl46", 280), ("blphotol", 278)):
         CASES["matrix"][f"{_name}-{_size}"] = (f"paper={_id} media=0x107 q={_q}" + PHOTO,
-                                               "unsupported", FINE)
+                                               "except-4Y", "")
 
 # These were first captured without their settings, then captured again with
 # them (suite "recap470"). Review keeps the old files; the request is confirmed
 # where both files are identical, which the test checks.
 RECAPTURED = {
-    "x-bp60q1": ("media=0x114 q=1" + PHOTO, "unsupported", FINE),
-    "x-bp60q2": ("media=0x114 q=2" + PHOTO, "unsupported", FINE),
-    "x-bp60q3": ("media=0x114 q=3" + PHOTO3, "unsupported", FINE),
-    "x-glq1": ("media=0x107 q=1" + PHOTO, "unsupported", FINE),
-    "x-inkq1": ("media=0x105 q=1" + PHOTO, "unsupported", FINE),
-    "x-inkq2": ("media=0x105 q=2" + PHOTO, "unsupported", FINE),
-    "x-inkq3": ("media=0x105 q=3" + PHOTO3, "unsupported", FINE),
-    "x-trq2": ("media=0x2 q=2" + PHOTO, "unsupported", FINE),
-    "x-trq3": ("media=0x2 q=3" + PHOTO, "todo", FINE),
+    "x-bp60q1": ("media=0x114 q=1" + PHOTO, "observational",
+                 "a 300 dpi page, which the dialog never asks for on this paper"),
+    "x-bp60q2": ("media=0x114 q=2" + PHOTO, "except-4Y", ""),
+    "x-bp60q3": ("media=0x114 q=3" + PHOTO3, "except-4Y", ""),
+    "x-glq1": ("media=0x107 q=1" + PHOTO, "except-4Y", ""),
+    "x-inkq1": ("media=0x105 q=1" + PHOTO, "except-4Y", ""),
+    "x-inkq2": ("media=0x105 q=2" + PHOTO, "except-4Y", ""),
+    "x-inkq3": ("media=0x105 q=3" + PHOTO3, "except-4Y", ""),
+    "x-trq2": ("media=0x2 q=2" + PHOTO, "except-4Y", ""),
+    "x-trq3": ("media=0x2 q=3" + PHOTO, "except-4Y", ""),
     "y-draft3": ("q=1 res=300 pages=3", "except-4Y", ""),
     "y-draftc": ("q=1 res=300", "except-4Y", ""),
     "y-draftland": ("q=1 res=300 p4c=02", "except-4Y", ""),
-    "y-inksavebl": ("q=2 paper=274 p6cc=01", "todo", "ink save is ours, not Brother's"),
-    "y-inksaveg": ("q=2 p6cc=01 color=1", "todo", "ink save is ours, not Brother's"),
+    "y-inksavebl": ("q=2 paper=274 p6cc=01", "except-4Y", ""),
+    "y-inksaveg": ("q=2 p6cc=01 color=1", "except-4Y", ""),
     "y-land2": ("q=2 p4c=02 duplex=2 pages=2", "except-4Y", ""),
     "y-pat": ("q=2", "except-4Y", ""),
 }
@@ -269,12 +269,12 @@ CASES["review"].update(RECAPTURED)
 CASES["review"].update({
     "x-coll": ("q=2 pages=2 p56=02", "except-4Y", ""),
     "y-coll": ("q=2 pages=2 p56=02 p64=01", "except-4Y", ""),
-    "x-dup2short": ("q=2 p6d9=02 duplex=3 pages=2", "unsupported", "two-sided mode 2"),
+    "x-dup2short": ("q=2 p6d9=02 duplex=3 pages=2", "except-4Y", ""),
     "x-dupcop": ("q=2 duplex=2 pages=2 p56=02", "except-4Y", ""),
     "x-high": ("q=3", "except-4Y", ""),
-    "x-photobi": ("q=4 p181=01", "unsupported", "bidirectional Photographic"),
+    "x-photobi": ("q=4 p181=01", "except-4Y", ""),
     "x-photobi1": ("q=4 p181=02", "except-4Y", ""),
-    "x-slow15f": ("q=2 p15e=01 duplex=2 pages=2 color=1", "unsupported", "slow-drying paper"),
+    "x-slow15f": ("q=2 p15e=01 duplex=2 pages=2 color=1", "except-4Y", ""),
 })
 CASES["review"]["x-heavy"] = ("", "observational", "settings not recorded")
 CASES["recap470"] = {
@@ -326,8 +326,8 @@ def encoder_options(request):
         elif q == 4:
             o["brother-quality"] = "photographic"
     else:
-        # Fast and Best are not ours yet; the mode we have is Photographic.
-        o["brother-quality"] = {1: "fast", 2: "fast", 3: "photographic", 4: "best"}[q]
+        # Codes below 3 are Fast. Inkjet paper and transparencies have one mode.
+        o["print-quality"] = {1: "draft", 2: "draft", 3: "normal", 4: "high"}[q]
     if s.get("color") == 1:
         o["print-color-mode"] = "monochrome"
     if "duplex" in s and s["duplex"] > 1:
@@ -349,14 +349,21 @@ def encoder_options(request):
     if "p181" in s:
         bit = 1 if plain else 2
         both = bool(s["p181"] & bit)
-        if both != (plain and q != 4):
+        if not plain:
+            if q != 2 or media not in (0x107, 0x10F):  # Fast always prints both ways
+                o["brother-bidirectional"] = "on" if both else "off"
+        elif both != (q != 4):
             o["brother-bidirectional"] = "on" if both else "off"
     elif plain and q == 4:
         o["brother-bidirectional"] = "on"
     if s.get("p178"):
         o["brother-pattern-correction"] = "on"
     if s.get("p238"):
-        o["brother-density"] = str(s.get("p32a", 0))
+        o["brother-color-enhancement"] = "on"
+        for name, byte in ENHANCEMENT.items():
+            value = s.get(f"p{byte:x}", 0) | s.get(f"p{byte + 1:x}", 0) << 8
+            if value:
+                o["brother-" + name] = str(value - (value >> 15 << 16))
     if s.get("p23a") or s.get("p23b"):
         o["brother-halftone"] = "dither"
     if s.get("p80c") == 2 and (not plain or q == 4):

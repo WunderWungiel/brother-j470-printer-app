@@ -20,7 +20,7 @@ bool brj_auto_native(const brj_model_t *m, const brj_hbp_request_t *rq,
   // Not checked on paper natively yet.
   if (size && size->envelope)
     return *reason = "envelope", false;
-  // Native photo colour is not calibrated.
+  // Native photo printing is not checked on paper yet.
   if (strcmp(type, "photographic-glossy") == 0)
     return *reason = "glossy photo paper", false;
   // The printer would use another type (brj_passthru_media_type).

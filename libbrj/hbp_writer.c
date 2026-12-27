@@ -117,7 +117,8 @@ bool brj_hbp_writer_page_begin(brj_hbp_writer_t *w, int side, bool turned) {
   w->row = 0;
   w->bytes = w->release = 0;
   if (w->dir)
-    brj_direction_init(w->dir, s->src_width, s->duplex != BRJ_DUPLEX_NONE);
+    brj_direction_init(w->dir, s->src_width,
+                       s->duplex != BRJ_DUPLEX_NONE || s->slow_drying);
   int16_t S[4];
   memcpy(S, s->layout->S, sizeof S);
   if (turned) {
@@ -143,7 +144,7 @@ bool brj_hbp_writer_page_begin(brj_hbp_writer_t *w, int side, bool turned) {
     h[n++] = (uint8_t)(v & 0xFF), h[n++] = (uint8_t)(v >> 8);
   }
   if (side) {
-    h[n++] = '2', h[n++] = 'S', h[n++] = 0; // Normal
+    h[n++] = '2', h[n++] = 'S', h[n++] = (uint8_t)s->duplex_mode;
     h[n++] = '2', h[n++] = 'R', h[n++] = (uint8_t)side;
   }
   h[n++] = 'y', h[n++] = 0;

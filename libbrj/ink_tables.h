@@ -23,9 +23,14 @@ typedef struct {
   brj_level_t level[4]; // K, C, M, Y
 } brj_ink_set_t;
 
+// Last index: natural, vivid, or no colour matching, which greys mixed from
+// several inks use too.
 // Plain paper: [draft, normal, photographic][one-sided, envelope, two-sided,
-// two-sided grey (printed with all four inks)].
-extern const brj_ink_set_t brj_ink_plain[3][4];
+// two-sided mode 2].
+extern const brj_ink_set_t brj_ink_plain[3][4][3];
+// Other paper: [inkjet, glossy, high gloss, transparency][small, fine, best].
+// No grid: the driver has no such mode there.
+extern const brj_ink_set_t brj_ink_special[4][3][3];
 
 extern const int16_t brj_ink_noise[65536]; // 256 x 256 threshold noise
 extern const int16_t brj_ink_seed[256];    // cyan's starting error, repeated
@@ -33,5 +38,9 @@ extern const int16_t brj_pass_noise[1024]; // spreads Best's dots over passes
 // Index (b*17 + g)*17 + r of the position inside a lattice cell: bit k set
 // when Brother's weight for corner k is one below the formula's.
 extern const uint8_t brj_ink_weight_fix[4913];
+
+// Ink-save (filters.c).
+extern const uint8_t brj_ink_save_tone[256], brj_ink_save_light[256];
+extern const float brj_ink_save_part[256];
 
 #endif

@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Page filters (libbrj/filters.c). Equality with the Windows driver's own
+// output is checked by tests/tools/test_windows_exact.py.
+#include "filters.h"
+#include "test.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+enum { W = 80, H = 60 };
+
+// Ink-save of a W x H page made by px(x, y), as RGB lines.
+static uint8_t (*save(uint8_t (*px)(int, int)))[3 * W] {
+  static uint8_t out[H][3 * W];
+  brj_page_t *in = brj_page_new(W, H, 300, 3);
+  for (int y = 0; y < H; y++) {
+    uint8_t line[3 * W];
+    for (int x = 0; x < W; x++)
+      memset(line + 3 * x, px(x, y), 3);
+    brj_page_line(in, line);
+  }
+  brj_page_t *p = brj_filter_ink_save(in, 300, W, H);
+  if (!p)
+    abort();
+  for (unsigned y = 0; y < H; y++)
+    brj_page_rgb(p, y, 0, W, out[y]);
+  brj_page_free(p);
+  brj_page_free(in);
+  return out;
+}
+
+static uint8_t white(int x, int y) { return (void)x, (void)y, 255; }
+static uint8_t black(int x, int y) { return (void)x, (void)y, 0; }
+static uint8_t line(int x, int y) { return (void)y, x == 40 || x == 41 ? 0 : 255; }
+
+TEST(ink_save_keeps_white) {
+  uint8_t(*o)[3 * W] = save(white);
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < 3 * W; x++)
+      ASSERT_EQ_INT(o[y][x], 255);
+}
+
+// A solid area fades; Brother's never leaves it dark.
+TEST(ink_save_fades_solid_areas) {
+  uint8_t(*o)[3 * W] = save(black);
+  ASSERT_TRUE(o[30][3 * 40] > 200);
+  ASSERT_EQ_INT(o[30][3 * 40], o[30][3 * 40 + 1]);
+  ASSERT_EQ_INT(o[30][3 * 40], o[0][0]); // the page's surroundings count as black
+}
+
+TEST(ink_save_keeps_thin_lines) {
+  uint8_t(*o)[3 * W] = save(line);
+  ASSERT_TRUE(o[30][3 * 40] < 40);
+  ASSERT_EQ_INT(o[30][3 * 30], 255);
+}
+
+RUN_TESTS()

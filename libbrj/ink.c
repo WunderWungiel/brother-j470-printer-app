@@ -12,17 +12,27 @@
 enum { INK_MAX = 1023 };
 
 const brj_ink_set_t *brj_ink_set_for(const brj_hbp_settings_t *s) {
-  if (!s->use_k)
+  brj_paper_t paper = s->type ? s->type->paper : BRJ_PAPER_PLAIN;
+  // Greys mixed from several inks need no colour matching.
+  int colors = s->grey || s->colors == BRJ_COLORS_NONE ? 2
+               : s->colors == BRJ_COLORS_VIVID         ? 1
+                                                       : 0;
+  if (paper == BRJ_PAPER_PLAIN) {
+    if (s->mode > BRJ_MODE_PHOTO)
+      return NULL;
+    int kind = s->duplex_mode == 2 && !s->slow_drying              ? 3
+               : s->duplex != BRJ_DUPLEX_NONE || s->slow_drying ? 2
+                                                    : s->size && s->size->envelope;
+    return &brj_ink_plain[s->mode - BRJ_MODE_DRAFT][kind][colors];
+  }
+  if (s->mode < BRJ_MODE_SMALL)
     return NULL;
-  int mode = s->mode == BRJ_MODE_DRAFT    ? 0
-             : s->mode == BRJ_MODE_NORMAL ? 1
-             : s->mode == BRJ_MODE_PHOTO  ? 2
-                                          : -1;
-  if (mode < 0)
-    return NULL;
-  if (s->duplex != BRJ_DUPLEX_NONE)
-    return &brj_ink_plain[mode][s->grey ? 3 : 2];
-  return &brj_ink_plain[mode][s->size && s->size->envelope];
+  static const int family[] = {
+      [BRJ_PAPER_INKJET] = 0, [BRJ_PAPER_MATTE] = 0, [BRJ_PAPER_GLOSSY] = 1,
+      [BRJ_PAPER_HIGH_GLOSS] = 2, [BRJ_PAPER_TRANSPARENCY] = 3};
+  const brj_ink_set_t *set = &brj_ink_special[family[paper]]
+                                             [s->mode - BRJ_MODE_SMALL][colors];
+  return set->grid ? set : NULL;
 }
 
 static uint16_t resample(const uint16_t *t, int i) {

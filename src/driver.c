@@ -182,9 +182,16 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
   d->media_default = *mc;
 
   // Vendor options, listed with their choices under "Printing Defaults".
-  static const struct { const char *name, *dflt, *values[3]; } vendor[] = {
+  static const struct { const char *name, *dflt, *values[5]; } vendor[] = {
     { "brother-quality", "standard", { "standard", "photographic" } },
     { "brother-ink-save", "off", { "off", "on" } },
+    // auto: as Brother's dialog sets it for the paper and quality.
+    { "brother-bidirectional", "auto", { "auto", "on", "off" } },
+    // auto: vivid on plain paper, natural on every other.
+    { "brother-color-mode", "auto", { "auto", "natural", "vivid", "none" } },
+    // Plain paper: less ink for paper that dries slowly, or on two sides.
+    { "brother-slow-drying", "off", { "off", "on" } },
+    { "brother-two-sided-mode", "normal", { "normal", "1", "2" } },
     // Native plain paper: like Brother's Windows driver, or like the printer.
     { "brother-color-match", "windows", { "windows", "printer" } },
     // Keep "printer" until the live text, duplex and media checks for
@@ -198,7 +205,9 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
     char name[128];
     d->vendor[d->num_vendor++] = vendor[i].name;
     snprintf(name, sizeof(name), "%s-supported", vendor[i].name);
-    int num_values = vendor[i].values[2] ? 3 : 2;
+    int num_values = 0;
+    while (vendor[i].values[num_values])
+      num_values++;
     ippAddStrings(*driver_attrs, IPP_TAG_PRINTER, IPP_TAG_KEYWORD, name,
                   num_values, NULL, vendor[i].values);
     snprintf(name, sizeof(name), "%s-default", vendor[i].name);
@@ -349,13 +358,21 @@ static void warn_passthru_ignored(pappl_job_t *job, brj_job_t *bj,
              "The printer's own rendering can't print %s borderless; "
              "printing with borders.",
              o->media.size_name[0] ? o->media.size_name : "this size");
-  char ignored[128] = "";
+  char ignored[256] = "";
   if (vendor_is(o, pattrs, "brother-ink-save", "on"))
     strcat(ignored, ", ink-save");
   if (o->print_quality == IPP_QUALITY_DRAFT)
     strcat(ignored, ", draft quality (printing normal)");
   if (vendor_is(o, pattrs, "brother-quality", "photographic"))
     strcat(ignored, ", photographic quality");
+  if (!vendor_is(o, pattrs, "brother-color-mode", "auto"))
+    strcat(ignored, ", colour mode");
+  if (vendor_is(o, pattrs, "brother-slow-drying", "on"))
+    strcat(ignored, ", slow-drying paper");
+  if (!vendor_is(o, pattrs, "brother-two-sided-mode", "normal"))
+    strcat(ignored, ", two-sided mode");
+  if (!vendor_is(o, pattrs, "brother-bidirectional", "auto"))
+    strcat(ignored, ", bidirectional printing");
   if (ignored[0])
     job_note(job, bj, "Ignored by the printer's own rendering: %s.",
              ignored + 2);
@@ -472,6 +489,17 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     .quality = o->print_quality,
     .photographic = vendor_is(o, pattrs, "brother-quality", "photographic"),
     .ink_save = vendor_is(o, pattrs, "brother-ink-save", "on"),
+    .bidirectional = vendor_is(o, pattrs, "brother-bidirectional", "on")    ? BRJ_BIDI_ON
+                     : vendor_is(o, pattrs, "brother-bidirectional", "off") ? BRJ_BIDI_OFF
+                                                                            : BRJ_BIDI_AUTO,
+    .color_mode = vendor_is(o, pattrs, "brother-color-mode", "natural") ? BRJ_COLORS_NATURAL
+                  : vendor_is(o, pattrs, "brother-color-mode", "vivid") ? BRJ_COLORS_VIVID
+                  : vendor_is(o, pattrs, "brother-color-mode", "none")  ? BRJ_COLORS_NONE
+                                                                        : BRJ_COLORS_AUTO,
+    .slow_drying = vendor_is(o, pattrs, "brother-slow-drying", "on"),
+    .duplex_mode = vendor_is(o, pattrs, "brother-two-sided-mode", "1")   ? 1
+                   : vendor_is(o, pattrs, "brother-two-sided-mode", "2") ? 2
+                                                                         : 0,
     .borderless = margins_zero(&o->media),
     .printer_colors = vendor_is(o, pattrs, "brother-color-match", "printer"),
   };
@@ -519,7 +547,8 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     if (s.warning[0])
       job_note(job, bj, "%s", s.warning);
     brj_head_t head;
-    bool have_head = s.exact && head_data(job, host, &head);
+    bool have_head = s.exact && s.type->paper == BRJ_PAPER_PLAIN &&
+                     head_data(job, host, &head);
     brj_hbp_cfg_t cfg = {
       .head = have_head ? &head : NULL,
       .host = host, .port = brj_raw_port,
@@ -548,7 +577,7 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
       return false;
     }
     papplLogJob(job, PAPPL_LOGLEVEL_INFO, "Native HBP to %s:%d (%s, %ux%u).",
-                host, brj_raw_port, s.use_k ? "plain" : "hq",
+                host, brj_raw_port, s.type->pwg,
                 s.x_dpi, s.y_dpi);
   } else if (!start_passthru(job, o, bj, host, port, resource,
                              raster ? o->copies : 1)) {

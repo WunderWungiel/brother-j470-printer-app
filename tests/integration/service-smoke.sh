@@ -263,7 +263,7 @@ cat >"$TMP/vendor.test" <<'TEST'
   ATTR charset attributes-charset utf-8
   ATTR language attributes-natural-language en
   ATTR uri printer-uri $uri
-  ATTR keyword requested-attributes brother-color-match-supported,brother-color-match-default,brother-quality-supported,brother-quality-default,brother-ink-save-supported,brother-ink-save-default,brother-rendering-supported,brother-rendering-default
+  ATTR keyword requested-attributes brother-color-match-supported,brother-color-match-default,brother-quality-supported,brother-quality-default,brother-ink-save-supported,brother-ink-save-default,brother-bidirectional-supported,brother-bidirectional-default,brother-color-mode-supported,brother-slow-drying-supported,brother-two-sided-mode-supported,brother-rendering-supported,brother-rendering-default
   STATUS successful-ok
 }
 TEST
@@ -272,6 +272,11 @@ grep -q 'brother-quality-supported (1setOf keyword) = standard,photographic$' <<
   grep -q 'brother-quality-default (keyword) = standard$' <<<"$VATTRS" &&
   grep -q 'brother-ink-save-supported (1setOf keyword) = off,on$' <<<"$VATTRS" &&
   grep -q 'brother-ink-save-default (keyword) = off$' <<<"$VATTRS" &&
+  grep -q 'brother-bidirectional-supported (1setOf keyword) = auto,on,off$' <<<"$VATTRS" &&
+  grep -q 'brother-color-mode-supported (1setOf keyword) = auto,natural,vivid,none$' <<<"$VATTRS" &&
+  grep -q 'brother-slow-drying-supported (1setOf keyword) = off,on$' <<<"$VATTRS" &&
+  grep -q 'brother-two-sided-mode-supported (1setOf keyword) = normal,1,2$' <<<"$VATTRS" &&
+  grep -q 'brother-bidirectional-default (keyword) = auto$' <<<"$VATTRS" &&
   grep -q 'brother-color-match-supported (1setOf keyword) = windows,printer$' <<<"$VATTRS" &&
   grep -q 'brother-color-match-default (keyword) = windows$' <<<"$VATTRS" &&
   grep -q 'brother-rendering-supported (1setOf keyword) = native,printer,auto$' <<<"$VATTRS" &&

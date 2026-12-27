@@ -28,6 +28,7 @@ libbrj = static_library('brj',
   'libbrj/color.c',
   'libbrj/halftone.c',
   'libbrj/page.c',
+  'libbrj/filters.c',
   'libbrj/dots.c',
   'libbrj/ink.c',
   'libbrj/ink_tables.c',
@@ -74,7 +75,7 @@ brother_j470 = executable('brother-j470',
   install: true)
 
 test_inc = include_directories('tests')
-foreach t : ['model', 'status', 'raster_util', 'passthru', 'hbp_settings',
+foreach t : ['filters', 'model', 'status', 'raster_util', 'passthru', 'hbp_settings',
            'color', 'halftone', 'ink', 'dots', 'page', 'hbp_direction', 'head', 'scan_proto', 'scan_page', 'scan_out', 'escl_xml', 'skey',
            'util']
   test(t, executable('test_' + t, 'tests/test_' + t + '.c',

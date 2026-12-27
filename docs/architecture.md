@@ -30,7 +30,7 @@ started.
 |---|---|---|
 | `brother-j470` | `src/main.c` → `papplMainloop` | The service (`server` sub-command). Other PAPPL sub-commands talk to a running service over PAPPL's Unix socket; for those, `brj_cli_system_cb` creates a metadata-only system that touches no spool or state. |
 | `brj` | `src/brj.c` | Development and scripting CLI over `libbrj`: `hbp` (PWG → HBP file), `send` (file to port 9100), `status`, `head` (save the print head data), `scan`. It is a separate process and does not take the service's device lock. |
-| `libbrj` | `libbrj/` | Everything Brother-specific: model tables (`model`), status query (`status`), pass-through (`passthru`), HBP settings, writer, compression (`hbp_*`), plain paper by Brother's method (`dots`, `ink`, `ink_tables`) with print head data (`head`), colour and halftone for everything else (`color`, `halftone`), TCP helpers (`net`), clock, sleep and directory helpers (`util`), scan protocol, page assembly and output (`scan_*`), eSCL XML (`escl_xml`) and button registration (`skey`). Unit-tested without PAPPL. |
+| `libbrj` | `libbrj/` | Everything Brother-specific: model tables (`model`), status query (`status`), pass-through (`passthru`), HBP settings, writer, compression (`hbp_*`), pages to dots by Brother's method (`dots`, `ink`, `ink_tables`) with print head data (`head`), colour and halftone for plain paper in the printer's own colours (`color`, `halftone`), TCP helpers (`net`), clock, sleep and directory helpers (`util`), scan protocol, page assembly and output (`scan_*`), eSCL XML (`escl_xml`) and button registration (`skey`). Unit-tested without PAPPL. |
 
 Inside the service:
 
@@ -58,9 +58,9 @@ reason. The two paths:
   to `ipp://<host>:631/ipp/print`.
 - **Native** (`libbrj/hbp_*`): `hbp_settings` resolves the request against
   the measured layouts and downgrades combinations the device cannot do;
-  `dots` turns plain-paper pages into dots with the tables and method of
-  Brother's Windows driver, once a page is complete; HQ media, and plain paper with
-  `brother-color-match=printer`, go through `color` (ink amounts) and
+  `dots` turns pages into dots with the tables and method of Brother's
+  Windows driver, once a page is complete; pages for plain paper with
+  `brother-color-match=printer` go through `color` (ink amounts) and
   `halftone` (diffusion) line by line; then `hbp_writer` writes headers and
   bands, and `hbp_passes` spreads the rows over the head's passes. The pages
   go into a spool file; when the job ends `hbp_job` sends them to
@@ -269,9 +269,9 @@ edited. `docs/calibration/stationery-scan.json` holds the measurements,
 `tools/rig/print/fit_scan.py` (needs numpy) fits `stationery-fit.json` to
 them, and `gen-color-table.py` writes the header
 ([method and results](acceptance/recovery-and-calibration.md#matching-the-printers-own-rendering-2026-12-25)).
-The fit covers plain colour on stationery and includes the media ink limits in
-`libbrj/model.c`; change both together. HQ colour and mono use the
-uncalibrated conversion. After running either script, check that the header is
+The fit covers plain colour on stationery and includes the ink limits in
+`libbrj/color.c`; change both together. Only `brother-color-match=printer`
+uses it. After running either script, check that the header is
 unchanged (`git diff --exit-code libbrj/color_calibration.h`) unless the
 measurements changed on purpose.
 

@@ -69,14 +69,14 @@ inkjet Normal equals inkjet Photo.
 
 | Windows feature | Here |
 |---|---|
-| Quality Draft, Normal, High | Native plain paper: draft and normal as on Windows, high equals normal, as on Windows. Native draft on other paper scales ink × 0.8. Printer path: `draft` prints `normal`. |
-| Quality Photographic | `brother-quality=photographic` prints plain paper in the Windows driver's 1200×1200 dpi mode. The Linux filter has no such mode. Photo media select the HQ mode. |
+| Quality Draft, Normal, High | Native plain paper: draft and normal as on Windows, high equals normal, as on Windows. On glossy paper draft, normal and high are the dialog's Fast, Photographic and Best; on inkjet paper high is its Photographic, the rest its Normal. Printer path: `draft` prints `normal`. |
+| Quality Photographic | `brother-quality=photographic` prints plain paper in the Windows driver's 1200×1200 dpi mode. The Linux filter has no such mode. |
 | Print dialog | Size, borderless, media type, Draft/Normal/High, colour/grey and two-sided appear in Linux print dialogs. The rendering path, ink-save and resolution do not, because CUPS drops vendor options; set them as defaults of a queue, or let `brother-rendering=auto` pick the path (user guide: [second queue](usage.md#a-second-queue-for-the-other-way), [auto](usage.md#let-the-driver-choose)). |
 | 300 / 600 dpi | Both accepted as input. Native prints 600×300 (plain) or 1200×1200 (HQ media); the printer path sends 300 dpi. |
-| Six media types plus custom media | Seven `media-type` values (plain, heavyweight plain, inkjet, matte, glossy, high-gloss, transparency), each with Brother's captured mode and ink limit on the native path. No custom media types; sizes are Brother's list. Legal is printed natively whatever `brother-rendering` says, because the printer's own rendering has no such size. |
-| Natural / Vivid / VividText colour | Native plain paper uses the tables and dot method of the Windows default (Draft, Normal and Photographic quality, VividText). Captured Windows pages of graphics at this setting come out byte for byte the same, but for the login name Windows adds ([hbp.md §7.0](protocol/hbp.md#70-the-windows-driver)); `brother-color-match=printer` imitates the printer's own rendering instead. Natural is not offered. HQ media use the uncalibrated conversion. |
+| Six media types plus custom media | Seven `media-type` values (plain, heavyweight plain, inkjet, matte, glossy, high-gloss, transparency), each with the Windows driver's modes and colours on the native path. No custom media types; sizes are Brother's list. Legal is printed natively whatever `brother-rendering` says, because the printer's own rendering has no such size. |
+| Natural / Vivid / VividText colour | Native plain paper uses the tables and dot method of the Windows default (Draft, Normal and Photographic quality, VividText). Captured Windows pages of graphics at this setting come out byte for byte the same, but for the login name Windows adds ([hbp.md §7.0](protocol/hbp.md#70-the-windows-driver)); `brother-color-match=printer` imitates the printer's own rendering instead. Natural is not offered. Photo, inkjet and transparency media use the Windows default there (Natural), with the same result. |
 | Print head correction | Native plain paper uses the nozzle and droplet data the printer reports, following the Windows driver's code; not yet compared with a corrected Windows print ([hbp.md §7.8](protocol/hbp.md#78-print-head-data)). |
-| Ink Save (outline style) | `brother-ink-save` scales native ink × 0.7; it is not the Windows outline effect. Ignored on the printer path. |
+| Ink Save (outline style) | `brother-ink-save` is the Windows driver's outline effect on the native path. With `brother-color-match=printer` it scales the ink × 0.7 instead. Ignored on the printer path. |
 | Duplex, long and short edge | Plain paper on A4, Letter, Executive or A5, not borderless. Verified on paper: native both edges, printer path long edge. |
 | Borderless | A4, Letter, A6, 4×6, 5×7, 5×8 and Photo L. Not yet checked on paper on either path. |
 | A3 / Tabloid | Not offered: the driver data marks A3 not printable. |
@@ -95,7 +95,7 @@ inkjet Normal equals inkjet Photo.
   the service's web pages.
 - Sibling models and packaging for other distributions.
 - Brother programs: none are shipped or loaded. The only Brother data is the
-  plain-paper tables in `libbrj/ink_tables.c`.
+  colour tables in `libbrj/ink_tables.c`.
 
 Open live checks (borderless and envelope stock, mid-send cancel, panel
 copy contention, mail attachments) are tracked in the

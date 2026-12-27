@@ -36,7 +36,9 @@ static int usage(void) {
         "  print-quality (draft|normal|high), brother-quality (standard|photographic),\n"
         "  brother-ink-save (on|off), borderless (true|false), copies,\n"
         "  collate (true|false),\n"
-        "  brother-color-match (windows|printer), head=FILE (from `brj head`)\n"
+        "  brother-bidirectional (auto|on|off),\n"
+        "  brother-color-mode (auto|natural|vivid|none),\n"
+        "  brother-slow-drying (on|off), brother-two-sided-mode (normal|1|2),\n"        "  brother-color-match (windows|printer), head=FILE (from `brj head`)\n"
         "\n"
         "scan: --area is in mm from the glass's top-left corner; OUT's extension\n"
         "  (.pnm .ppm .pgm .pbm .png .jpg .jpeg) picks the format; with %d in OUT\n"
@@ -95,7 +97,23 @@ static bool set_option(const char *kv, brj_hbp_request_t *rq, int *copies,
     ok = parse_bool(v, "on", "off", &rq->ink_save);
   else if (KEY("brother-color-match"))
     ok = parse_bool(v, "printer", "windows", &rq->printer_colors);
-  else if (KEY("head"))
+  else if (KEY("brother-bidirectional")) {
+    rq->bidirectional = strcmp(v, "auto") == 0 ? BRJ_BIDI_AUTO
+                    : strcmp(v, "on") == 0 ? BRJ_BIDI_ON
+                                           : BRJ_BIDI_OFF;
+    ok = rq->bidirectional != BRJ_BIDI_OFF || strcmp(v, "off") == 0;
+  } else if (KEY("brother-color-mode")) {
+    static const char *const names[] = {"auto", "natural", "vivid", "none"};
+    ok = false;
+    for (int i = 0; i < 4; i++)
+      if (strcmp(v, names[i]) == 0)
+        rq->color_mode = (brj_colors_t)i, ok = true;
+  } else if (KEY("brother-slow-drying"))
+    ok = parse_bool(v, "on", "off", &rq->slow_drying);
+  else if (KEY("brother-two-sided-mode")) {
+    ok = strcmp(v, "normal") == 0 || strcmp(v, "1") == 0 || strcmp(v, "2") == 0;
+    rq->duplex_mode = ok ? atoi(v) : 0;
+  } else if (KEY("head"))
     ok = *(*head = v) != '\0';
   else if (KEY("borderless"))
     ok = parse_bool(v, "true", "false", &rq->borderless);

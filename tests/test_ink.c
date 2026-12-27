@@ -3,7 +3,7 @@
 #include "ink.h"
 #include "test.h"
 
-static const brj_ink_set_t *const normal = &brj_ink_plain[1][0];
+static const brj_ink_set_t *const normal = &brj_ink_plain[1][0][1];
 
 static void one(const brj_ink_t *ink, brj_ink_use_t use, uint8_t r, uint8_t g,
                 uint8_t b, int16_t out[4]) {
@@ -24,10 +24,9 @@ TEST(white_and_black) {
 }
 
 TEST(total_stays_below_the_limit) {
-  for (int mode = 0; mode < 3; mode++)
-    for (int kind = 0; kind < 4; kind++) {
+  for (int at = 0; at < 3 * 4 * 3; at++) {
       brj_ink_t ink;
-      brj_ink_init(&ink, &brj_ink_plain[mode][kind]);
+      brj_ink_init(&ink, &brj_ink_plain[at / 12][at / 3 % 4][at % 3]);
       for (int r = 0; r < 256; r += 15)
         for (int g = 0; g < 256; g += 15)
           for (int b = 0; b < 256; b += 15) {
@@ -40,6 +39,19 @@ TEST(total_stays_below_the_limit) {
             }
             ASSERT_TRUE(sum <= ink.set->limit);
           }
+    }
+}
+
+TEST(paper_without_black_ink) {
+  for (int paper = 1; paper < 4; paper++) // glossy, high gloss, transparency
+    for (int kind = 0; kind < 3; kind++) {
+      brj_ink_t ink;
+      brj_ink_init(&ink, &brj_ink_special[paper][1][kind]);
+      int16_t v[4];
+      one(&ink, BRJ_INK_COLOR, 0, 0, 0, v);
+      ASSERT_EQ_INT(v[3], 0);
+      ASSERT_TRUE(v[0] + v[1] + v[2] > ink.set->limit / 2);
+      ASSERT_TRUE(v[0] + v[1] + v[2] <= ink.set->limit);
     }
 }
 

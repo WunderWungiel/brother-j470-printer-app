@@ -327,14 +327,19 @@ class TestEncoderVsBrother(unittest.TestCase):
                                              f"page {i}: ours {o} Brother {t}")
 
     def test_solid_ink(self):
-        # Ink per media type (hbp.md §7.6): a solid C, M or Y patch carries
-        # Brother's ink on its own plane, and pure black Brother's total.
+        # A solid C, M or Y patch on plain paper carries the ink of Brother's
+        # Linux filter on its own plane, and pure black its total. On other
+        # paper the Windows driver, which we follow, mixes other colours than
+        # the filter: test_windows_exact.py covers those (hbp.md §7.7).
         # Over-inking cockles plain paper into the head
         # (docs/acceptance/printing.md, Step 2).
         checked = 0
         for case, opts in self.cases:
             patches = case["page"] == "cmyk-patches"
             if not patches and case["page"] not in BLACK_PAGES:
+                continue
+            if not any(o.startswith("media-type=stationery") and o != "media-type=stationery-inkjet"
+                       for o in opts) and any(o.startswith("media-type=") for o in opts):
                 continue
             with self.subTest(case=case["case"], opts=opts):
                 (_, _, o, _), (_, _, t, whole) = self.both(case["case"])
@@ -348,7 +353,7 @@ class TestEncoderVsBrother(unittest.TestCase):
                     a, b = sum(o[0].values()), sum(t[0].values())
                     self.assertLessEqual(abs(a - b), INK_TOL * b, f"black: ours {o} Brother {t}")
                 checked += 1
-        self.assertGreaterEqual(checked, 40)
+        self.assertGreaterEqual(checked, 20)
 
     def test_strict(self):
         for case, _ in self.cases:

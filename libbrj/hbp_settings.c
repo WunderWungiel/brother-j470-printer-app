@@ -9,6 +9,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void warn(brj_hbp_settings_t *s, const char *fmt, ...) {
@@ -86,6 +87,46 @@ void brj_hbp_area_origin(const brj_hbp_layout_t *l, unsigned in_w,
   *y = (l->top_px + dy / 2) * (int)dpi / 600;
 }
 
+// Brother's modes by paper and quality (§7.0). Draft, normal and high stand for
+// the dialog's Fast, Photographic and Best on glossy paper; on inkjet paper it
+// has only Normal and Photographic, on transparencies one quality.
+static brj_mode_t choose_mode(const brj_hbp_settings_t *s,
+                              const brj_hbp_request_t *rq) {
+  bool draft = rq->quality == IPP_QUALITY_DRAFT;
+  switch (s->type->paper) {
+  case BRJ_PAPER_PLAIN:
+    return !s->exact          ? BRJ_MODE_NORMAL
+           : rq->photographic ? BRJ_MODE_PHOTO
+           : draft            ? BRJ_MODE_DRAFT
+                              : BRJ_MODE_NORMAL;
+  case BRJ_PAPER_GLOSSY:
+  case BRJ_PAPER_HIGH_GLOSS:
+    if (rq->photographic)
+      return BRJ_MODE_FINE;
+    if (rq->quality == IPP_QUALITY_HIGH)
+      return BRJ_MODE_BEST;
+    return draft && s->size->photo_sheet ? BRJ_MODE_SMALL : BRJ_MODE_FINE;
+  default:
+    return BRJ_MODE_FINE;
+  }
+}
+
+// The dialog's Fast on glossy and Normal on inkjet paper print both ways.
+static bool fast_choice(const brj_hbp_settings_t *s, const brj_hbp_request_t *rq) {
+  if (rq->photographic)
+    return false;
+  switch (s->type->paper) {
+  case BRJ_PAPER_INKJET:
+  case BRJ_PAPER_MATTE:
+    return rq->quality != IPP_QUALITY_HIGH;
+  case BRJ_PAPER_GLOSSY:
+  case BRJ_PAPER_HIGH_GLOSS:
+    return rq->quality == IPP_QUALITY_DRAFT;
+  default:
+    return false;
+  }
+}
+
 bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
                      brj_hbp_settings_t *out, char *err, size_t errlen) {
   if (err && errlen)
@@ -117,14 +158,15 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
     s->type = brj_model_find_type(m, "stationery");
   }
   // Brother's dialog offers plain paper only for envelopes.
-  if (s->type->hq && s->size->envelope) {
+  if (s->type->paper != BRJ_PAPER_PLAIN && s->size->envelope) {
     warn(s, "%s is not supported on an envelope; printing as plain paper.",
          s->type->pwg);
     s->type = brj_model_find_type(m, "stationery");
   }
 
   // 3. Photographic quality.
-  if (rq->photographic && !s->type->hq && rq->printer_colors)
+  bool plain = s->type->paper == BRJ_PAPER_PLAIN;
+  if (rq->photographic && plain && rq->printer_colors)
     warn(s, "photographic quality needs the Windows colours on plain paper; "
             "using normal quality.");
 
@@ -159,24 +201,38 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
   s->hbp_media = s->type->hbp_media;
 
   // 7. Mode. Photo and inkjet paper have no black ink: mono is composite CMY.
-  s->use_k = !s->type->hq;
-  s->exact = s->use_k && !rq->printer_colors;
+  s->use_k = plain;
+  s->exact = !plain || !rq->printer_colors;
   s->color = rq->color || !s->use_k;
-  if (s->exact && s->duplex != BRJ_DUPLEX_NONE && !s->color)
+  if (!plain && rq->slow_drying)
+    warn(s, "slow-drying is for plain paper only; ignored.");
+  s->slow_drying = plain && rq->slow_drying;
+  s->duplex_mode = s->duplex == BRJ_DUPLEX_NONE ? 0 : rq->duplex_mode;
+  s->colors = rq->color_mode != BRJ_COLORS_AUTO ? rq->color_mode
+              : plain                           ? BRJ_COLORS_VIVID
+                                                : BRJ_COLORS_NATURAL;
+  if (!plain)
+    s->grey = !rq->color;
+  else if (s->exact && (s->duplex != BRJ_DUPLEX_NONE || s->slow_drying) && !s->color)
     // Brother's driver mixes two-sided greys from all four inks (§7.7).
     s->color = s->grey = true;
   bool draft = rq->quality == IPP_QUALITY_DRAFT;
-  brj_hbp_set_mode(s, !s->use_k                       ? BRJ_MODE_FINE
-                      : !s->exact                      ? BRJ_MODE_NORMAL
-                      : rq->photographic               ? BRJ_MODE_PHOTO
-                      : draft                          ? BRJ_MODE_DRAFT
-                                                       : BRJ_MODE_NORMAL);
+  brj_hbp_set_mode(s, choose_mode(s, rq));
+  if (rq->bidirectional == BRJ_BIDI_OFF)
+    s->D = 0xFF;
+  else if ((rq->bidirectional == BRJ_BIDI_ON || fast_choice(s, rq)) &&
+           !s->size->envelope && s->mode != BRJ_MODE_BEST)
+    s->D = 0x00;
+  s->direction_rule = s->direction_rule && s->D == 0x00;
 
   // 8. Less ink where Brother's own way is not ported.
   s->ink_scale = 1.0f;
-  if (draft && !s->exact)
+  if (draft && !s->exact) // the printer's own colours have no Draft
     s->ink_scale *= 0.8f;
-  if (rq->ink_save)
+  s->ink_save = rq->ink_save && s->exact;
+  if (s->ink_save) // Brother's filter needs the whole page
+    s->band_lines = s->src_height;
+  if (rq->ink_save && !s->exact)
     s->ink_scale *= 0.7f;
   return true;
 }

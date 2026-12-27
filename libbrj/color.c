@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Colour pipeline: a naive composite sRGB -> CMYK for HQ output, and the
-// measured conversion for plain colour (docs/protocol/hbp.md §7.6). Plain mode
-// matches the printer's own rendering: ink fractions fitted to scans of both
-// on stationery (tools/rig/print/fit_scan.py), stored in color_calibration.h. The table is interpolated in HSV; the neutral axis
-// uses its own 11-step table so greys do not pick up a colour cast. Media
-// ink limits, then quality/ink-save scaling, are still applied after
-// conversion. Mono is unchanged.
+// Plain paper in the colours of the printer's own rendering (docs/protocol/
+// hbp.md §7.6): ink fractions fitted to scans of both on stationery
+// (tools/rig/print/fit_scan.py), stored in color_calibration.h. The table is
+// interpolated in HSV; the neutral axis uses its own 11-step table so greys do
+// not pick up a colour cast. Ink limits, then quality and ink-save scaling,
+// are applied after conversion. Mono uses black ink by brightness.
 //
 // Geometry is worked out in page units of 1/1200 in across and 1/2400 in
 // down, which every input and device resolution divides:
@@ -41,18 +40,20 @@ static uint8_t ink(const brj_hbp_settings_t *s, float v) {
   return f >= 255.0f ? 255 : f <= 0.0f ? 0 : (uint8_t)f;
 }
 
-// Media ink limits (hbp.md §7.6): each plane scaled to its maximum, then all
-// planes scaled down together if their sum passes the media's total cap.
-// Settings built without a media type are left unlimited.
+// Ink limits (hbp.md §7.6), fractions of full ink: each plane scaled to its
+// maximum, then all planes scaled down together if their sum passes the cap.
+// K is measured from Brother's solid patches; C, M and Y match the printer's
+// own rendering. Settings built without a media type are left unlimited.
 static void limit(const brj_hbp_settings_t *s, float v[4]) {
   if (!s->type)
     return;
+  static const float most[4] = {0.700f, 0.700f, 0.700f, 0.940f}, total = 1.50f;
   float sum = 0.0f;
   for (int i = 0; i < 4; i++) {
-    v[i] *= s->type->ink_max[i];
+    v[i] *= most[i];
     sum += v[i];
   }
-  float cap = s->type->ink_total * 255.0f;
+  float cap = total * 255.0f;
   if (sum > cap)
     for (int i = 0; i < 4; i++)
       v[i] *= cap / sum;
@@ -167,17 +168,9 @@ void brj_color_rgb_to_cmyk(const brj_hbp_settings_t *s, uint8_t r, uint8_t g,
     return;
   }
   float v[4];
-  if (s->use_k) {
-    calibrated(r, g, b, v);
-    for (int i = 0; i < 4; i++)
-      v[i] *= 255.0f;
-  } else {
-    // HQ stays on the uncalibrated composite path; its pass layout is separate.
-    v[0] = (float)(255 - r);
-    v[1] = (float)(255 - g);
-    v[2] = (float)(255 - b);
-    v[3] = 0.0f;
-  }
+  calibrated(r, g, b, v);
+  for (int i = 0; i < 4; i++)
+    v[i] *= 255.0f;
   limit(s, v);
   for (int i = 0; i < 4; i++)
     out[i] = ink(s, v[i]);

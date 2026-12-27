@@ -16,11 +16,29 @@
 
 typedef enum { BRJ_DUPLEX_NONE, BRJ_DUPLEX_LONG, BRJ_DUPLEX_SHORT } brj_duplex_t;
 
+typedef enum {
+  BRJ_BIDI_AUTO, // as Brother's dialog sets it for the paper and quality
+  BRJ_BIDI_ON, // the head prints both ways: faster
+  BRJ_BIDI_OFF
+} brj_bidi_t;
+
+// Brother's colour tables.
+typedef enum {
+  BRJ_COLORS_AUTO,    // vivid on plain paper, natural on every other
+  BRJ_COLORS_NATURAL,
+  BRJ_COLORS_VIVID,
+  BRJ_COLORS_NONE     // no colour matching
+} brj_colors_t;
+
 typedef struct brj_hbp_request_s {
   const char *media, *media_type, *sides; // IPP keywords; NULL = default
   bool color;
   ipp_quality_t quality;
   bool photographic; // brother-quality=photographic
+  brj_bidi_t bidirectional; // brother-bidirectional
+  brj_colors_t color_mode;  // brother-color-mode
+  bool slow_drying;  // brother-slow-drying: plain paper that dries slowly
+  int duplex_mode;   // brother-two-sided-mode: 0, 1 or 2 (still less ink)
   bool ink_save;     // brother-ink-save=on
   bool borderless;   // all four media-col margins are 0
   bool printer_colors; // plain paper: imitate the printer's own rendering
@@ -30,10 +48,15 @@ typedef struct brj_hbp_request_s {
 typedef struct brj_hbp_settings_s {
   brj_mode_t mode;
   bool color;      // the stream carries C, M, Y, K; else K only
-  bool grey;       // a greyscale job in a colour stream: exact two-sided pages
+  bool grey;       // a greyscale job in a colour stream: two-sided pages, and
+                   // paper that takes no black ink
   bool use_k, borderless;
-  bool exact;      // Brother's own halftoning (libbrj/plain.c)
+  bool exact;      // Brother's own halftoning (libbrj/dots.c)
   brj_duplex_t duplex;
+  int duplex_mode;     // header '2S'
+  bool ink_save;       // Brother's filter (filters.h), not ink_scale
+  bool slow_drying;    // prints with the ink of two-sided pages
+  brj_colors_t colors; // never AUTO
   const brj_media_size_t *size;
   const brj_media_type_t *type;
   const brj_hbp_layout_t *layout; // &size->hbp or &size->hbp_borderless
@@ -56,7 +79,7 @@ typedef struct brj_hbp_settings_s {
 } brj_hbp_settings_t;
 
 // Fills everything that follows from mode, layout, color, type, size and
-// borderless.
+// borderless, with the direction Brother's dialog has for the mode.
 void brj_hbp_set_mode(brj_hbp_settings_t *s, brj_mode_t mode);
 
 // Where the printable area starts on an input page of in_w x in_h pixels at

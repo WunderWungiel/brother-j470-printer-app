@@ -95,7 +95,7 @@ or private captures are skipped, and the reason is recorded in
 GPL-3.0-or-later. See [LICENSE](LICENSE).
 
 One exception: `libbrj/ink_tables.c` holds colour, ink-curve and noise
-tables copied from Brother's MFC-J470DW driver, so that plain-paper prints
+tables copied from Brother's MFC-J470DW driver, so that native prints
 use its colours. Those numbers are Brother's, not ours, and the GPL grant
 does not cover them. No Brother program code is included or loaded.
 
