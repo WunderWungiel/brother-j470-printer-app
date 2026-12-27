@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Native HBP job (tests/test_hbp_job.c): plain (Windows-exact plain paper) or
+// Native HBP job (tests/test_hbp_job.c): plain (plain paper by Brother's method) or
 // colour -> halftone (everything else) -> writer into a
 // spool file of page sections; finish() frames them with the job prologue
 // and epilogue and sends them to the raw port.

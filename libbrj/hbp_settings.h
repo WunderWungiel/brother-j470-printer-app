@@ -32,7 +32,7 @@ typedef struct brj_hbp_settings_s {
   bool color;      // stream carries C, M, Y (and K in plain mode); HQ is always colour
   bool grey;       // a greyscale job in a colour stream: exact two-sided pages
   bool use_k, bidir, borderless;
-  bool exact;      // plain paper through libbrj/plain.c (Windows-exact)
+  bool exact;      // plain paper through libbrj/plain.c (Brother's method)
   brj_duplex_t duplex;
   const brj_media_size_t *size;
   const brj_media_type_t *type;

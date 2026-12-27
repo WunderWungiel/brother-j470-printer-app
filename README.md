@@ -96,7 +96,7 @@ GPL-3.0-or-later. See [LICENSE](LICENSE).
 
 One exception: `libbrj/plain_tables.c` holds colour, ink-curve and noise
 tables copied from Brother's MFC-J470DW driver, so that plain-paper prints
-match it exactly. Those numbers are Brother's, not ours, and the GPL grant
+use its colours. Those numbers are Brother's, not ours, and the GPL grant
 does not cover them. No Brother program code is included or loaded.
 
 This project is not affiliated with Brother.

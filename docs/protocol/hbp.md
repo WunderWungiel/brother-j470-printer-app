@@ -267,6 +267,8 @@ before tuning halftones.
   `2R` (1 front, 2 back).
 - **Long edge (DuplexNoTumble): the front side is rendered rotated 180°**
   (top/bottom `S` swapped, image upside down). The back side is upright.
+  This is the Linux filter; the Windows driver turns the **back** side
+  instead (captured). `libbrj` still follows the Linux filter.
 - Short edge (DuplexTumble): no page is rotated.
 - Rendered and checked with `duplex-4p` (numbered pages with an up arrow).
 
@@ -291,7 +293,8 @@ separately.
    - when bidirectional, emit `D` per pass per §7.4.
 4. **Compression:** the zero-run/literal scheme above. Any valid encoding
    decodes the same, so no Brother table is needed.
-5. **Duplex long edge:** rotate front pages 180°, swap the top/bottom `S`.
+5. **Duplex long edge:** rotate front pages 180°, swap the top/bottom `S`
+   (Linux filter; Windows rotates back pages, §4.4).
 6. **Open:**
    - the physical drop size for each level (plain 1–4, HQ 1–3);
    - the meaning of `S[2..3]`, `P`, `M`, `T`, `y`, `Y`, `US` and body `T 306`;
@@ -498,7 +501,8 @@ emitted pass that covers it, i.e. the one with `0 ≤ y − p ≤ 202·80` and
 - **Plain colour (`I 0x41`), bidirectional on**, every border mode: `D` is
   emitted before every pass. `D 00` on every K-only pass (120 of 120), and
   `D FF` on colour passes (317 of 322). The 5 exceptions are mostly-K
-  passes on `edge-marks` pages; the exact rule is Open (§5).
+  passes on `edge-marks` pages. The Windows driver decides by ink density per
+  tile; the rule is in `docs/superpowers/plans/2026-12-27-windows-parity.md`.
 - **Duplex2** (`2S 02`): `D 00` on every pass.
 - **Plain mono (`I 0x40`)**, **HQ** (both border modes), and
   **bidirectional off** (header `D FF`): no per-pass `D`.
@@ -569,7 +573,7 @@ the limit depends only on the media.
     plain-colour settings use the same table with their quality scaling. HQ
     composite colour and plain mono keep the uncalibrated conversion.
 
-### 7.7 Plain paper exactly as Brother's driver
+### 7.7 Plain paper with Brother's tables and method
 
 From the decompiled Windows driver (`breni13a.dll`) and Linux filter. For
 plain paper both hold the same tables and the same algorithm.
@@ -582,9 +586,22 @@ It was also compared with Windows' own code: a private harness maps
 kernel on the same pixels. Colour patches, random noise and gradients, in
 colour and grey, on A4, C5 and two-sided A4 with and without the 180° turn,
 each with and without one printer's head data: 0 differing dots. The harness
-does not cover what comes before the pixels (Windows draws text and scales
-images itself) or the stream written after them. No print stream from Windows
-has been captured.
+handed both sides the page as one piece, which Windows does not do, so it
+proves the kernel but not the page.
+
+**Real Windows output still differs.** Streams captured from the driver on
+2026-12-27 show that Windows:
+
+- prints a slightly larger area (A4: 4820×6876 pixels, 7 pixels further left
+  and 6 page lines further up than ours);
+- cuts the page into bands (A4: 20 of 344 lines), halftones each between its
+  own ink edges and skips white bands without advancing any state;
+- carries the noise row and drift from one page of a job to the next;
+- turns the back page, not the front, on long-edge two-sided sheets.
+
+A scratch build with these rules gave 0 differing dots against the captures.
+They are not in `libbrj` yet; `docs/superpowers/plans/2026-12-27-windows-parity.md`
+lists the rules and the work.
 
 Input is the imageable area at 600×600 dpi; output is 600×300 dpi.
 
@@ -598,14 +615,16 @@ Input is the imageable area at 600×600 dpi; output is 600×300 dpi.
 3. **Vertical smoothing.** Row *k* is (line 2k−1 + 2 × line 2k + line 2k+1)/4.
 4. **Head correction** (§7.8), Windows only: × droplet factor.
 5. **Error diffusion**, serpentine, with noise-modulated thresholds, over the
-   columns between the page's leftmost and rightmost ink. Dot sizes 1–4 stand
+   columns between the page's leftmost and rightmost ink (Windows: each
+   band's). Dot sizes 1–4 stand
    for 166, 235, 489 and 1023 ink (K: 195, 209, 465, 1023).
 
 Details that change dots:
 
 - The noise field is 256×256, mirrored per plane. Its row, the three-row error
   phase and the direction count from the first row of the imageable area,
-  blank rows included.
+  blank rows included (Windows: rows of all-white bands excluded, and the
+  noise row continues from the previous page).
 - The error rows start at 0, except cyan's, which starts from a fixed table.
 - The Linux filter takes the page's full width as the right ink edge. The
   Windows driver trims it, and so does `libbrj`.
@@ -624,8 +643,8 @@ Two cases have numbers of their own:
 
 Not Brother's behaviour:
 
-- Draft and ink-save scale the ink after step 4. Windows prints Draft with
-  another method and format (150 dpi, quality `10F`), which is not decoded.
+- Draft and ink-save scale the ink after step 4. Windows prints Draft
+  from a 300 dpi page with another kernel and 2-bit dots (quality `205`).
 - Photographic quality on plain paper falls back to normal; Windows has a
   mode for it (`500`).
 

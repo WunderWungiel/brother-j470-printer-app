@@ -30,7 +30,7 @@ started.
 |---|---|---|
 | `brother-j470` | `src/main.c` → `papplMainloop` | The service (`server` sub-command). Other PAPPL sub-commands talk to a running service over PAPPL's Unix socket; for those, `brj_cli_system_cb` creates a metadata-only system that touches no spool or state. |
 | `brj` | `src/brj.c` | Development and scripting CLI over `libbrj`: `hbp` (PWG → HBP file), `send` (file to port 9100), `status`, `head` (save the print head data), `scan`. It is a separate process and does not take the service's device lock. |
-| `libbrj` | `libbrj/` | Everything Brother-specific: model tables (`model`), status query (`status`), pass-through (`passthru`), HBP settings, writer, compression (`hbp_*`), Windows-exact plain paper (`plain`, `plain_tables`) with print head data (`head`), colour and halftone for everything else (`color`, `halftone`), TCP helpers (`net`), clock, sleep and directory helpers (`util`), scan protocol, page assembly and output (`scan_*`), eSCL XML (`escl_xml`) and button registration (`skey`). Unit-tested without PAPPL. |
+| `libbrj` | `libbrj/` | Everything Brother-specific: model tables (`model`), status query (`status`), pass-through (`passthru`), HBP settings, writer, compression (`hbp_*`), plain paper by Brother's method (`plain`, `plain_tables`) with print head data (`head`), colour and halftone for everything else (`color`, `halftone`), TCP helpers (`net`), clock, sleep and directory helpers (`util`), scan protocol, page assembly and output (`scan_*`), eSCL XML (`escl_xml`) and button registration (`skey`). Unit-tested without PAPPL. |
 
 Inside the service:
 
@@ -58,8 +58,8 @@ reason. The two paths:
   to `ipp://<host>:631/ipp/print`.
 - **Native** (`libbrj/hbp_*`): `hbp_settings` resolves the request against
   the measured layouts and downgrades combinations the device cannot do;
-  `plain` turns plain-paper pages into the dots Brother's Windows driver
-  would print, once a page is complete; HQ media, and plain paper with
+  `plain` turns plain-paper pages into dots with the tables and method of
+  Brother's Windows driver, once a page is complete; HQ media, and plain paper with
   `brother-color-match=printer`, go through `color` (ink amounts) and
   `halftone` (diffusion) line by line; then `hbp_writer` schedules passes and writes the
   HBP stream into a spool file, sent to `<host>:9100` when the job ends.

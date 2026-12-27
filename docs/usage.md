@@ -220,10 +220,11 @@ option (a third value, `auto`, [picks one for you](#let-the-driver-choose)):
 | Borderless | A4, Letter, A6, 4×6, 5×7, 5×8, Photo L | the same, except on transparency |
 | Two-sided | yes | plain paper, on A4, Letter, Executive or A5 |
 
-Native plain paper prints like Brother's Windows driver at its default
-settings: the same colours and the same dots, corrected for your print head.
-This covers normal and high quality, envelopes and two-sided pages; draft and
-ink-save are this driver's own. Like on Windows, two-sided greyscale pages use
+Native plain paper uses the colour tables and dot method of Brother's Windows
+driver at its default settings, corrected for your print head. The result is
+close but not yet identical: compared with real Windows output, the page sits
+about 0.3 mm off and individual dots fall differently. Draft and ink-save are
+this driver's own. Like on Windows, two-sided greyscale pages use
 colour ink as well as black. To imitate the colours of
 `printer` instead, set `brother-color-match=printer`. Native
 photo-paper colour is not calibrated yet. For photos, stay with `printer`.
@@ -300,7 +301,7 @@ These options take effect on `native` jobs:
 | `media-type` | `stationery`, `stationery-heavyweight`, `stationery-inkjet`, `photographic-matte`, `photographic-glossy`, `photographic-high-gloss`, `transparency` | print mode and maximum ink, matching Brother's driver |
 | `printer-resolution` | 300, 600 dpi | 600 dpi gives sharper text |
 | `brother-ink-save` | `off`, `on` | uses 30% less ink |
-| `brother-color-match` | `windows`, `printer` | plain paper: colours of Brother's Windows driver, or of the printer's own rendering |
+| `brother-color-match` | `windows`, `printer` | plain paper: colour tables of Brother's Windows driver, or of the printer's own rendering |
 | `brother-quality` | `standard`, `photographic` | no effect; accepted for compatibility |
 
 How quality and media combine:
