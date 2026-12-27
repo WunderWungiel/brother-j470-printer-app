@@ -397,7 +397,6 @@ static bool start_passthru(pappl_job_t *job, pappl_pr_options_t *o,
 // a day; a printer that can't answer now only costs the correction.
 static bool head_data(pappl_job_t *job, const char *host, brj_head_t *h) {
   static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
-  static time_t retry_at; // after a failure, leave the printer alone a while
   if (!brj_use_head_data)
     return false;
   char path[1200], name[256];
@@ -413,12 +412,13 @@ static bool head_data(pappl_job_t *job, const char *host, brj_head_t *h) {
   bool have = brj_head_load(path, h);
   bool fresh = have && stat(path, &st) == 0 && st.st_mtime <= now &&
                now - st.st_mtime < 24 * 60 * 60;
-  if (!fresh && now >= retry_at && brj_devlock_try(BRJ_DEV_PROBE)) {
+  if (!fresh && brj_head_may_ask(host, now) && brj_devlock_try(BRJ_DEV_PROBE)) {
     brj_head_t got;
     char *raw;
     bool ok = brj_head_query(host, brj_raw_port, 8000, &got, &raw,
                              job_canceled, job);
     brj_devlock_release();
+    brj_head_asked(host, now, ok, papplJobIsCanceled(job));
     if (ok) {
       *h = got;
       have = true;
@@ -426,8 +426,7 @@ static bool head_data(pappl_job_t *job, const char *host, brj_head_t *h) {
         papplLogJob(job, PAPPL_LOGLEVEL_WARN,
                     "Unable to save the print head data in '%s'.", path);
       free(raw);
-    } else
-      retry_at = now + 10 * 60;
+    }
   }
   pthread_mutex_unlock(&mutex);
   papplLogJob(job, PAPPL_LOGLEVEL_INFO, "Print head correction: %s.",

@@ -220,3 +220,32 @@ void brj_head_plain_levels(const brj_head_t *h, const int16_t (*base)[4],
       }
   }
 }
+
+enum { RETRY_SLOTS = 16, RETRY_SECONDS = 10 * 60 };
+static struct {
+  char host[256];
+  time_t at; // ask again from then on
+} retry[RETRY_SLOTS];
+
+bool brj_head_may_ask(const char *host, time_t now) {
+  for (int i = 0; i < RETRY_SLOTS; i++)
+    if (strcmp(retry[i].host, host) == 0)
+      return now >= retry[i].at;
+  return true;
+}
+
+void brj_head_asked(const char *host, time_t now, bool ok, bool canceled) {
+  if (!ok && canceled)
+    return;
+  int slot = 0; // this printer's, else the one that runs out first
+  for (int i = 0; i < RETRY_SLOTS; i++) {
+    if (strcmp(retry[i].host, host) == 0) {
+      slot = i;
+      break;
+    }
+    if (retry[i].at < retry[slot].at)
+      slot = i;
+  }
+  snprintf(retry[slot].host, sizeof retry[slot].host, "%s", host);
+  retry[slot].at = ok ? 0 : now + RETRY_SECONDS;
+}

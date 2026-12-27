@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 #define BRJ_NOZZLES 210
 
@@ -28,6 +29,12 @@ bool brj_head_parse(const char *replies, size_t len, brj_head_t *h);
 // replies, for brj_head_save. timeout_ms bounds the whole exchange.
 bool brj_head_query(const char *host, int port, int timeout_ms, brj_head_t *h,
                     char **raw, bool (*canceled)(void *ctx), void *ctx);
+
+// Whether to ask host now, and what came of asking. A printer that failed to
+// answer is left alone for ten minutes; a cancelled query doesn't count. Not
+// thread-safe: the caller holds a lock.
+bool brj_head_may_ask(const char *host, time_t now);
+void brj_head_asked(const char *host, time_t now, bool ok, bool canceled);
 
 // The replies as text, written with mode 0600 through a temporary file.
 bool brj_head_save(const char *path, const char *raw);

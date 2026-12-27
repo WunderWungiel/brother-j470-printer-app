@@ -99,4 +99,25 @@ TEST(cache_file) {
   rmdir(dir);
 }
 
+// A printer that can't answer is left alone for ten minutes. A cancelled job
+// says nothing about the printer, and one printer nothing about another.
+TEST(retry_is_per_printer) {
+  ASSERT_TRUE(brj_head_may_ask("a", 1000));
+  brj_head_asked("a", 1000, false, true);
+  ASSERT_TRUE(brj_head_may_ask("a", 1000));
+  brj_head_asked("a", 1000, false, false);
+  ASSERT_TRUE(!brj_head_may_ask("a", 1599));
+  ASSERT_TRUE(brj_head_may_ask("b", 1000));
+  ASSERT_TRUE(brj_head_may_ask("a", 1600));
+  brj_head_asked("a", 2000, false, false);
+  brj_head_asked("a", 2001, true, false);
+  ASSERT_TRUE(brj_head_may_ask("a", 2001));
+  char name[16]; // more printers than slots: the newest failure still counts
+  for (int i = 0; i < 40; i++) {
+    snprintf(name, sizeof name, "p%d", i);
+    brj_head_asked(name, 3000 + i, false, false);
+    ASSERT_TRUE(!brj_head_may_ask(name, 3000 + i));
+  }
+}
+
 RUN_TESTS()
