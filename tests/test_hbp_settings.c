@@ -24,7 +24,7 @@ TEST(settings_a4_plain_color) {
   brj_hbp_request_t rq = req(A4, "stationery");
   brj_hbp_settings_t s;
   ASSERT_TRUE(resolve(&rq, &s));
-  ASSERT_EQ_INT(s.mode, BRJ_HBP_PLAIN);
+  ASSERT_EQ_INT(s.mode, BRJ_MODE_NORMAL);
   ASSERT_EQ_INT(s.I, 0x41);
   ASSERT_EQ_INT(s.R[0], 2);
   ASSERT_EQ_INT(s.R[1], 1);
@@ -35,18 +35,18 @@ TEST(settings_a4_plain_color) {
   ASSERT_EQ_INT(s.US[1], 1);
   ASSERT_EQ_INT(s.US[2], 0);
   ASSERT_EQ_INT(s.US[3], 0x51);
-  ASSERT_EQ_INT(s.rows_per_pass, 209);
-  ASSERT_EQ_INT(s.pass_feed, 16720);
   ASSERT_EQ_INT(s.x_dpi, 600);
   ASSERT_EQ_INT(s.y_dpi, 300);
   ASSERT_EQ_INT(s.bits, 4);
   ASSERT_EQ_INT(s.levels, 4);
-  ASSERT_EQ_INT(s.width_px, 4808);
-  ASSERT_EQ_INT(s.feed_total, 291440);
+  ASSERT_EQ_INT(s.width_px, 4820);
+  ASSERT_EQ_INT(s.row_bytes, 2412); // padded to 4824 dots
+  ASSERT_EQ_INT(s.band_lines, 344);
+  ASSERT_TRUE(s.direction_rule);
   ASSERT_TRUE(s.layout == &s.size->hbp);
   ASSERT_TRUE(s.color);
   ASSERT_TRUE(s.use_k);
-  ASSERT_TRUE(s.bidir);
+  ASSERT_EQ_INT(s.D, 0x00);
   ASSERT_TRUE(!s.borderless);
   ASSERT_EQ_INT(s.duplex, BRJ_DUPLEX_NONE);
   ASSERT_EQ_INT(s.thickness, 0);
@@ -67,7 +67,7 @@ TEST(settings_glossy_hq) {
   brj_hbp_request_t rq = req(A4, "photographic-glossy");
   brj_hbp_settings_t s;
   ASSERT_TRUE(resolve(&rq, &s));
-  ASSERT_EQ_INT(s.mode, BRJ_HBP_HQ);
+  ASSERT_EQ_INT(s.mode, BRJ_MODE_FINE);
   ASSERT_EQ_INT(s.R[0], 3);
   ASSERT_EQ_INT(s.R[1], 6);
   ASSERT_EQ_INT(s.I, 0x31);
@@ -77,16 +77,15 @@ TEST(settings_glossy_hq) {
   ASSERT_EQ_INT(s.US[3], 0x53);
   ASSERT_EQ_INT(s.P[1], 7);
   ASSERT_EQ_INT(s.P[2], 0xD1);
-  ASSERT_EQ_INT(s.rows_per_pass, 203);
-  ASSERT_EQ_INT(s.pass_feed, 2030);
   ASSERT_EQ_INT(s.x_dpi, 1200);
-  ASSERT_EQ_INT(s.y_dpi, 2400);
+  ASSERT_EQ_INT(s.y_dpi, 1200);
   ASSERT_EQ_INT(s.bits, 2);
   ASSERT_EQ_INT(s.levels, 3);
   ASSERT_TRUE(!s.use_k);
-  ASSERT_EQ_INT(s.width_px, 9616);
+  ASSERT_EQ_INT(s.width_px, 9640);
+  ASSERT_EQ_INT(s.row_bytes, 2412);
+  ASSERT_EQ_INT(s.passes->passes, 16);
   ASSERT_EQ_INT(s.hbp_media, 6);
-  ASSERT_EQ_INT(s.feed_total, 290290);
 }
 
 TEST(settings_hq_mono_is_composite) {
@@ -118,8 +117,7 @@ TEST(settings_borderless_4x6_glossy) {
   ASSERT_EQ_INT(s.P[1], 0);
   ASSERT_EQ_INT(s.P[2], 0xCA);
   ASSERT_TRUE(s.layout == &s.size->hbp_borderless);
-  ASSERT_EQ_INT(s.width_px, 2 * 2384);
-  ASSERT_EQ_INT(s.feed_total, 159320);
+  ASSERT_EQ_INT(s.width_px, 2 * 2520);
   ASSERT_EQ_STR(s.warning, "");
 }
 
@@ -131,10 +129,7 @@ TEST(settings_borderless_plain) {
   ASSERT_TRUE(s.borderless);
   ASSERT_EQ_INT(s.P[1], 0);
   ASSERT_EQ_INT(s.P[2], 0xD1);
-  ASSERT_EQ_INT(s.rows_per_pass, 210);
-  ASSERT_EQ_INT(s.pass_feed, 16800);
-  ASSERT_EQ_INT(s.width_px, 4944);
-  ASSERT_EQ_INT(s.feed_total, 289920);
+  ASSERT_EQ_INT(s.width_px, 5080);
 }
 
 TEST(settings_borderless_unsupported_size) {
@@ -255,17 +250,14 @@ TEST(settings_envelope_thickness) {
   ASSERT_EQ_INT(s.thickness, 4);
   ASSERT_EQ_INT(s.P[1], 0);
   ASSERT_EQ_INT(s.P[2], 0xD1);
-  ASSERT_EQ_INT(s.rows_per_pass, 210);
-  ASSERT_EQ_INT(s.pass_feed, 16800);
 }
 
 TEST(settings_envelope_hq_falls_back_to_plain) {
   brj_hbp_request_t rq = req("iso_dl_110x220mm", "photographic-glossy");
   brj_hbp_settings_t s;
   ASSERT_TRUE(resolve(&rq, &s));
-  ASSERT_EQ_INT(s.mode, BRJ_HBP_PLAIN);
+  ASSERT_EQ_INT(s.mode, BRJ_MODE_NORMAL);
   ASSERT_EQ_INT(s.thickness, 4);
-  ASSERT_TRUE(s.feed_total > 0);
   ASSERT_TRUE(strstr(s.warning, "envelope") != NULL);
 }
 
@@ -275,7 +267,7 @@ TEST(settings_heavyweight) {
   ASSERT_TRUE(resolve(&rq, &s));
   ASSERT_EQ_INT(s.thickness, 2);
   ASSERT_EQ_INT(s.hbp_media, 0);
-  ASSERT_EQ_INT(s.mode, BRJ_HBP_PLAIN);
+  ASSERT_EQ_INT(s.mode, BRJ_MODE_NORMAL);
 }
 
 TEST(settings_photo_on_plain) {
@@ -283,7 +275,7 @@ TEST(settings_photo_on_plain) {
   rq.photographic = true;
   brj_hbp_settings_t s;
   ASSERT_TRUE(resolve(&rq, &s));
-  ASSERT_EQ_INT(s.mode, BRJ_HBP_PLAIN);
+  ASSERT_EQ_INT(s.mode, BRJ_MODE_NORMAL);
   ASSERT_TRUE(strstr(s.warning, "photographic") != NULL);
 }
 
@@ -292,16 +284,72 @@ TEST(settings_high_is_normal) {
   rq.quality = IPP_QUALITY_HIGH;
   brj_hbp_settings_t s;
   ASSERT_TRUE(resolve(&rq, &s));
-  ASSERT_TRUE(s.bidir);
+  ASSERT_EQ_INT(s.D, 0x00);
   ASSERT_TRUE(s.ink_scale == 1.0f);
 }
 
-TEST(settings_high_hq_stays_bidir) {
+// Brother's dialog prints photo paper one way only.
+TEST(settings_photo_paper_is_one_way) {
   brj_hbp_request_t rq = req(A4, "photographic-glossy");
-  rq.quality = IPP_QUALITY_HIGH;
   brj_hbp_settings_t s;
   ASSERT_TRUE(resolve(&rq, &s));
-  ASSERT_TRUE(s.bidir);
+  ASSERT_EQ_INT(s.D, 0xFF);
+  ASSERT_TRUE(!s.direction_rule);
+}
+
+// Row bytes and header of every mode, from the Windows captures (hbp.md §7).
+TEST(settings_every_mode) {
+  static const struct {
+    const char *media, *type;
+    brj_mode_t mode;
+    unsigned row_bytes, src_width;
+    uint8_t R[2], I, P1, P2, US3, D;
+  } t[] = {
+      {A4, "stationery", BRJ_MODE_DRAFT, 1208, 2410, {2, 1}, 0x31, 1, 0xD1, 0x52, 0},
+      {A4, "stationery", BRJ_MODE_NORMAL, 2412, 4820, {2, 1}, 0x41, 1, 0xD1, 0x51, 0},
+      {A4, "stationery", BRJ_MODE_PHOTO, 2412, 4820, {3, 3}, 0x31, 3, 0xD1, 0x53, 0xFF},
+      {"iso_c5_162x229mm", "stationery", BRJ_MODE_NORMAL, 1844, 3688, {2, 1}, 0x41, 0, 0xD1, 0x51, 0xFF},
+      {"iso_c5_162x229mm", "stationery", BRJ_MODE_PHOTO, 1844, 3688, {3, 3}, 0x31, 0, 0xD1, 0x53, 0xFF},
+      {"na_index-4x6_4x6in", "photographic-glossy", BRJ_MODE_SMALL, 566, 2260, {2, 3}, 0x31, 3, 0xD1, 0x53, 0xFF},
+      {"na_index-4x6_4x6in", "photographic-glossy", BRJ_MODE_FINE, 1132, 2260, {3, 6}, 0x31, 7, 0xD1, 0x53, 0xFF},
+      {"na_index-4x6_4x6in", "photographic-glossy", BRJ_MODE_BEST, 1132, 2260, {3, 6}, 0x31, 1, 0xD1, 0x53, 0xFF},
+      {A4, "transparency", BRJ_MODE_FINE, 2412, 4820, {3, 4}, 0x31, 7, 0xD1, 0x53, 0xFF}};
+  for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+    brj_hbp_request_t rq = req(t[i].media, t[i].type);
+    brj_hbp_settings_t s;
+    ASSERT_TRUE(resolve(&rq, &s));
+    brj_hbp_set_mode(&s, t[i].mode);
+    ASSERT_EQ_INT(s.row_bytes, t[i].row_bytes);
+    ASSERT_EQ_INT(s.src_width, t[i].src_width);
+    ASSERT_EQ_INT(s.R[0], t[i].R[0]);
+    ASSERT_EQ_INT(s.R[1], t[i].R[1]);
+    ASSERT_EQ_INT(s.I, t[i].I);
+    ASSERT_EQ_INT(s.P[1], t[i].P1);
+    ASSERT_EQ_INT(s.P[2], t[i].P2);
+    ASSERT_EQ_INT(s.US[3], t[i].US3);
+    ASSERT_EQ_INT(s.D, t[i].D);
+  }
+}
+
+// Where the printable area sits on the page a program sends.
+TEST(settings_area_origin) {
+  const brj_media_size_t *a4 = brj_model_find_size(brj_model_j470dw(), A4);
+  int x, y;
+  brj_hbp_area_origin(&a4->hbp, 4960, 7016, 600, &x, &y);
+  ASSERT_EQ_INT(x, 68);
+  ASSERT_EQ_INT(y, 68);
+  brj_hbp_area_origin(&a4->hbp, 2480, 3508, 300, &x, &y);
+  ASSERT_EQ_INT(x, 34);
+  // Borderless: Windows' enlarged page, and one of the paper's size.
+  brj_hbp_area_origin(&a4->hbp_borderless, 5172, 7228, 600, &x, &y);
+  ASSERT_EQ_INT(x, 44);
+  ASSERT_EQ_INT(y, 44);
+  brj_hbp_area_origin(&a4->hbp_borderless, 4960, 7016, 600, &x, &y);
+  ASSERT_EQ_INT(x, -62);
+  ASSERT_EQ_INT(y, -62);
+  brj_hbp_area_origin(&a4->hbp_borderless, 2480, 3508, 300, &x, &y);
+  ASSERT_EQ_INT(x, -31);
+  ASSERT_EQ_INT(y, -31);
 }
 
 TEST(settings_ink_scale) {
@@ -338,7 +386,7 @@ TEST(settings_unknown_type) {
   brj_hbp_settings_t s;
   ASSERT_TRUE(resolve(&rq, &s));
   ASSERT_EQ_STR(s.type->pwg, "stationery");
-  ASSERT_EQ_INT(s.mode, BRJ_HBP_PLAIN);
+  ASSERT_EQ_INT(s.mode, BRJ_MODE_NORMAL);
 }
 
 TEST(settings_warnings_accumulate) {

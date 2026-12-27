@@ -113,7 +113,7 @@ static bool next_d(void *ctx) { // the capture's own D bytes
 
 typedef struct { buf_t out; cur_t dirs; size_t release; } sink_t;
 static bool sink_put(void *ctx, const void *p, size_t n) { return put(&((sink_t *)ctx)->out, p, n); }
-static bool sink_dir(void *ctx) { return next_d(&((sink_t *)ctx)->dirs); }
+static bool sink_dir(void *ctx, unsigned rows) { (void)rows; return next_d(&((sink_t *)ctx)->dirs); }
 static void sink_release(void *ctx) { ((sink_t *)ctx)->release = ((sink_t *)ctx)->out.n; }
 
 static void unpack(const payload_t *p, uint8_t *out, size_t cap) {

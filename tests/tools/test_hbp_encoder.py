@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Our HBP encoder (`brj hbp`) against Brother's filter captures.
+"""Our HBP encoder (`brj hbp`) against captures of Brother's Linux filter.
 
 For each manifest case whose options map to an IPP request, the case's
-PostScript page is rendered to PWG raster with Ghostscript, encoded with
-`$BRJ hbp`, and compared structurally with Brother's capture through
-tools/hbpdump.py.
+PostScript page is rendered to PWG raster with Ghostscript and encoded with
+`$BRJ hbp`. Headers, page areas and passes follow the Windows driver
+(test_windows_exact.py) and differ from the filter's. What must agree is what
+ends up on the paper: where the ink is, and how much of it.
 
 Skips when fixtures/private/hbp or gs is absent, or $BRJ is unset; meson
 sets $BRJ to the brj executable, and a $BRJ that is not one fails.
@@ -58,49 +59,35 @@ SIDES = {"DuplexNoTumble": "two-sided-long-edge", "DuplexTumble": "two-sided-sho
 SKIP_PREFIXES = ("cm-", "jpeg-")
 SKIP_CASES = {"ce-on", "dither", "sd-on", "q-plainfast", "duplex-long-d1", "duplex-long-d2"}
 
-HEADER_FIELDS = ("size_code", "media", "thickness", "margins", "P", "US", "R", "I",
-                 "duplex_side", "duplex_mode", "bidir_off")
 INK_PAGES = ("edge-marks", "square-0in", "square-1in", "square-2in")
 
 # Our raster comes from Ghostscript, Brother's from its own filter chain.
 # Their edges disagree by up to one 600-dpi input line, so positions are
-# compared to within two plain-mode device rows and four plain pixels:
-# 1/150 in down, 1/150 in across, in either mode.
-TOL_Y = 2 * hbpdump.ROW_PITCH_UNITS          # feed units (1/24000 in)
-TOL_X_600 = 4                                # 600-dpi pixels
+# compared to within 1/120 in.
+TOL = 5                                      # 600-dpi pixels
+
+# The filter's printable areas, by HBP size code: top, width and height at
+# 600 dpi, then width and height borderless. Its left margin is 75; borderless
+# areas start at (8, 8). On envelopes it leaves another 41 pixels white on the
+# left, and some on the right: here are the widths it uses.
+FILTER_AREAS = {
+    1: (74, 4808, 6868, 4944, 7000), 0: (76, 4952, 6452, 5088, 6584), 3: (76, 4200, 6152, 0, 0),
+    7: (73, 3352, 4808, 0, 0), 11: (76, 2328, 3352, 2464, 3484), 20: (76, 2256, 3452, 2384, 3584),
+    19: (76, 2856, 4652, 2984, 4784), 24: (76, 1952, 2852, 2088, 2984),
+    25: (73, 2840, 4060, 2976, 4200), 12: (517, 2243, 4668, 0, 0), 10: (517, 2365, 4168, 0, 0),
+    13: (517, 2093, 3468, 0, 0), 6: (514, 3593, 4376, 0, 0),
+}
+ENVELOPES = (12, 10, 13, 6)
 
 
-def without_hq_doubling(ours, theirs):
-    """Brother's HQ pass list minus its density-doubling passes.
-
-    hbp.md §7.2/§5 Open: over content-dependent stretches (mostly towards
-    the page bottom) Brother adds a pass exactly halfway between two
-    neighbouring passes, with rows on a 5-unit lattice that is not decoded.
-    A stretch can also start half a step before its first regular pass or
-    end half a step after its last one. We print those stretches with the
-    regular passes only. A Brother pass we don't have is dropped if it is
-    such a half-step pass; anything else fails the match.
-    Returns (kept, unexplained).
-    """
-    mine = set(ours)
-    extra = [p not in mine for p in theirs]
-    kept = [p for p, e in zip(theirs, extra) if not e]
-
-    def half_step(p):
-        import bisect
-        k = bisect.bisect_left(kept, p)
-        a = kept[k - 1] if k > 0 else None            # kept pass before p
-        b = kept[k] if k < len(kept) else None        # kept pass after p
-        if a is not None and b is not None and 2 * p == a + b:
-            return True                               # midpoint
-        if a is not None and k > 1 and 2 * (p - a) == a - kept[k - 2]:
-            return True                               # trails a stretch
-        if b is not None and k + 1 < len(kept) and 2 * (b - p) == kept[k + 1] - b:
-            return True                               # leads a stretch
-        return False
-
-    bad = [p for p, e in zip(theirs, extra) if e and not half_step(p)]
-    return kept, bad
+def areas(code, borderless):
+    """(left, top, width, height) of the filter's area, and our corner (left, top)."""
+    top, w, h, blw, blh = FILTER_AREAS[code]
+    if borderless:
+        return (8, 8, blw, blh), (-62 if code else -38, -62)
+    if code in ENVELOPES:
+        return (116, top, w, h), (68, 516)
+    return (75, top, w, h), (68, 68)
 
 
 def request_for(case):
@@ -140,70 +127,77 @@ def _run(cmd):
     return r
 
 
-def summaries(path):
-    r = _run([sys.executable, "-I", os.path.join(ROOT, "tools", "hbpdump.py"), path, "--summary"])
-    return [json.loads(line) for line in r.stdout.splitlines()]
-
-
-def pass_positions(data):
-    """Per page: the absolute position (sum of F) of every pass."""
-    _, pages = hbpdump.parse(data)
-    out = []
-    for page in pages:
-        y, pos = 0, []
-        for ps in page["passes"]:
-            y += ps["feed_before"]
-            pos.append(y)
-        out.append(pos)
-    return out
-
-
-def ink_bbox(data):
-    """Per page: (x0, x1, y0, y1, row_units) of inked pixels, or None for a blank page.
+def ink_bbox(pages):
+    """Per page: (x0, x1, y0, y1) of inked pixels, or None for a blank page.
 
     x in device pixels, y in feed units (1/24000 in): the pass's cumulative
-    feed plus the row's nozzle offset. row_units is one device row in feed units.
+    feed plus the row's nozzle offset.
     """
-    _, pages = hbpdump.parse(data, keep_rows=True)
     out = []
     for page in pages:
         planes = len(hbpdump.planes_for(page))
         bpp = hbpdump.bits_per_pixel(page)
         ppb = 8 // bpp
         mask = (1 << bpp) - 1
-        hq = hbpdump.bits_per_pixel(page) == 2
-        row_units = hbpdump.FEED_UNITS_PER_INCH // (2400 if hq else 300)
         x0 = y0 = None
         x1 = y1 = -1
         y = 0
         for ps in page["passes"]:
             y += ps["feed_before"]
             for slot, payload in ps["rows"]:
-                row = hbpdump.unpack_row(payload)
-                nz = [i for i, b in enumerate(row) if b]
-                if not nz:
+                row = bytes(hbpdump.unpack_row(payload))
+                n = len(row.rstrip(b"\0"))
+                if not n:
                     continue
-                first = next(k for k in range(ppb) if (row[nz[0]] >> (8 - bpp * (k + 1))) & mask)
-                last = max(k for k in range(ppb) if (row[nz[-1]] >> (8 - bpp * (k + 1))) & mask)
-                px0, px1 = nz[0] * ppb + first, nz[-1] * ppb + last
+                i = len(row) - len(row.lstrip(b"\0"))
+                first = next(k for k in range(ppb) if (row[i] >> (8 - bpp * (k + 1))) & mask)
+                last = max(k for k in range(ppb) if (row[n - 1] >> (8 - bpp * (k + 1))) & mask)
+                px0, px1 = i * ppb + first, (n - 1) * ppb + last
                 ry = y + (slot // planes) * hbpdump.ROW_PITCH_UNITS
                 x0 = px0 if x0 is None else min(x0, px0)
                 x1 = max(x1, px1)
                 y0 = ry if y0 is None else min(y0, ry)
                 y1 = max(y1, ry)
-        out.append(None if x0 is None else (x0, x1, y0, y1, row_units))
+        out.append(None if x0 is None else (x0, x1, y0, y1))
     return out
 
 
-def decode_all(fn, paths):
-    """fn(file contents) for each path, in parallel processes."""
-    with concurrent.futures.ProcessPoolExecutor() as ex:
-        return list(ex.map(_decode_file, [fn] * len(paths), paths))
+def ink_on_paper(pages, ours):
+    """ink_bbox() in 600-dpi pixels from the paper's corner, cut to the filter's area."""
+    out = []
+    for page, box in zip(pages, ink_bbox(pages)):
+        h = page["header"]
+        borderless = h["margins"][0] < 60
+        (l, t, w, hgt), corner = areas(h["size_code"], borderless)
+        if box is None:
+            out.append(None)
+            continue
+        hq = hbpdump.bits_per_pixel(page) == 2
+        first = 16165 if hq else 16720 if h["P"][1] == 1 else 16800
+        left, top = corner if ours else (75 if h["size_code"] in ENVELOPES else l, t)
+        x = [left + v / (2 if hq else 1) for v in box[:2]]
+        y = [top + (v - first) / 40 for v in box[2:]]
+        out.append([min(max(v, lo), hi) for v, lo, hi in
+                    zip(x + y, (l, l, t, t), (l + w, l + w, t + hgt, t + hgt))])
+    return out
 
 
-def _decode_file(fn, path):
+def examine(args):
+    """Decodes a file once: (strict errors, ink on paper, ink in boxes)."""
+    path, ours, position, boxes = args
     with open(path, "rb") as f:
-        return fn(f.read())
+        _, pages = hbpdump.parse(f.read(), keep_rows=True)
+    return (hbpdump.strict_row_errors(pages) if ours else [],
+            ink_on_paper(pages, ours) if position else None,
+            ink_in_boxes(pages, boxes) if boxes else None,
+            wide_enough(pages) if boxes else False)
+
+
+def wide_enough(pages):
+    """Whether the 280 pt grid of cmyk-patches is on the page as a whole."""
+    x0, x1, y0, y1 = ink_bbox(pages[:1])[0]
+    dpi = 1200 if hbpdump.bits_per_pixel(pages[0]) == 2 else 600
+    return (x1 - x0) * 72 / dpi >= 275 and (y1 - y0) * 72 / hbpdump.FEED_UNITS_PER_INCH >= 275
 
 
 def _level_sums(bpp):
@@ -212,39 +206,40 @@ def _level_sums(bpp):
     return [sum((b >> s) & mask for s in range(0, 8, bpp)) for b in range(256)]
 
 
-def ink_in_boxes(data, boxes):
-    """Page 1: mean ink per plane in each box, as a fraction of the top level.
+def ink_in_boxes(pages, boxes):
+    """Page 1: ink per plane in each box: mean dot size, as a fraction of the
+    top one, times dots per 1/300 in.
 
     boxes are (x0, x1, y0, y1) in points relative to the top-left of the
     page's inked area. Returns a list (one per box) of dicts plane -> fraction.
     """
-    _, pages = hbpdump.parse(data, keep_rows=True)
     page = pages[0]
-    x0, _, y0, _, _ = ink_bbox(data)[0]
+    x0, _, y0, _ = ink_bbox(pages[:1])[0]
     planes = hbpdump.planes_for(page)
     bpp = hbpdump.bits_per_pixel(page)
     ppb = 8 // bpp
     top = (1 << bpp) - 1 if hbpdump.bits_per_pixel(page) == 2 else 4
     dpi = 1200 if hbpdump.bits_per_pixel(page) == 2 else 600
     lut = _level_sums(bpp)
-    acc = [{pl: [0, 0] for pl in planes} for _ in boxes]
+    acc = [dict.fromkeys(planes, 0) for _ in boxes]
     y = 0
     for ps in page["passes"]:
         y += ps["feed_before"]
-        for slot, payload in ps["rows"] + [(s, None) for s in range(ps["slots"])
-                                           if s not in dict(ps["rows"])]:
+        for slot, payload in ps["rows"]:
             ry = (y + (slot // len(planes)) * hbpdump.ROW_PITCH_UNITS - y0) \
                 * 72 / hbpdump.FEED_UNITS_PER_INCH
-            pl = planes[slot % len(planes)]
-            row = hbpdump.unpack_row(payload) if payload is not None else b""
+            row = None
             for i, (bx0, bx1, by0, by1) in enumerate(boxes):
-                if not by0 <= ry < by1:
-                    continue
-                b0 = (x0 + round(bx0 * dpi / 72)) // ppb
-                b1 = (x0 + round(bx1 * dpi / 72)) // ppb
-                acc[i][pl][0] += sum(lut[b] for b in row[b0:b1])
-                acc[i][pl][1] += (b1 - b0) * ppb
-    return [{pl: s / (n * top) if n else 0.0 for pl, (s, n) in a.items()} for a in acc]
+                if by0 <= ry < by1:
+                    row = row or hbpdump.unpack_row(payload)
+                    b0 = (x0 + round(bx0 * dpi / 72)) // ppb
+                    b1 = (x0 + round(bx1 * dpi / 72)) // ppb
+                    acc[i][planes[slot % len(planes)]] += sum(lut[b] for b in row[b0:b1])
+    out = []
+    for a, (bx0, bx1, by0, by1) in zip(acc, boxes):
+        area = (bx1 - bx0) * (by1 - by0) * (300 / 72) ** 2
+        out.append({pl: v / (area * top) for pl, v in a.items()})
+    return out
 
 
 # cmyk-patches (tools/rig/print/pages.py): 120 pt squares C, M / Y, K with
@@ -293,11 +288,22 @@ class TestEncoderVsBrother(unittest.TestCase):
         with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as ex:
             rasters = dict(ex.map(render, sorted(keys)))
             cls.ours = dict(ex.map(encode, cls.cases))
-            names = [c["case"] for c, _ in cls.cases]
-            ours = ex.map(lambda n: summaries(cls.ours[n]), names)
-            theirs = ex.map(lambda n: summaries(os.path.join(CAPS, n + ".hbp")), names)
-            cls.sum_ours = dict(zip(names, ours))
-            cls.sum_theirs = dict(zip(names, theirs))
+
+        # Every one of our files is decoded once, and Brother's where needed.
+        jobs = []
+        for c, _ in cls.cases:
+            position = c["page"] in INK_PAGES
+            boxes = (PATCH_BOXES if c["page"] == "cmyk-patches"
+                     else [(0, 30, 0, 30)] if c["page"] in BLACK_PAGES else None)
+            jobs.append((cls.ours[c["case"]], True, position, boxes))
+            if position or boxes:
+                jobs.append((os.path.join(CAPS, c["case"] + ".hbp"), False, position, boxes))
+        with concurrent.futures.ProcessPoolExecutor() as ex:
+            cls.seen = dict(zip([j[:2] for j in jobs], ex.map(examine, jobs)))
+
+    def both(self, name):
+        return (self.seen[self.ours[name], True],
+                self.seen[os.path.join(CAPS, name + ".hbp"), False])
 
     @classmethod
     def tearDownClass(cls):
@@ -307,108 +313,47 @@ class TestEncoderVsBrother(unittest.TestCase):
         # Guard against the skip list quietly swallowing the matrix.
         self.assertGreaterEqual(len(self.cases), 100)
 
-    def test_headers_match(self):
-        for case, opts in self.cases:
-            name = case["case"]
-            with self.subTest(case=name, opts=opts):
-                ours, theirs = self.sum_ours[name], self.sum_theirs[name]
-                self.assertEqual(len(ours), len(theirs), "page count")
-                for o, t in zip(ours, theirs):
-                    self.assertEqual({k: o[k] for k in HEADER_FIELDS},
-                                     {k: t[k] for k in HEADER_FIELDS}, f"page {t['page']}")
-
-    def test_pass_geometry_match(self):
-        # slots_per_pass is exact; feed_total too, except on a page that ends
-        # on its last pass (no final F, hbp.md §7.3), where it is a pass
-        # position. Plain pass positions follow the content (§7.2), so each
-        # must match Brother's within TOL_Y. HQ passes sit on fixed grids and
-        # must match exactly.
-        names = [c["case"] for c, _ in self.cases]
-        all_ours = decode_all(pass_positions, [self.ours[n] for n in names])
-        all_theirs = decode_all(pass_positions, [os.path.join(CAPS, n + ".hbp") for n in names])
-        for (case, opts), ours, theirs in zip(self.cases, all_ours, all_theirs):
-            name = case["case"]
-            with self.subTest(case=name, opts=opts):
-                for o, t, po, pt in zip(self.sum_ours[name], self.sum_theirs[name], ours, theirs):
-                    self.assertEqual(o["slots_per_pass"], t["slots_per_pass"], f"page {t['page']}")
-                    if pt and pt[-1] == t["feed_total"]:
-                        self.assertEqual(po[-1] if po else None, o["feed_total"],
-                                         f"page {t['page']}: Brother ends on its last pass")
-                        self.assertLessEqual(abs(o["feed_total"] - t["feed_total"]), TOL_Y)
-                    else:
-                        self.assertEqual(o["feed_total"], t["feed_total"], f"page {t['page']}")
-                for i, (o, t) in enumerate(zip(ours, theirs), 1):
-                    if hbpdump.bits_per_pixel(self.sum_theirs[name][i - 1]) == 2:
-                        t, bad = without_hq_doubling(o, t)
-                        self.assertFalse(bad, f"page {i}: Brother passes not explained")
-                    self.assertEqual(len(o), len(t), f"page {i} passes: ours {o} Brother {t}")
-                    tol = 0 if hbpdump.bits_per_pixel(self.sum_theirs[name][i - 1]) == 2 else TOL_Y
-                    far = [(a, b) for a, b in zip(o, t) if abs(a - b) > tol]
-                    self.assertFalse(far, f"page {i} pass positions (ours, Brother)")
-
     def test_ink_position(self):
-        cases = [(c, o) for c, o in self.cases if c["page"] in INK_PAGES]
-        names = [c["case"] for c, _ in cases]
-        all_ours = decode_all(ink_bbox, [self.ours[n] for n in names])
-        all_theirs = decode_all(ink_bbox, [os.path.join(CAPS, n + ".hbp") for n in names])
-        for (case, opts), ours, theirs in zip(cases, all_ours, all_theirs):
+        for case, opts in self.cases:
+            if case["page"] not in INK_PAGES:
+                continue
             with self.subTest(case=case["case"], opts=opts):
+                (_, ours, *_), (_, theirs, *_) = self.both(case["case"])
                 self.assertEqual(len(ours), len(theirs), "page count")
                 for i, (o, t) in enumerate(zip(ours, theirs), 1):
                     self.assertEqual(o is None, t is None, f"page {i} blank")
-                    if t is None:
-                        continue
-                    dx = TOL_X_600 * (2 if t[4] < hbpdump.ROW_PITCH_UNITS else 1)
-                    msg = f"page {i}: ours {o[:4]} Brother {t[:4]}"
-                    self.assertLessEqual(abs(o[0] - t[0]), dx, msg)
-                    self.assertLessEqual(abs(o[1] - t[1]), dx, msg)
-                    self.assertLessEqual(abs(o[2] - t[2]), TOL_Y, msg)
-                    self.assertLessEqual(abs(o[3] - t[3]), TOL_Y, msg)
+                    if t is not None:
+                        self.assertLessEqual(max(abs(a - b) for a, b in zip(o, t)), TOL,
+                                             f"page {i}: ours {o} Brother {t}")
 
     def test_solid_ink(self):
         # Ink per media type (hbp.md §7.6): a solid C, M or Y patch carries
-        # Brother's ink on its own plane. Pure black carries Brother's total everywhere. Over-inking cockles plain paper into
-        # the head (docs/acceptance/printing.md, Step 2).
+        # Brother's ink on its own plane, and pure black Brother's total.
+        # Over-inking cockles plain paper into the head
+        # (docs/acceptance/printing.md, Step 2).
         checked = 0
         for case, opts in self.cases:
-            name = case["case"]
-            if case["page"] != "cmyk-patches" and case["page"] not in BLACK_PAGES:
+            patches = case["page"] == "cmyk-patches"
+            if not patches and case["page"] not in BLACK_PAGES:
                 continue
-            with open(self.ours[name], "rb") as f:
-                ours = f.read()
-            with open(os.path.join(CAPS, name + ".hbp"), "rb") as f:
-                theirs = f.read()
-            with self.subTest(case=name, opts=opts):
-                if case["page"] == "cmyk-patches":
-                    x0, x1, y0, y1, _ = ink_bbox(theirs)[0]
-                    dpi = 1200 if hbpdump.bits_per_pixel(hbpdump.parse(theirs)[1][0]) == 2 else 600
-                    if (x1 - x0) * 72 / dpi < 275 or (y1 - y0) * 72 / hbpdump.FEED_UNITS_PER_INCH < 275:
-                        continue   # page narrower than the 280 pt patch grid: patches clipped
-                    o = ink_in_boxes(ours, PATCH_BOXES)
-                    t = ink_in_boxes(theirs, PATCH_BOXES)
-                    if "C" not in t[0]:
-                        continue   # mono: one K plane, nothing per colour
+            with self.subTest(case=case["case"], opts=opts):
+                (_, _, o, _), (_, _, t, whole) = self.both(case["case"])
+                if patches:
+                    if not whole or "C" not in t[0]:
+                        continue   # patches clipped, or one K plane
                     for i, pl in enumerate("CMY"):
                         msg = f"{pl} patch: ours {o[i]} Brother {t[i]}"
                         self.assertLessEqual(abs(o[i][pl] - t[i][pl]), INK_TOL * t[i][pl], msg)
                 else:
-                    o, = ink_in_boxes(ours, [(0, 30, 0, 30)])
-                    t, = ink_in_boxes(theirs, [(0, 30, 0, 30)])
-                    msg = f"black: ours {o} Brother {t}"
-                    self.assertLessEqual(sum(o.values()), (1 + INK_TOL) * sum(t.values()), msg)
-                    self.assertGreaterEqual(sum(o.values()), (1 - INK_TOL) * sum(t.values()), msg)
+                    a, b = sum(o[0].values()), sum(t[0].values())
+                    self.assertLessEqual(abs(a - b), INK_TOL * b, f"black: ours {o} Brother {t}")
                 checked += 1
         self.assertGreaterEqual(checked, 40)
 
     def test_strict(self):
-        names = [c["case"] for c, _ in self.cases]
-        with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as ex:
-            results = ex.map(lambda n: subprocess.run(
-                [sys.executable, "-I", os.path.join(ROOT, "tools", "hbpdump.py"),
-                 self.ours[n], "--strict", "--summary"], capture_output=True, text=True), names)
-            for name, r in zip(names, results):
-                with self.subTest(case=name):
-                    self.assertEqual(r.returncode, 0, r.stderr)
+        for case, _ in self.cases:
+            with self.subTest(case=case["case"]):
+                self.assertEqual(self.seen[self.ours[case["case"]], True][0], [])
 
 
 @unittest.skipUnless(os.environ.get("BRJ"), "BRJ unset (run through meson test)")

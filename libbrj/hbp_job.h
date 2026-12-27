@@ -28,9 +28,11 @@ typedef struct brj_hbp_cfg_s {
 } brj_hbp_cfg_t;
 
 // Starts a job: copies cfg and s, creates the spool file. copies < 1 is 1.
-// NULL on error.
+// collate: repeat the whole document (1 2 1 2); else each page, or each sheet
+// of a two-sided job (1 1 2 2). NULL on error.
 brj_hbp_job_t *brj_hbp_begin(const brj_hbp_cfg_t *cfg,
-                             const brj_hbp_settings_t *s, int copies);
+                             const brj_hbp_settings_t *s, int copies,
+                             bool collate);
 // hdr: 8-bit sRGB (24 bpp) or sGray (8 bpp), equal x/y resolution of 300
 // or 600 dpi. page_number (1-based) is used only in error messages; sides
 // come from libbrj's own page count.
@@ -39,8 +41,8 @@ bool brj_hbp_start_page(brj_hbp_job_t *j, const cups_page_header2_t *hdr,
 // Lines arrive top to bottom; skipped lines are white.
 bool brj_hbp_write_line(brj_hbp_job_t *j, unsigned y, const unsigned char *line);
 bool brj_hbp_end_page(brj_hbp_job_t *j);
-// Sends prologue, the spooled pages `copies` times (collated; odd-page
-// duplex copies get a blank back), epilogue. Only failed connects are
+// Sends prologue, the spooled pages with their copies (a two-sided job with
+// an odd page count ends on a blank back), epilogue. Only failed connects are
 // retried. A cancel before or during a write returns true, with a warning
 // in errbuf if transfer started. After the last write, a lost connection,
 // cancel, or close timeout leaves delivery unconfirmed and returns false.

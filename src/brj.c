@@ -35,6 +35,7 @@ static int usage(void) {
         "hbp keys: media, media-type, sides, print-color-mode (color|monochrome),\n"
         "  print-quality (draft|normal|high), brother-quality (standard|photographic),\n"
         "  brother-ink-save (on|off), borderless (true|false), copies,\n"
+        "  collate (true|false),\n"
         "  brother-color-match (windows|printer), head=FILE (from `brj head`)\n"
         "\n"
         "scan: --area is in mm from the glass's top-left corner; OUT's extension\n"
@@ -56,7 +57,7 @@ static bool parse_bool(const char *v, const char *yes, const char *no, bool *out
 
 // One `key=value`. false: unknown key or bad value (message printed).
 static bool set_option(const char *kv, brj_hbp_request_t *rq, int *copies,
-                       const char **head) {
+                       bool *collate, const char **head) {
   const char *eq = strchr(kv, '=');
   if (!eq || eq == kv) {
     fprintf(stderr, "brj: option '%s' is not key=value\n", kv);
@@ -98,6 +99,8 @@ static bool set_option(const char *kv, brj_hbp_request_t *rq, int *copies,
     ok = *(*head = v) != '\0';
   else if (KEY("borderless"))
     ok = parse_bool(v, "true", "false", &rq->borderless);
+  else if (KEY("collate"))
+    ok = parse_bool(v, "true", "false", collate);
   else if (KEY("copies")) {
     char *end;
     errno = 0;
@@ -213,12 +216,13 @@ static int cmd_hbp(int argc, char **argv) {
   const char *in = NULL, *out = NULL;
   brj_hbp_request_t rq = {.color = true, .quality = IPP_QUALITY_NORMAL};
   int copies = 1;
+  bool collate = false;
   const char *head_file = NULL;
   for (int i = 0; i < argc; i++) {
     if (strcmp(argv[i], "-o") == 0) {
       if (++i >= argc)
         return usage();
-      if (!set_option(argv[i], &rq, &copies, &head_file))
+      if (!set_option(argv[i], &rq, &copies, &collate, &head_file))
         return 1;
     } else if (!in)
       in = argv[i];
@@ -262,7 +266,7 @@ static int cmd_hbp(int argc, char **argv) {
     .max_attempts = 1, .io_timeout_ms = IO_TIMEOUT_MS,
     .head = head_file ? &head : NULL,
   };
-  brj_hbp_job_t *j = brj_hbp_begin(&cfg, &s, copies);
+  brj_hbp_job_t *j = brj_hbp_begin(&cfg, &s, copies, collate);
   if (!j) {
     fprintf(stderr, "brj: cannot create a spool file in %s\n", cfg.spool_dir);
     cupsRasterClose(ras);

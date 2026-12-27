@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Sample ink coverage from an offline HBP capture of a calibration page.
+"""Sample ink coverage from an HBP stream of a calibration page.
 
 usage: measure.py <capture.hbp> <out.json> [--layout calibration|calibration-dark|solids]
                   [--media stationery] [--size A4] [--inset 0.2]
 
-The capture is Brother's filter output from tools/rig/print/run-filter.sh.
+The stream is Brother's filter output from tools/rig/print/run-filter.sh, or
+ours (`brj hbp`), whose printable area is the Windows driver's.
 Decoded plain-mode rows carry drop levels 0..4 per plane; the mean level
 inside a patch interior divided by 4 is the reference ink fraction that
 libbrj's RGB→CMYK conversion is fitted against. Coordinates follow the
-A4 plain bordered layout in docs/protocol/hbp.md §7.1: raster pixel (0, 0)
-sits L=75, T=74 px (600 dpi) from the page's left and top edges, and raster
-row 0 sits at feed Y0=16720 (1/24000 in). Stdlib only.
+A4 plain bordered layouts in docs/protocol/hbp.md §7.1: raster pixel (0, 0)
+sits L, T px (600 dpi) from the page's left and top edges, 75, 74 in the
+filter's streams and 68, 68 in ours, and raster row 0 at feed Y0=16720
+(1/24000 in). Stdlib only.
 """
 import argparse
 import json
@@ -28,6 +30,9 @@ import hbpdump  # noqa: E402
 PLANES = ("C", "M", "Y", "K")
 A4_BORDERED = {"W600": 4808, "H600": 6868, "L600": 75, "T600": 74,
                "Y0": 16720, "rows_per_pass": 209}
+# The same in a stream of ours; W600 includes the 4 pixels that fill a byte.
+A4_WINDOWS = dict(A4_BORDERED, W600=4824, H600=6876, L600=68, T600=68)
+LAYOUTS = {(63, 74, 70, 11): A4_BORDERED, (68, 68, 68, 72): A4_WINDOWS}
 PIXELS_PER_INCH = 600
 PT_PER_INCH = 72
 FEED_PER_PIXEL600 = 40
@@ -123,8 +128,9 @@ def measure(path, layout="calibration", size="A4", inset=0.2):
     if page["mode"] != "color" or page.get("I") != 0x41:
         raise SystemExit(f"{path}: plain colour expected (I=0x41)")
     header = page["header"] or {}
-    if (header.get("size_code") != 1 or header.get("margins") != [63, 74, 70, 11]
-            or header.get("P") != [128, 1, A4_BORDERED["rows_per_pass"]]):
+    spec = LAYOUTS.get(tuple(header.get("margins") or ()))
+    if (header.get("size_code") != 1 or spec is None
+            or header.get("P") != [128, 1, spec["rows_per_pass"]]):
         raise SystemExit(f"{path}: A4 plain bordered layout expected")
     page_w, page_h = pages.SIZES_PT[size]
     if layout == "solids":
@@ -136,12 +142,12 @@ def measure(path, layout="calibration", size="A4", inset=0.2):
     out = []
     for p in patches:
         label = p.get("label") or f"solid-{p['plane']}"
-        x0, x1, feed_top, feed_bottom = sample_box(p, page_h, A4_BORDERED, inset)
-        if not (0 <= x0 < x1 <= A4_BORDERED["W600"] and feed_top <= feed_bottom):
+        x0, x1, feed_top, feed_bottom = sample_box(p, page_h, spec, inset)
+        if not (0 <= x0 < x1 <= spec["W600"] and feed_top <= feed_bottom):
             raise SystemExit(f"{path}: {label}: invalid sample box")
         try:
             means = sample(page, x0, x1, feed_top, feed_bottom,
-                           expected_width=A4_BORDERED["W600"])
+                           expected_width=spec["W600"])
         except hbpdump.HbpError as error:
             raise SystemExit(f"{path}: {label}: {error}") from None
         if any(v is None or not 0 <= v <= 1 for v in means.values()):

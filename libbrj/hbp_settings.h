@@ -6,6 +6,7 @@
 #ifndef BRJ_HBP_SETTINGS_H
 #define BRJ_HBP_SETTINGS_H
 
+#include "hbp_passes.h"
 #include "model.h"
 
 #include <cups/ipp.h>
@@ -13,7 +14,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-typedef enum { BRJ_HBP_PLAIN, BRJ_HBP_HQ } brj_hbp_mode_t;
 typedef enum { BRJ_DUPLEX_NONE, BRJ_DUPLEX_LONG, BRJ_DUPLEX_SHORT } brj_duplex_t;
 
 typedef struct brj_hbp_request_s {
@@ -28,24 +28,41 @@ typedef struct brj_hbp_request_s {
 } brj_hbp_request_t;
 
 typedef struct brj_hbp_settings_s {
-  brj_hbp_mode_t mode;
-  bool color;      // stream carries C, M, Y (and K in plain mode); HQ is always colour
+  brj_mode_t mode;
+  bool color;      // the stream carries C, M, Y, K; else K only
   bool grey;       // a greyscale job in a colour stream: exact two-sided pages
-  bool use_k, bidir, borderless;
-  bool exact;      // plain paper through libbrj/plain.c (Brother's method)
+  bool use_k, borderless;
+  bool exact;      // Brother's own halftoning (libbrj/plain.c)
   brj_duplex_t duplex;
   const brj_media_size_t *size;
   const brj_media_type_t *type;
   const brj_hbp_layout_t *layout; // &size->hbp or &size->hbp_borderless
-  uint8_t hbp_media, thickness;
-  uint8_t R[2], I, P[3], US[4];
-  unsigned rows_per_pass, pass_feed; // from layout table / mode
-  unsigned feed_total;               // page feed total for this mode (hbp.md §7.3)
-  unsigned x_dpi, y_dpi, bits, levels; // plain 600,300,4,4; HQ 1200,2400,2,3 (levels = highest)
-  unsigned width_px;                 // device pixels per row (HQ = 2 * layout->width_px)
+  // Header fields (hbp.md §4.2).
+  uint8_t hbp_media, thickness, R[2], D, I, P[3], US[4];
+  bool direction_rule;            // a D of its own before every pass (§7.0)
+  const brj_pass_layout_t *passes;
+  // The page the driver works on: printable area in pixels of src_dpi. A
+  // turned page (long-edge back) keeps its size.
+  unsigned src_dpi, src_width, src_height;
+  unsigned band_lines;            // source lines per band (§7.0)
+  // Data rows: x_dpi dots by y_dpi rows, padded to whole groups of 8 source
+  // pixels. The dots of the padding stay empty.
+  unsigned x_dpi, y_dpi, bits, levels; // levels = highest dot size
+  unsigned width_px;                   // dots per row, without padding
+  size_t row_bytes;
   float ink_scale;                   // 1.0; draft x0.8; ink-save x0.7
   char warning[256];                 // "" unless the request was downgraded
 } brj_hbp_settings_t;
+
+// Fills everything that follows from mode, layout, color, type, size and
+// borderless.
+void brj_hbp_set_mode(brj_hbp_settings_t *s, brj_mode_t mode);
+
+// Where the printable area starts on an input page of in_w x in_h pixels at
+// dpi, in pixels of dpi. Borderless, a page of the size Brother's Windows
+// driver asks programs for fits exactly; one of the paper's size is centred.
+void brj_hbp_area_origin(const brj_hbp_layout_t *l, unsigned in_w,
+                         unsigned in_h, unsigned dpi, int *x, int *y);
 
 // false only when HBP can't print this at all (unknown or unmeasured size);
 // err says why.

@@ -32,26 +32,27 @@ struct brj_hbp_job_s {
   void *cancel_ctx;
   brj_hbp_settings_t s; // the writer points here
   int copies;
-  bool has_head;
-  brj_head_t head;
+  bool collate;
 
   char spool_path[PATH_MAX];
   FILE *spool;
   brj_hbp_writer_t *w;
-  unsigned pages;
+  brj_plain_t *plain;  // s.exact; then color, ht, pk and rot stay unused
+  brj_hbp_page_info_t *info; // of each page in the spool
+  unsigned pages, info_cap;
 
   // Current page.
-  bool in_page, rotate;
+  bool in_page, turned;
   cups_page_header2_t hdr;
   unsigned channels, next_y;
-  brj_plain_t *plain;  // s.exact; then color, ht, pk and rot stay unused
+  brj_page_t *page;    // s.exact: the whole page
   brj_color_t *color;
   brj_halftone_t *ht[4];
   unsigned np;
   size_t rb;           // packed bytes per plane row
   uint8_t *pk[4];      // packed rows of the current device row
   uint8_t *white;      // one white input line (for skipped lines)
-  uint8_t **rot;       // rotate: dev_rows * np packed rows, NULL = blank
+  uint8_t **rot;       // turned: dev_rows * np packed rows, NULL = blank
   unsigned dev_rows, rot_rows;
 
   bool failed;
@@ -69,8 +70,8 @@ static void set_err(brj_hbp_job_t *j, const char *fmt, ...) {
 }
 
 static void page_free(brj_hbp_job_t *j) {
-  brj_plain_free(j->plain);
-  j->plain = NULL;
+  brj_page_free(j->page);
+  j->page = NULL;
   brj_color_free(j->color);
   j->color = NULL;
   for (int i = 0; i < 4; i++) {
@@ -95,7 +96,9 @@ static void destroy(brj_hbp_job_t *j) {
   if (!j)
     return;
   page_free(j);
+  brj_plain_free(j->plain);
   brj_hbp_writer_free(j->w);
+  free(j->info);
   if (j->spool)
     fclose(j->spool);
   if (j->spool_path[0])
@@ -110,7 +113,8 @@ static bool spool_write(void *ctx, const void *buf, size_t len) {
 }
 
 brj_hbp_job_t *brj_hbp_begin(const brj_hbp_cfg_t *cfg,
-                             const brj_hbp_settings_t *s, int copies) {
+                             const brj_hbp_settings_t *s, int copies,
+                             bool collate) {
   if (!cfg || !s || !cfg->host || !cfg->spool_dir)
     return NULL;
   brj_hbp_job_t *j = calloc(1, sizeof *j);
@@ -129,10 +133,7 @@ brj_hbp_job_t *brj_hbp_begin(const brj_hbp_cfg_t *cfg,
   j->cancel_ctx = cfg->cancel_ctx;
   j->s = *s;
   j->copies = copies > 0 ? copies : 1;
-  if (cfg->head) {
-    j->head = *cfg->head;
-    j->has_head = true;
-  }
+  j->collate = collate;
 
   if (!j->host || !brj_make_dirs(cfg->spool_dir) ||
       snprintf(j->spool_path, sizeof j->spool_path, "%s/brj-job-XXXXXX",
@@ -151,7 +152,9 @@ brj_hbp_job_t *brj_hbp_begin(const brj_hbp_cfg_t *cfg,
   if (!j->spool)
     close(fd);
   j->w = j->spool ? brj_hbp_writer_new(&j->s, spool_write, j) : NULL;
-  if (!j->w) {
+  if (s->exact)
+    j->plain = brj_plain_new(s, cfg->head);
+  if (!j->w || (s->exact && !j->plain)) {
     destroy(j);
     return NULL;
   }
@@ -190,29 +193,35 @@ bool brj_hbp_start_page(brj_hbp_job_t *j, const cups_page_header2_t *hdr,
   j->channels = ch;
   j->next_y = 0;
   j->np = s->color ? 4 : 1;
-  j->rb = ((size_t)s->width_px * s->bits + 7) / 8;
+  j->rb = s->row_bytes;
 
-  // Duplex: odd pages are fronts. Long-edge fronts are turned 180°.
-  unsigned sheet_side = j->pages % 2 + 1;
-  int side = s->duplex == BRJ_DUPLEX_NONE ? 0 : (int)sheet_side;
-  j->rotate = s->duplex == BRJ_DUPLEX_LONG && side == 1;
+  // Duplex: odd pages are fronts. Long-edge backs are turned 180°.
+  int side = s->duplex == BRJ_DUPLEX_NONE ? 0 : (int)(j->pages % 2 + 1);
+  j->turned = s->duplex == BRJ_DUPLEX_LONG && side == 2;
 
   j->white = malloc(hdr->cupsBytesPerLine);
   if (s->exact)
-    j->plain = brj_plain_new(s, hdr->cupsWidth, hdr->cupsHeight, dpi, ch,
-                             j->has_head ? &j->head : NULL, j->rotate);
+    j->page = brj_page_new(hdr->cupsWidth, hdr->cupsHeight, dpi, ch);
   else
     j->color = brj_color_new(s, hdr->cupsWidth, hdr->cupsHeight, dpi, ch);
-  bool ok = (j->plain || j->color) && j->white;
-  for (unsigned i = 0; i < j->np && ok && !j->plain; i++) {
+  bool ok = (j->page || j->color) && j->white;
+  if (ok && j->page) {
+    int x, y;
+    unsigned scale = 600 / dpi;
+    brj_hbp_area_origin(s->layout, hdr->cupsWidth * scale, hdr->cupsHeight * scale,
+                        600, &x, &y);
+    brj_page_area(j->page, x * (int)s->src_dpi / 600, y * (int)s->src_dpi / 600,
+                  s->src_dpi, s->src_width, s->src_height);
+  }
+  for (unsigned i = 0; i < j->np && ok && j->color; i++) {
     j->ht[i] = brj_halftone_new(s->width_px, s->levels, s->bits);
-    j->pk[i] = malloc(j->rb);
+    j->pk[i] = calloc(1, j->rb);
     ok = j->ht[i] && j->pk[i];
   }
 
-  // plain.c turns the page itself; here it takes a page of device rows.
-  j->dev_rows = (unsigned)((unsigned long)s->layout->height_px * s->y_dpi / 600);
-  if (ok && j->rotate && !j->plain) {
+  // A kernel turns the page itself; here it takes a page of device rows.
+  j->dev_rows = s->src_height * s->y_dpi / s->src_dpi;
+  if (ok && j->turned && j->color) {
     j->rot = calloc((size_t)j->dev_rows * j->np, sizeof *j->rot);
     ok = j->rot != NULL;
   }
@@ -223,7 +232,7 @@ bool brj_hbp_start_page(brj_hbp_job_t *j, const cups_page_header2_t *hdr,
   }
   memset(j->white, 0xFF, hdr->cupsBytesPerLine);
   j->in_page = true;
-  if (!brj_hbp_writer_page_begin(j->w, side, j->rotate)) {
+  if (!brj_hbp_writer_page_begin(j->w, side, j->turned)) {
     page_free(j);
     set_err(j, "cannot write page %u to the spool file", page_number);
     return false;
@@ -241,8 +250,8 @@ static bool emit_row(void *ctx, const uint8_t *const *ink) {
       planes[i] = j->pk[i];
       any = true;
     }
-  if (!j->rotate)
-    return brj_hbp_writer_row(j->w, any ? planes : NULL);
+  if (!j->turned)
+    return brj_hbp_writer_row(j->w, any ? planes : NULL, NULL);
   if (j->rot_rows >= j->dev_rows)
     return true; // below the imageable area
   uint8_t **r = j->rot + (size_t)j->rot_rows++ * j->np;
@@ -256,10 +265,9 @@ static bool emit_row(void *ctx, const uint8_t *const *ink) {
   return true;
 }
 
-static bool emit_plain(void *ctx, const uint8_t *const *planes) {
-  brj_hbp_job_t *j = ctx;
-  bool any = planes[0] || planes[1] || planes[2] || planes[3];
-  return brj_hbp_writer_row(j->w, any ? planes : NULL);
+static bool kernel_row(void *ctx, const uint8_t *const *planes,
+                       const brj_ink_row_t *ink) {
+  return brj_hbp_writer_row(((brj_hbp_job_t *)ctx)->w, planes, ink);
 }
 
 static unsigned next_nozzle(void *ctx) {
@@ -276,9 +284,9 @@ bool brj_hbp_write_line(brj_hbp_job_t *j, unsigned y, const unsigned char *line)
   }
   for (; j->next_y <= y; j->next_y++) {
     const uint8_t *l = j->next_y == y ? line : j->white;
-    if (j->plain ? !brj_plain_line(j->plain, l)
+    if (j->page ? !brj_page_line(j->page, l)
                  : !brj_color_line(j->color, l, emit_row, j)) {
-      set_err(j, j->plain ? "out of memory for page %u"
+      set_err(j, j->page ? "out of memory for page %u"
                           : "cannot write page %u to the spool file",
               j->pages + 1);
       return false;
@@ -307,14 +315,31 @@ static bool emit_rotated(brj_hbp_job_t *j) {
       uint8_t **row = j->rot + (size_t)r * j->np;
       for (unsigned i = 0; i < j->np; i++)
         if (row[i]) {
-          reverse_pixels(j->pk[i], row[i], j->rb, j->s.width_px, j->s.bits);
+          reverse_pixels(j->pk[i], row[i], j->rb, (unsigned)(j->rb * 8 / j->s.bits),
+                         j->s.bits);
           planes[i] = j->pk[i];
           any = true;
         }
     }
-    if (!brj_hbp_writer_row(j->w, any ? planes : NULL))
+    if (!brj_hbp_writer_row(j->w, any ? planes : NULL, NULL))
       return false;
   }
+  return true;
+}
+
+// Writes the last of the page and notes where it lies in the spool.
+static bool finish_page(brj_hbp_job_t *j) {
+  if (j->pages == j->info_cap) {
+    unsigned cap = j->info_cap ? 2 * j->info_cap : 16;
+    brj_hbp_page_info_t *q = realloc(j->info, cap * sizeof *q);
+    if (!q)
+      return false;
+    j->info = q;
+    j->info_cap = cap;
+  }
+  if (!brj_hbp_writer_page_end(j->w, &j->info[j->pages]))
+    return false;
+  j->pages++;
   return true;
 }
 
@@ -322,10 +347,11 @@ bool brj_hbp_end_page(brj_hbp_job_t *j) {
   if (!j || j->failed || !j->in_page)
     return false;
   errno = 0; // a failure without errno is an allocation or encoding one
-  bool ok = j->plain ? brj_plain_finish(j->plain, emit_plain, next_nozzle, j)
-                     : brj_color_flush(j->color, emit_row, j) &&
-                           (!j->rotate || emit_rotated(j));
-  ok = ok && brj_hbp_writer_page_end(j->w);
+  const brj_kernel_out_t out = {kernel_row, next_nozzle, j};
+  bool ok = j->page ? brj_plain_page(j->plain, j->page, j->turned, &out)
+                    : brj_color_flush(j->color, emit_row, j) &&
+                          (!j->turned || emit_rotated(j));
+  ok = ok && finish_page(j);
   int e = errno;
   page_free(j);
   if (!ok) {
@@ -333,7 +359,6 @@ bool brj_hbp_end_page(brj_hbp_job_t *j) {
             e ? strerror(e) : "out of memory");
     return false;
   }
-  j->pages++;
   return true;
 }
 
@@ -371,22 +396,6 @@ static bool sink_write(void *ctx, const void *buf, size_t len) {
     return false;
   }
   k->sent += len;
-  return true;
-}
-
-typedef struct {
-  uint8_t *d;
-  size_t n;
-} membuf_t;
-
-static bool mem_write(void *ctx, const void *buf, size_t len) {
-  membuf_t *m = ctx;
-  uint8_t *d = realloc(m->d, m->n + len);
-  if (!d)
-    return false;
-  memcpy(d + m->n, buf, len);
-  m->d = d;
-  m->n += len;
   return true;
 }
 
@@ -445,59 +454,80 @@ static bool drain(sink_t *k) {
   }
 }
 
-static send_result_t send_job(brj_hbp_job_t *j, sink_t *k,
-                              const uint8_t *back, size_t back_len) {
-  int sfd = fileno(j->spool);
+// The page printed at position i of the whole output, copies included.
+static unsigned page_at(const brj_hbp_job_t *j, unsigned i) {
+  if (j->collate)
+    return i % j->pages;
+  unsigned sheet = j->s.duplex == BRJ_DUPLEX_NONE ? 1 : 2, c = (unsigned)j->copies;
+  return i / (sheet * c) * sheet + i % sheet;
+}
+
+// Copies [off, off + len) of the spool file.
+static send_result_t send_part(brj_hbp_job_t *j, sink_t *k, uint8_t *chunk,
+                               off_t off, size_t len) {
+  while (len) {
+    ssize_t n = pread(fileno(j->spool), chunk, len < CHUNK ? len : CHUNK, off);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0) {
+      k->err = n ? errno : EIO;
+      return SEND_SPOOL;
+    }
+    off += n;
+    len -= (size_t)n;
+    if (is_canceled(j))
+      return SEND_CANCELED;
+    if (!sink_write(k, chunk, (size_t)n))
+      return write_failed(k);
+  }
+  return SEND_OK;
+}
+
+// How pages end depends on what follows them (hbp.md §4.3).
+static send_result_t send_pages(brj_hbp_job_t *j, sink_t *k, uint8_t *chunk) {
+  const bool simplex = j->s.duplex == BRJ_DUPLEX_NONE;
+  const unsigned total = j->pages * (unsigned)j->copies;
+  for (unsigned i = 0; i < total; i++) {
+    unsigned page = page_at(j, i);
+    const brj_hbp_page_info_t *info = &j->info[page];
+    off_t off = 0;
+    for (unsigned p = 0; p < page; p++)
+      off += (off_t)j->info[p].len;
+    bool more = i + 1 < total;
+    size_t head = simplex && more ? info->release : info->len;
+    send_result_t r = send_part(j, k, chunk, off, head);
+    if (r == SEND_OK && simplex && more) {
+      if (!sink_write(k, "t", 1))
+        return write_failed(k);
+      r = send_part(j, k, chunk, off + (off_t)head, info->len - head);
+    }
+    if (r != SEND_OK)
+      return r;
+    if ((more || !simplex || j->copies == 1) && !sink_write(k, "\f", 1))
+      return write_failed(k);
+  }
+  return SEND_OK;
+}
+
+static send_result_t send_job(brj_hbp_job_t *j, sink_t *k) {
   uint8_t *chunk = malloc(CHUNK);
   if (!chunk) {
     k->err = ENOMEM;
     return SEND_SPOOL;
   }
-  send_result_t r = SEND_OK;
-  if (!brj_hbp_write_prologue(sink_write, k)) {
+  send_result_t r = brj_hbp_write_prologue(sink_write, k) ? send_pages(j, k, chunk)
+                                                          : write_failed(k);
+  if (r == SEND_OK && !brj_hbp_write_epilogue(sink_write, k))
     r = write_failed(k);
-    goto out;
-  }
-  for (int c = 0; c < j->copies; c++) {
-    for (off_t off = 0;;) {
-      ssize_t n = pread(sfd, chunk, CHUNK, off);
-      if (n < 0 && errno == EINTR)
-        continue;
-      if (n < 0) {
-        k->err = errno;
-        r = SEND_SPOOL;
-        goto out;
-      }
-      if (n == 0)
-        break;
-      off += n;
-      if (is_canceled(j)) {
-        r = SEND_CANCELED;
-        goto out;
-      }
-      if (!sink_write(k, chunk, (size_t)n)) {
-        r = write_failed(k);
-        goto out;
-      }
-    }
-    if (back_len && !sink_write(k, back, back_len)) {
-      r = write_failed(k);
-      goto out;
-    }
-  }
-  if (!brj_hbp_write_epilogue(sink_write, k))
-    r = write_failed(k);
-  else if (k->socket && !drain(k))
+  else if (r == SEND_OK && k->socket && !drain(k))
     r = SEND_UNCONFIRMED;
-out:
   free(chunk);
   return r;
 }
 
-// Checks the job is complete and builds the blank back page an odd-page
-// duplex copy needs. false: errbuf is set and j is freed.
-static bool prepare_send(brj_hbp_job_t *j, membuf_t *back, char *errbuf,
-                         size_t errlen) {
+// Checks the job is complete and adds the blank back page an odd-page duplex
+// job needs. false: errbuf is set and j is freed.
+static bool prepare_send(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
   errbuf[0] = '\0';
   if (!j) {
     snprintf(errbuf, errlen, "no job");
@@ -507,21 +537,14 @@ static bool prepare_send(brj_hbp_job_t *j, membuf_t *back, char *errbuf,
     set_err(j, "page %u was not ended", j->pages + 1);
   else if (j->pages == 0)
     set_err(j, "job has no pages");
+  if (!j->failed && j->s.duplex != BRJ_DUPLEX_NONE && j->pages % 2 &&
+      !(brj_hbp_writer_page_begin(j->w, 2, j->s.duplex == BRJ_DUPLEX_LONG) &&
+        finish_page(j)))
+    set_err(j, "cannot write the blank back page to the spool file");
   if (!j->failed && fflush(j->spool) != 0)
     set_err(j, "cannot write the spool file: %s", strerror(errno));
-
-  // A copy of an odd-page duplex job ends on a blank back.
-  if (!j->failed && j->s.duplex != BRJ_DUPLEX_NONE && j->pages % 2) {
-    brj_hbp_writer_t *bw = brj_hbp_writer_new(&j->s, mem_write, back);
-    if (!bw || !brj_hbp_writer_page_begin(bw, 2, false) ||
-        !brj_hbp_writer_page_end(bw))
-      set_err(j, "out of memory for the blank back page");
-    brj_hbp_writer_free(bw);
-  }
   if (j->failed) {
     snprintf(errbuf, errlen, "%s", j->err);
-    free(back->d);
-    back->d = NULL;
     destroy(j);
     return false;
   }
@@ -555,8 +578,7 @@ bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
     errbuf = dummy;
     errlen = sizeof dummy;
   }
-  membuf_t back = {0};
-  if (!prepare_send(j, &back, errbuf, errlen))
+  if (!prepare_send(j, errbuf, errlen))
     return false;
 
   bool ok = false;
@@ -582,7 +604,7 @@ bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
     }
     // Connected: whatever happens now is final, a retry could reprint.
     sink_t k = {fd, j->io_timeout_ms, 0, 0, true, j};
-    send_result_t r = send_job(j, &k, back.d, back.n);
+    send_result_t r = send_job(j, &k);
     close(fd);
     ok = r == SEND_OK || r == SEND_CANCELED;
     report_send(r, &k, errbuf, errlen);
@@ -591,7 +613,6 @@ bool brj_hbp_finish(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
   if (!ok && attempt > j->max_attempts)
     snprintf(errbuf, errlen, "job not printed after %d attempts: %s",
              j->max_attempts, err);
-  free(back.d);
   destroy(j);
   return ok;
 }
@@ -605,17 +626,15 @@ bool brj_hbp_finish_to_fd(brj_hbp_job_t *j, int fd, char *errbuf,
     errbuf = dummy;
     errlen = sizeof dummy;
   }
-  membuf_t back = {0};
-  if (!prepare_send(j, &back, errbuf, errlen))
+  if (!prepare_send(j, errbuf, errlen))
     return false;
   sink_t k = {fd, j->io_timeout_ms, 0, 0, false, j};
-  send_result_t r = send_job(j, &k, back.d, back.n);
+  send_result_t r = send_job(j, &k);
   if (r == SEND_LOST)
     snprintf(errbuf, errlen, "write failed after %zu bytes: %s", k.sent,
              strerror(k.err));
   else
     report_send(r, &k, errbuf, errlen);
-  free(back.d);
   destroy(j);
   return r == SEND_OK || r == SEND_CANCELED;
 }

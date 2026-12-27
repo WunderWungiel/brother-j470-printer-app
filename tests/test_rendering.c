@@ -76,6 +76,12 @@ TEST(ink_save_is_always_native) {
   ASSERT_TRUE(NATIVE(.media = DL, .ink_save = true));
 }
 
+TEST(sizes_the_printer_lacks_are_native) {
+  ASSERT_TRUE(NATIVE(.media = "na_legal_8.5x14in"));
+  ASSERT_TRUE(NATIVE(.media = "na_legal_8.5x14in",
+                     .media_type = "photographic-glossy"));
+}
+
 TEST(says_why) {
   const char *reason = NULL;
   brj_auto_native(brj_model_j470dw(),

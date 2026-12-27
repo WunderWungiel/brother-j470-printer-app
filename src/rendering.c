@@ -12,6 +12,8 @@ bool brj_auto_native(const brj_model_t *m, const brj_hbp_request_t *rq,
   if (!brj_model_find_type(m, type))
     type = "stationery";
 
+  if (size && size->native_only)
+    return *reason = "paper size only native has", true;
   // Only native saves ink.
   if (rq->ink_save)
     return *reason = "ink-save", true;

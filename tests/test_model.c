@@ -57,59 +57,67 @@ TEST(find_type_bp71) {
   ASSERT_TRUE(brj_model_find_type(brj_model_j470dw(), NULL) == NULL);
 }
 
-TEST(a4_layout) {
-  const brj_media_size_t *s =
-      brj_model_find_size(brj_model_j470dw(), "iso_a4_210x297mm");
-  ASSERT_TRUE(s != NULL);
-  ASSERT_TRUE(s->hbp.valid);
-  ASSERT_EQ_INT(s->hbp.size_code, 1);
-  ASSERT_EQ_INT(s->hbp.S[0], 63);
-  ASSERT_EQ_INT(s->hbp.S[1], 74);
-  ASSERT_EQ_INT(s->hbp.S[2], 70);
-  ASSERT_EQ_INT(s->hbp.S[3], 11);
-  ASSERT_EQ_INT(s->hbp.width_px, 4808);
-  ASSERT_EQ_INT(s->hbp.feed_total, 291440);
-}
-
-TEST(a4_borderless_layout) {
-  const brj_media_size_t *s =
-      brj_model_find_size(brj_model_j470dw(), "iso_a4_210x297mm");
-  ASSERT_TRUE(s != NULL);
-  ASSERT_TRUE(s->hbp_borderless.valid);
-  ASSERT_EQ_INT(s->hbp_borderless.S[0], -12);
-  ASSERT_EQ_INT(s->hbp_borderless.S[1], -95);
-  ASSERT_EQ_INT(s->hbp_borderless.S[2], 12);
-  ASSERT_EQ_INT(s->hbp_borderless.S[3], -95);
-  ASSERT_EQ_INT(s->hbp_borderless.feed_total, 289920);
-}
-
-TEST(dl_envelope) {
-  const brj_media_size_t *s =
-      brj_model_find_size(brj_model_j470dw(), "iso_dl_110x220mm");
-  ASSERT_TRUE(s != NULL);
-  ASSERT_TRUE(s->envelope);
-  ASSERT_EQ_INT(s->hbp.size_code, 10);
-  ASSERT_EQ_INT(s->hbp.S[0], 505);
-  ASSERT_EQ_INT(s->hbp.S[1], 517);
-}
-
-// hbp.md §7.1: plain row 0 averages lines 74-75, HQ row 4 is line 75.
-TEST(bordered_top_74) {
-  const brj_media_size_t *s =
-      brj_model_find_size(brj_model_j470dw(), "iso_a4_210x297mm");
-  ASSERT_EQ_INT(s->hbp.top_px, 74);
-  ASSERT_EQ_INT(s->hbp.left_px, 75);
-  ASSERT_EQ_INT(s->hbp_borderless.top_px, 8);
-}
-
-// Brother leaves about 14 pt blank at an envelope's right edge (§7.1).
-TEST(envelope_ink_width) {
+// The printable areas of Brother's Windows driver, docs/protocol/hbp.md §7.0.
+TEST(windows_areas) {
+  static const struct {
+    const char *name;
+    int code;
+    unsigned w, h;
+    int x, y, S[4];
+    unsigned bw, bh; // borderless
+    int bx, by;
+    unsigned pw, ph;
+  } t[] = {
+      {"iso_a4_210x297mm", 1, 4820, 6876, 68, 68, {68, 68, 68, 72}, 5080, 7136, 44, 44, 5172, 7228},
+      {"na_letter_8.5x11in", 0, 4960, 6460, 68, 68, {68, 72, 68, 72}, 5172, 6720, 68, 44, 5312, 6812},
+      {"na_legal_8.5x14in", 2, 4960, 8260, 68, 68, {68, 72, 68, 72}, 0, 0, 0, 0, 0, 0},
+      {"na_executive_7.25x10.5in", 3, 4212, 6160, 68, 68, {68, 72, 68, 68}, 0, 0, 0, 0, 0, 0},
+      {"iso_a5_148x210mm", 7, 3356, 4820, 68, 68, {68, 72, 68, 72}, 0, 0, 0, 0, 0, 0},
+      {"iso_a6_105x148mm", 11, 2340, 3356, 68, 68, {68, 72, 68, 72}, 2600, 3616, 44, 44, 2692, 3708},
+      {"na_index-4x6_4x6in", 20, 2260, 3460, 68, 68, {68, 72, 68, 72}, 2520, 3720, 44, 44, 2612, 3812},
+      {"oe_photo-l_3.5x5in", 24, 1960, 2860, 68, 68, {68, 72, 68, 72}, 2220, 3120, 44, 44, 2312, 3212},
+      {"na_5x7_5x7in", 25, 2860, 4060, 68, 68, {68, 72, 68, 72}, 3120, 4320, 44, 44, 3212, 4412},
+      {"na_index-5x8_5x8in", 19, 2860, 4660, 68, 68, {68, 72, 68, 72}, 3120, 4920, 44, 44, 3212, 5012},
+      {"iso_c5_162x229mm", 6, 3688, 4372, 68, 516, {516, 520, 68, 68}, 0, 0, 0, 0, 0, 0},
+      {"iso_dl_110x220mm", 10, 2460, 4160, 68, 516, {516, 520, 68, 68}, 0, 0, 0, 0, 0, 0},
+      {"na_number-10_4.125x9.5in", 12, 2336, 4664, 68, 516, {516, 520, 68, 68}, 0, 0, 0, 0, 0, 0},
+      {"na_monarch_3.875x7.5in", 13, 2184, 3464, 68, 516, {516, 520, 68, 72}, 0, 0, 0, 0, 0, 0}};
   const brj_model_t *m = brj_model_j470dw();
-  ASSERT_EQ_INT(brj_model_find_size(m, "iso_c5_162x229mm")->hbp.ink_width_px, 3634);
-  ASSERT_EQ_INT(brj_model_find_size(m, "na_number-10_4.125x9.5in")->hbp.ink_width_px, 2284);
-  ASSERT_EQ_INT(brj_model_find_size(m, "na_monarch_3.875x7.5in")->hbp.ink_width_px, 2134);
-  ASSERT_EQ_INT(brj_model_find_size(m, "iso_dl_110x220mm")->hbp.ink_width_px, 2406);
-  ASSERT_EQ_INT(brj_model_find_size(m, "iso_a4_210x297mm")->hbp.ink_width_px, 0);
+  ASSERT_EQ_INT(m->num_sizes, sizeof t / sizeof *t);
+  for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+    const brj_media_size_t *z = brj_model_find_size(m, t[i].name);
+    ASSERT_TRUE(z && z->hbp.valid);
+    ASSERT_EQ_INT(z->hbp.size_code, t[i].code);
+    ASSERT_EQ_INT(z->hbp.width_px, t[i].w);
+    ASSERT_EQ_INT(z->hbp.height_px, t[i].h);
+    ASSERT_EQ_INT(z->hbp.left_px, t[i].x);
+    ASSERT_EQ_INT(z->hbp.top_px, t[i].y);
+    for (int k = 0; k < 4; k++)
+      ASSERT_EQ_INT(z->hbp.S[k], t[i].S[k]);
+    const brj_hbp_layout_t *b = &z->hbp_borderless;
+    ASSERT_EQ_INT(b->valid, t[i].bw != 0);
+    if (!b->valid)
+      continue;
+    ASSERT_EQ_INT(b->size_code, t[i].code);
+    ASSERT_EQ_INT(b->width_px, t[i].bw);
+    ASSERT_EQ_INT(b->height_px, t[i].bh);
+    ASSERT_EQ_INT(b->page_w, t[i].pw);
+    ASSERT_EQ_INT(b->page_h, t[i].ph);
+    ASSERT_EQ_INT(b->left_px + BRJ_BLEED / 2, t[i].bx);
+    ASSERT_EQ_INT(b->top_px + BRJ_BLEED / 2, t[i].by);
+    ASSERT_EQ_INT(b->S[0], -62);
+    ASSERT_EQ_INT(b->S[1], -58);
+    ASSERT_EQ_INT(b->S[2], t[i].code ? -62 : -38);
+    ASSERT_EQ_INT(b->S[3], t[i].code ? -58 : -34);
+  }
+}
+
+// The printer's own IPP service has no Legal: only native HBP prints it.
+TEST(legal_is_native_only) {
+  const brj_model_t *m = brj_model_j470dw();
+  for (size_t i = 0; i < m->num_sizes; i++)
+    ASSERT_EQ_INT(m->sizes[i].native_only,
+                  strcmp(m->sizes[i].pwg_name, "na_legal_8.5x14in") == 0);
 }
 
 TEST(a6_no_short_edge) {

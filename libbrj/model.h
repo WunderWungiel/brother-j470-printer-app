@@ -7,19 +7,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// One (size, border) row of docs/protocol/hbp.md §7.1.
+// One (size, border) row of docs/protocol/hbp.md §7.0. Pixels are 1/600 inch.
 typedef struct brj_hbp_layout_s {
-  bool valid;              // false: size not measured; HBP falls back to pass-through
-  uint8_t size_code;       // header 's'
-  int16_t S[4];            // header 'S', upright page
-  unsigned width_px;       // imageable width in plain-mode pixels (600 dpi)
-  unsigned height_px;      // imageable height, 600 dpi
-  unsigned left_px;        // imageable left edge from page left, 600 dpi
-  unsigned top_px;         // first printable line from page top, 600 dpi
-  unsigned feed_total;     // plain-mode page feed total, 1/24000 in
-  unsigned feed_total_hq;  // HQ-mode page feed total; 0 = HQ not measured
-  unsigned ink_width_px;   // pixels Brother inks from the left; 0 = all of width_px
+  bool valid;
+  uint8_t size_code;            // header 's'
+  int16_t S[4];                 // header 'S', upright page
+  unsigned width_px, height_px; // printable area
+  int left_px, top_px;          // its corner on the paper; borderless: outside
+  // Borderless: the enlarged page Brother's Windows driver has programs draw
+  // on, BRJ_BLEED larger than the paper both ways.
+  unsigned page_w, page_h;
 } brj_hbp_layout_t;
+enum { BRJ_BLEED = 212 };
 
 typedef struct brj_media_size_s {
   const char *pwg_name; // e.g. "iso_a4_210x297mm"
@@ -27,6 +26,7 @@ typedef struct brj_media_size_s {
   bool borderless;      // printable with 0 margins
   bool envelope;        // forces thickness Env
   bool duplex_ok;       // hbp.md §2: two-sided printing (either edge) allowed
+  bool native_only;     // the printer's own IPP service has no such size
   brj_hbp_layout_t hbp, hbp_borderless;
 } brj_media_size_t;
 
@@ -37,8 +37,9 @@ typedef struct brj_media_type_s {
   bool hq;           // uses HQ mode
   bool borderless_ok, duplex_ok;
   // Ink limits (hbp.md §7.6), fractions of full ink: per plane C, M, Y, K, and
-  // a cap on their sum. Measured from Brother's solid patches, except plain
-  // C, M and Y, which match the printer's own rendering. HQ media
+  // a cap on their sum, for brother-color-match=printer and for media without
+  // a kernel of their own yet. Measured from Brother's solid patches, except
+  // plain C, M and Y, which match the printer's own rendering. HQ media
   // print black as composite CMY, so their K entry is unused (0).
   float ink_max[4], ink_total;
 } brj_media_type_t;

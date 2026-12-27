@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Pass engine (docs/protocol/hbp.md §7.2-7.4). Rows arrive top to bottom, one
+// Pass engine (docs/protocol/hbp.md §7.0). Rows arrive top to bottom, one
 // every `unit`; each belongs to exactly one of the next `passes` passes. A
 // pass is sent as soon as its last row has arrived.
 #include "hbp_passes.h"
@@ -277,7 +277,7 @@ static bool send_pass(brj_passes_t *p) {
   bool ok = feed(p, (rows + p->skipped) * l->unit);
   if (ok && has_ink(b)) {
     if (p->out.direction)
-      ok = put(p, p->out.direction(p->out.ctx) ? "D\xFF" : "D\0", 2);
+      ok = put(p, p->out.direction(p->out.ctx, b->count / p->planes) ? "D\xFF" : "D\0", 2);
     ok = ok && send_rows(p, b, 0);
   }
   pass_clear(b);

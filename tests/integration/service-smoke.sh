@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Service smoke test: brother-j470 in front of an ippeveprinter fake.
-# Usage: service-smoke.sh <brother-j470 binary> <mkpwg binary>
+# Usage: service-smoke.sh <brother-j470 binary> <mkpwg binary> <brj binary>
 set -euo pipefail
 
-SERVICE=${1:?usage: service-smoke.sh brother-j470 mkpwg}
+SERVICE=${1:?usage: service-smoke.sh brother-j470 mkpwg brj}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-MKPWG=${2:?usage: service-smoke.sh brother-j470 mkpwg}
+MKPWG=${2:?usage: service-smoke.sh brother-j470 mkpwg brj}
+BRJ=${3:?usage: service-smoke.sh brother-j470 mkpwg brj}
 
 for tool in ippeveprinter ipptool; do
   if ! command -v "$tool" >/dev/null; then
@@ -383,6 +384,11 @@ check_hbp "$TMP/raw-out/job-2.hbp" 1
 grep -q '^head data: 54 queries$' "$TMP/raw.log" || fail "no print head query"
 HEAD_FILE=$(echo "$TMP"/state/head-*.pjl)
 [[ $(stat -c %a "$HEAD_FILE") == 600 ]] || fail "print head data was not saved privately"
+# The service prints what the tool writes, which test_windows_exact.py checks.
+"$BRJ" hbp "$TMP/page.pwg" "$TMP/tool.hbp" -o "head=$HEAD_FILE" >/dev/null ||
+  fail "brj hbp failed"
+cmp "$TMP/tool.hbp" "$TMP/raw-out/job-2.hbp" ||
+  fail "the service and brj hbp encode the same page differently"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the native job"
 ln -sfn "$TMP/spool" "$TMP/spool-link"
 
@@ -552,6 +558,38 @@ rm "$(ls -t "$TMP"/fake-out/* | head -n 1)"
 set_rendering printer
 auto_job native 'plain paper' 'ATTR keyword brother-rendering auto'
 
+# The printer's own rendering has no Legal: such a job prints natively anyway.
+RAWS=$(num_raw) OUTPUTS=$(num_output)
+job_test "$TMP/legal.test" 'ATTR keyword brother-rendering printer' \
+  'ATTR keyword media na_legal_8.5x14in'
+submit "$TMP/page.pwg" "$TMP/legal.test"
+wait_for 20 has_raw $((RAWS + 1)) || fail "a Legal job did not print natively"
+(($(num_output) == OUTPUTS)) || fail "a Legal job reached the IPP fake"
+job_status "$JOB_ID"
+[[ $MESSAGE == *'na_legal_8.5x14in'* ]] || fail "Legal job message is '$MESSAGE'"
+rm "$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)"
+
+# PAPPL hands over each copy of a picture as a page of its own. Two-sided,
+# they must still be two sheets with the picture in front.
+python3 -I - "$TMP/dot.png" <<'PY'
+import struct, sys, zlib
+def chunk(t, d):
+    return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+rows = b"".join(b"\0" + bytes([20, 90, 200]) * 32 for _ in range(32))
+open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(
+    ">IIBBBBB", 32, 32, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+PY
+job_test "$TMP/picture.test" 'ATTR keyword brother-rendering native' \
+  'ATTR keyword sides two-sided-long-edge'
+sed -i 's/ATTR integer copies 1/ATTR integer copies 2/' "$TMP/picture.test"
+ipptool -q -T 60 -f "$TMP/dot.png" -d filetype=image/png "$URI" "$TMP/picture.test" ||
+  fail "printing a picture failed"
+wait_for 30 has_raw $((RAWS + 1)) || fail "the picture did not reach the fake 9100"
+newest=$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)
+check_hbp "$newest" 4
+rm "$newest"
+wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the picture"
+
 # 6e. A state.conf written by the earliest, pass-through-only service works
 # unchanged: it keeps pass-through (the default), and switches to native on request.
 stop_service
@@ -624,7 +662,7 @@ XML
   wait "$DOCUMENT_PID" || fail "NextDocument failed"
   DOCUMENT_PID=
   wait_for 20 has_raw 4 || fail "native print did not resume after the scan"
-  OUTPUT="$TMP/raw-out/job-9.hbp" # One readiness probe, then eight real jobs.
+  OUTPUT=$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)
   [[ -s $TMP/scan.png && -e $TMP/scan-last-row ]] ||
     fail "the fake did not finish sending the scan"
   # Check both completions against the fake's last row. The HTTP client

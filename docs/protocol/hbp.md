@@ -131,7 +131,7 @@ once before the body. The NUL runs are constant: 4608 before the first
 | `N 04` u8 | | paper thickness: 0 Regular, 2 Thick, 4 Envelope |
 | `N 05` u8 | | media: 0 Plain/PlainDuplex, 1 Inkjet/BP60, 4 Transparencies, 6 Glossy, 7 BP71 |
 | `P` u8 u8 u8 | `P 80 xx yy` | `80` constant. `xx`: 1 plain bordered, 0 borderless or envelope, 7 HQ bordered. `yy`: 0xD1 (209), or 0xCA (202) for HQ borderless. Observed, not decoded. |
-| `T` u8 | `T 03` | constant 3 (observed) |
+| `T` u8 | `T 03` | constant 3 (observed); 1 in Windows streams |
 | `s` u8 | | paper size code (table below). Windows custom size `ff` adds a little-endian u16 equal to `floor(dmPaperWidth × 90 / 254)` (width in tenths of a millimetre) before `S` (see the [VM review](../superpowers/plans/2026-12-27-windows-parity.md#vm-review-2026-12-27)) |
 | `S` i16×4 | | margins/offsets in 1/600 in (table below) |
 | `2S` u8 | duplex only | duplex mode: 0 Normal, 1 Duplex1, 2 Duplex2 |
@@ -149,8 +149,8 @@ bordered sizes use `S = 63 {73|74|76} 70 11`, every borderless size uses
 The first two `S` values behave like top and bottom margins: DL's 505/517
 match its 62 pt envelope-flap margin at 600 dpi. They swap on a
 long-edge-duplex front page (rotated 180°). The meaning of the third and
-fourth values is unconfirmed. `libbrj` replays them per
-(size, borderless, rotation).
+fourth values is unconfirmed. These are the Linux filter's values; `libbrj`
+writes those of the Windows driver (§7.0).
 
 ### 4.3 Page body
 
@@ -285,8 +285,8 @@ before tuning halftones.
   `2R` (1 front, 2 back).
 - **Long edge (DuplexNoTumble): the front side is rendered rotated 180°**
   (top/bottom `S` swapped, image upside down). The back side is upright.
-  This is the Linux filter; the Windows driver turns the **back** side
-  instead (captured). `libbrj` still follows the Linux filter.
+  This is the Linux filter. The Windows driver turns the **back** side
+  instead, and so does `libbrj`.
 - Short edge (DuplexTumble): no page is rotated.
 - Rendered and checked with `duplex-4p` (numbered pages with an up arrow).
 
@@ -355,6 +355,93 @@ separately.
   `cmyk-patches` cases stop short of it.
 
 ## 7. Layout tables
+
+`libbrj` follows the **Windows driver**: §7.0 has its page areas, bands,
+passes and page ends, and `tests/tools/test_windows_exact.py` compares whole
+streams with captures of it. §7.1–7.4 describe Brother's **Linux filter**,
+which differs in all of these. They are kept to read its captures.
+
+### 7.0 The Windows driver
+
+Found in the driver's code and checked against 108 captured jobs. Same units
+as below; 80 feed units are one nozzle.
+
+**Page area.** Width × height in 600 dpi pixels, the position of its corner on
+the page, and `S`. A row is padded to a multiple of 8 pixels (A4: 4824, 2412
+bytes). Draft works on half of each number, at 300 dpi.
+
+| Size | `s` | Area | At | `S` | Borderless area |
+|---|---|---|---|---|---|
+| Letter | 0 | 4960×6460 | 68, 68 | 68 72 68 72 | 5172×6720 |
+| A4 | 1 | 4820×6876 | 68, 68 | 68 68 68 72 | 5080×7136 |
+| Legal | 2 | 4960×8260 | 68, 68 | 68 72 68 72 | — |
+| Executive | 3 | 4212×6160 | 68, 68 | 68 72 68 68 | — |
+| C5 | 6 | 3688×4372 | 68, 516 | 516 520 68 68 | — |
+| A5 | 7 | 3356×4820 | 68, 68 | 68 72 68 72 | — |
+| DL | 10 | 2460×4160 | 68, 516 | 516 520 68 68 | — |
+| A6 | 11 | 2340×3356 | 68, 68 | 68 72 68 72 | 2600×3616 |
+| #10 | 12 | 2336×4664 | 68, 516 | 516 520 68 68 | — |
+| Monarch | 13 | 2184×3464 | 68, 516 | 516 520 68 72 | — |
+| 5×8 | 19 | 2860×4660 | 68, 68 | 68 72 68 72 | 3120×4920 |
+| 4×6 | 20 | 2260×3460 | 68, 68 | 68 72 68 72 | 2520×3720 |
+| Photo L | 24 | 1960×2860 | 68, 68 | 68 72 68 72 | 2220×3120 |
+| 5×7 | 25 | 2860×4060 | 68, 68 | 68 72 68 72 | 3120×4320 |
+
+Borderless `S` is −62 −58 −62 −58 (Letter: −62 −58 −38 −34): the area reaches
+past the paper on every side. Windows tells programs that such a page is 212
+pixels larger than the paper; its corner is 44, 44 on that page (Letter 68,
+44). `libbrj` recognises a page of that size, and puts one of the paper's own
+size in the middle.
+
+On a turned page (long-edge back) the first two `S` values swap, and the third
+is less by the padding pixels, which are on the left now (A4: 64, Draft 56).
+
+**Header.** As in §4.2, with `T 01`, two NULs after `X`, and a login name in
+`4Y` that `libbrj` leaves out. By mode: Draft `R 02 01`, `I 3x`, `US 01 01 00
+52`; Normal `R 02 01`, `I 4x`, `US 02 01 00 51`; the finer ones `I 3x`, `US 00
+01 00 53` and `R 03 03` (Photographic on plain paper), `02 03` (small glossy
+sheets at Fast), `03 04` or on photo and inkjet paper `03 06`.
+
+**Bands.** The driver works on bands. With `h` lines, start with `H = h` and
+`n = 1`; while `H ≥ 500` or `h > n·H`, take `H` = (n + h)/(n + 1) rounded down to
+a multiple of 8, and count `n` up. A4 gives 344 lines (20 bands), Letter 240,
+A5 88, C5 96. Every band starts with `I` and the mode byte in the stream,
+white ones too. A turned page is cut in the same places and printed from its
+last, short band.
+
+**State.** Halftoning looks at the pixels between a band's own leftmost and
+rightmost ink. A white band changes nothing. Error rows, their phase, the
+direction and the line above start afresh on every page. The noise row and
+the drift run on from page to page, so the second page of a job depends on
+the first.
+
+**Passes.** A bordered plain page: 209 rows per pass, each starting on the
+first line with ink. Envelopes: groups of 210 rows. Everything else sits on
+tables of feeds with closer steps at the edges of a borderless sheet;
+`libbrj/hbp_passes.c` has them all. `tests/test_hbp_replay.c` takes the rows
+out of each capture, feeds them through this code and gets the same bytes back.
+
+**Direction.** On colour pages at Normal quality on plain paper (envelopes
+excepted) each pass has a `D` of its own. The pass is divided into tiles of 16
+rows and about 49 pixels. If the C + M + Y ink of any tile passes a limit, or
+that of its pixels with black ink of at least 56 (of 1023) another one, the
+pass prints one way only (`FF`), else either way (`00`):
+
+| Share of full ink | First and last tile row: all / dark | Others: all / dark |
+|---|---|---|
+| One-sided | 0.168 / 0.042 | 0.175 / 0.053 |
+| Two-sided | 0.159 / 0.153 | 0.110 / 0.110 |
+
+Ink counts after vertical smoothing and before any head correction.
+`libbrj/hbp_direction.c` keeps Brother's oddities in counting rows and columns.
+
+**Page ends.** A one-sided page that another one follows carries a `t`, once
+the paper has passed `((h/600)·300 − 630)·80`. Every page ends with a form
+feed, but not the last page of a one-sided job with several copies. A
+two-sided job with an odd number of pages gets a blank back.
+
+**Copies.** The driver repeats whole pages in the stream: 1 1 2 2, or sheet by
+sheet when two-sided; collated, the whole document over and over.
 
 Measured from the captures listed in §6 with `hbpdump.py` and the corner
 squares and marks of `edge-marks` (15 pt squares in two corners, marks at
@@ -520,13 +607,11 @@ emitted pass that covers it, i.e. the one with `0 ≤ y − p ≤ 202·80` and
   emitted before every pass. `D 00` on every K-only pass (120 of 120), and
   `D FF` on colour passes (317 of 322). The 5 exceptions are mostly-K
   passes on `edge-marks` pages. The Windows driver decides by ink density per
-  tile; the rule is in `docs/superpowers/plans/2026-12-27-windows-parity.md`.
+  tile (§7.0).
 - **Duplex2** (`2S 02`): `D 00` on every pass (Linux filter; Windows mixes
   `00` and `FF`).
 - **Plain mono (`I 0x40`)**, **HQ** (both border modes), and
   **bidirectional off** (header `D FF`): no per-pass `D`.
-- `libbrj`'s rule: `D 00` for K-only passes, `D FF` for any pass with C, M or
-  Y ink. This only affects head direction, not content.
 
 ### 7.5 HQ mono
 
@@ -596,8 +681,8 @@ the limit depends only on the media.
 
 From the decompiled Windows driver (`breni13a.dll`) and Linux filter. For
 plain paper both hold the same tables and the same algorithm.
-`libbrj/plain.c` implements it; `tests/tools/test_plain_exact.py` compares
-every dot with the Linux filter's captures: 0 differences on `base`, `k100`,
+`libbrj/plain.c` implements it; `tests/tools/test_plain_exact.py` runs the
+kernel alone on the filter's page area and compares every dot with its captures: 0 differences on `base`, `k100`,
 `grey-ramp`, `rgb-ramp`, `photo-like`, `mono` and `k100-mono`.
 
 It was also compared with Windows' own code: a private harness maps
@@ -608,19 +693,10 @@ each with and without one printer's head data: 0 differing dots. The harness
 handed both sides the page as one piece, which Windows does not do, so it
 proves the kernel but not the page.
 
-**Real Windows output still differs.** Streams captured from the driver on
-2026-12-27 show that Windows:
-
-- prints a slightly larger area (A4: 4820×6876 pixels, 7 pixels further left
-  and 6 page lines further up than ours);
-- cuts the page into bands (A4: 20 of 344 lines), halftones each between its
-  own ink edges and skips white bands without advancing any state;
-- carries the noise row and drift from one page of a job to the next;
-- turns the back page, not the front, on long-edge two-sided sheets.
-
-A scratch build with these rules gave 0 differing dots against the captures.
-They are not in `libbrj` yet; `docs/superpowers/plans/2026-12-27-windows-parity.md`
-lists the rules and the work.
+Whole pages follow §7.0. Every captured plain-paper job at Normal quality
+that prints graphics comes out byte for byte the same, but for the login name
+(`tests/tools/test_windows_exact.py`; `cases.py` lists each job and what is
+not covered).
 
 Input is the imageable area at 600×600 dpi; output is 600×300 dpi.
 
@@ -634,16 +710,15 @@ Input is the imageable area at 600×600 dpi; output is 600×300 dpi.
 3. **Vertical smoothing.** Row *k* is (line 2k−1 + 2 × line 2k + line 2k+1)/4.
 4. **Head correction** (§7.8), Windows only: × droplet factor.
 5. **Error diffusion**, serpentine, with noise-modulated thresholds, over the
-   columns between the page's leftmost and rightmost ink (Windows: each
-   band's). Dot sizes 1–4 stand
+ columns between each band's leftmost and rightmost ink (the Linux filter:
+   the page's). Dot sizes 1–4 stand
    for 166, 235, 489 and 1023 ink (K: 195, 209, 465, 1023).
 
 Details that change dots:
 
 - The noise field is 256×256, mirrored per plane. Its row, the three-row error
-  phase and the direction count from the first row of the imageable area,
-  blank rows included (Windows: rows of all-white bands excluded, and the
-  noise row continues from the previous page).
+  phase and the direction count rows, but not those of white bands (§7.0; the
+  Linux filter has no bands and counts every row).
 - The error rows start at 0, except cyan's, which starts from a fixed table.
 - The Linux filter takes the page's full width as the right ink edge. The
   Windows driver trims it, and so does `libbrj`.

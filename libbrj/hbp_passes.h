@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Pass engine: which row goes to which head pass and nozzle, and when a pass
-// is sent. Follows Brother's Windows driver (docs/protocol/hbp.md §7.2-7.4);
+// is sent. Follows Brother's Windows driver (docs/protocol/hbp.md §7.0);
 // tests/test_hbp_replay.c feeds the rows of its captures back through it and
 // expects the same bytes.
 //
@@ -51,8 +51,9 @@ typedef bool (*brj_write_fn)(void *ctx, const void *buf, size_t len);
 
 typedef struct {
   brj_write_fn write;
-  // Before each pass sent: true sends D FF, false D 00. NULL: no D.
-  bool (*direction)(void *ctx);
+  // Before each pass sent, with the rows it covers: true sends D FF, false
+  // D 00. NULL: no D.
+  bool (*direction)(void *ctx, unsigned rows);
   // Once per page, when the sheet no longer has to be held for the page after
   // it (where Windows sends `t`). May be NULL.
   void (*release)(void *ctx);

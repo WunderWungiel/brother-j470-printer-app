@@ -221,10 +221,11 @@ option (a third value, `auto`, [picks one for you](#let-the-driver-choose)):
 | Two-sided | yes | plain paper, on A4, Letter, Executive or A5 |
 
 Native plain paper uses the colour tables and dot method of Brother's Windows
-driver at its default settings, corrected for your print head. The result is
-close but not yet identical: compared with real Windows output, the page sits
-about 0.3 mm off and individual dots fall differently. Draft and ink-save are
-this driver's own. Like on Windows, two-sided greyscale pages use
+driver at its default settings. At normal quality that gives, dot for dot,
+what Windows prints from the same pixels, though a program may draw text and
+pictures differently there. It also corrects for your print head as the Windows
+driver does; that part has not been compared with a Windows print yet. Draft
+and ink-save are this driver's own. Like on Windows, two-sided greyscale pages use
 colour ink as well as black. To imitate the colours of
 `printer` instead, set `brother-color-match=printer`. Native
 photo-paper colour is not calibrated yet. For photos, stay with `printer`.
@@ -236,7 +237,8 @@ set the IPP job attribute `brother-rendering`, for example with `ipptool`.
 
 A `native` job, or one that `auto` sends that way, is printed the
 `printer` way instead if its page size has no native layout, or if the
-image is not 8-bit colour or grey at 300 or 600 dpi.
+image is not 8-bit colour or grey at 300 or 600 dpi. Legal is the other way
+round: only `native` has it, so it is always printed that way.
 
 ### Let the driver choose
 
@@ -245,6 +247,7 @@ from the settings a print dialog sends. The first matching row decides:
 
 | Job | Way | Why |
 |---|---|---|
+| Legal paper | `native` | `printer` has no such size |
 | `brother-ink-save=on` | `native` | `printer` can't save ink |
 | envelope | `printer` | native envelopes are not yet checked on paper |
 | glossy photo paper | `printer` | native photo colour is not calibrated |
@@ -591,6 +594,8 @@ Try again after the print finishes.
   from those edges.
 - **Print dialogs** don't show the rendering way, ink-save or the
   resolution. See [What print dialogs show](#what-print-dialogs-show).
+- **Landscape pages** come out of the tray turned by 180° compared with
+  Windows. The print is the same otherwise.
 - **Not supported:** USB, fax, other Brother models, and A3 or Tabloid.
 
 ## Other `brj` commands

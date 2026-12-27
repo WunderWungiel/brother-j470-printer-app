@@ -290,7 +290,7 @@ TEST(hbp_job_one_page) {
   listener_start(&l, 0);
   brj_hbp_settings_t s = settings(NULL);
   brj_hbp_cfg_t c = cfg_for(spool, l.port);
-  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1, true);
   ASSERT_TRUE(j);
   ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
   char err[256];
@@ -303,39 +303,76 @@ TEST(hbp_job_one_page) {
   ASSERT_TRUE(parse(&l, &p));
   ASSERT_EQ_INT(p.num_pages, 1);
   ASSERT_TRUE(first_ink(&p.pages[0]) >= 0);
-  ASSERT_EQ_INT(p.pages[0].feed_total, s.feed_total);
+  ASSERT_EQ_INT(p.pages[0].feed_total, 291760);
   hbpd_free(&p);
   ASSERT_EQ_INT(count_entries(spool), 0);
   free(l.d);
   rm_dir(spool);
 }
 
-TEST(hbp_job_copies) {
+// Ink of its own per page, so that the output tells which page is which.
+static bool numbered_page(brj_hbp_job_t *j, unsigned page) {
+  return add_page(j, page, 400, 40 * page, 40 * page + 8, 0, IN_W, INK_BLACK);
+}
+
+// The pages of a job as digits, 'B' for a blank one, each followed by how it
+// ends: 't' before the form feed, '.' form feed only, '!' neither.
+static void sequence(const char *sides, unsigned pages, int copies, bool collate,
+                     char *out) {
   char spool[512];
   make_tmpdir(spool, sizeof spool);
   listener_t l;
   listener_start(&l, 0);
-  brj_hbp_settings_t s = settings(NULL);
+  brj_hbp_settings_t s = settings(sides);
   brj_hbp_cfg_t c = cfg_for(spool, l.port);
-  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 3);
-  ASSERT_TRUE(j);
-  ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
-  ASSERT_TRUE(add_page(j, 2, 400, 300, 308, 0, IN_W, INK_BLACK));
-  char err[256];
-  ASSERT_TRUE(brj_hbp_finish(j, err, sizeof err));
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, copies, collate);
+  bool ok = j;
+  for (unsigned i = 1; ok && i <= pages; i++)
+    ok = numbered_page(j, i);
+  ok = ok && brj_hbp_finish(j, NULL, 0);
   listener_stop(&l);
   hbpd_job_t p;
-  ASSERT_TRUE(parse(&l, &p));
-  ASSERT_EQ_INT(p.num_pages, 6);
-  long a = first_ink(&p.pages[0]), b = first_ink(&p.pages[1]);
-  ASSERT_TRUE(a >= 0 && b > a);
-  for (size_t i = 0; i < 6; i++) {
-    ASSERT_EQ_INT(first_ink(&p.pages[i]), i % 2 ? b : a);
-    ASSERT_TRUE(!p.pages[i].h.has_duplex);
+  *out = 0;
+  if (!ok || !parse(&l, &p))
+    return;
+  for (size_t i = 0; i < p.num_pages; i++) {
+    const hbpd_page_t *pg = &p.pages[i];
+    long at = first_ink(pg);
+    // A turned page has its ink at the far end.
+    unsigned line = at < 0 ? 0 : (unsigned)(at - 16720) / 80 + 34;
+    if (at >= 0 && pg->h.S[2] == 64)
+      line = 3505 - line;
+    *out++ = at < 0 ? 'B' : (char)('0' + line / 40);
+    *out++ = !pg->form_feed ? '!' : pg->more_pages ? 't' : '.';
   }
+  *out = 0;
   hbpd_free(&p);
   free(l.d);
   rm_dir(spool);
+}
+
+// Page orders and page ends seen in the Windows driver's jobs (hbp.md §4.3).
+TEST(hbp_job_copies) {
+  static const struct {
+    const char *sides;
+    unsigned pages;
+    int copies;
+    bool collate;
+    const char *want;
+  } t[] = {
+      {NULL, 1, 1, false, "1."},
+      {NULL, 3, 1, false, "1t2t3."},
+      {NULL, 1, 2, false, "1t1!"},
+      {NULL, 2, 2, false, "1t1t2t2!"},
+      {NULL, 2, 2, true, "1t2t1t2!"},
+      {"two-sided-long-edge", 3, 2, false, "1.2.1.2.3.B.3.B."},
+      {"two-sided-short-edge", 4, 2, false, "1.2.1.2.3.4.3.4."},
+      {"two-sided-long-edge", 3, 2, true, "1.2.3.B.1.2.3.B."}};
+  for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+    char got[64];
+    sequence(t[i].sides, t[i].pages, t[i].copies, t[i].collate, got);
+    ASSERT_EQ_STR(got, t[i].want);
+  }
 }
 
 static void duplex_job(const char *sides, hbpd_job_t *p, bool *ok) {
@@ -345,7 +382,7 @@ static void duplex_job(const char *sides, hbpd_job_t *p, bool *ok) {
   listener_start(&l, 0);
   brj_hbp_settings_t s = settings(sides);
   brj_hbp_cfg_t c = cfg_for(spool, l.port);
-  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1, true);
   *ok = j && add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK) &&
         add_page(j, 2, 48, 40, 48, 0, IN_W, INK_BLACK) &&
         add_page(j, 3, 48, 40, 48, 0, IN_W, INK_BLACK) &&
@@ -363,18 +400,18 @@ TEST(hbp_job_duplex_long) {
   duplex_job("two-sided-long-edge", &p, &ok);
   ASSERT_TRUE(ok);
   ASSERT_EQ_INT(p.num_pages, 4);
-  const brj_hbp_layout_t *lay = settings(NULL).layout;
   for (size_t i = 0; i < 4; i++) {
     const hbpd_header_t *h = &p.pages[i].h;
     ASSERT_TRUE(h->has_duplex);
     ASSERT_EQ_INT(h->dup_side, i % 2 ? 2 : 1);
-    bool swapped = i == 0 || i == 2;
-    ASSERT_EQ_INT(h->S[0], swapped ? lay->S[1] : lay->S[0]);
-    ASSERT_EQ_INT(h->S[1], swapped ? lay->S[0] : lay->S[1]);
+    // A turned page's third margin leaves out its 4 pixels of padding.
+    ASSERT_EQ_INT(h->S[2], i % 2 ? 64 : 68);
+    ASSERT_EQ_INT(p.pages[i].num_bands, 20);
   }
-  // Fronts carry their top-of-page ink at the bottom; the blank back is blank.
-  ASSERT_TRUE(first_ink(&p.pages[0]) > first_ink(&p.pages[1]));
+  // Backs carry their top-of-page ink at the bottom; the added one is blank.
+  ASSERT_TRUE(first_ink(&p.pages[0]) < first_ink(&p.pages[1]));
   ASSERT_EQ_INT(first_ink(&p.pages[3]), -1);
+  ASSERT_EQ_INT(p.pages[3].feed_total, 291760);
   hbpd_free(&p);
 }
 
@@ -396,8 +433,8 @@ TEST(hbp_job_duplex_short) {
   hbpd_free(&p);
 }
 
-// A rotated front: ink in the top-left corner comes out at the bottom, on
-// the right of its row.
+// A turned back: ink in the top-left corner comes out at the bottom, on the
+// right of its row.
 TEST(hbp_job_rotate_content) {
   char spool[512];
   make_tmpdir(spool, sizeof spool);
@@ -405,17 +442,18 @@ TEST(hbp_job_rotate_content) {
   listener_start(&l, 0);
   brj_hbp_settings_t s = settings("two-sided-long-edge");
   brj_hbp_cfg_t c = cfg_for(spool, l.port);
-  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1, true);
   ASSERT_TRUE(j);
   ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 200, 300, INK_BLACK));
+  ASSERT_TRUE(add_page(j, 2, 48, 40, 48, 200, 300, INK_BLACK));
   ASSERT_TRUE(brj_hbp_finish(j, NULL, 0));
   listener_stop(&l);
   hbpd_job_t p;
   ASSERT_TRUE(parse(&l, &p));
   ASSERT_EQ_INT(p.num_pages, 2);
-  const hbpd_page_t *pg = &p.pages[0];
-  ASSERT_TRUE(first_ink(pg) > (long)(s.feed_total / 2));
-  size_t rb = s.width_px * s.bits / 8, inked = 0;
+  const hbpd_page_t *pg = &p.pages[1];
+  ASSERT_TRUE(first_ink(pg) > 291760 / 2);
+  size_t rb = s.row_bytes, inked = 0;
   uint8_t *row = malloc(rb);
   for (size_t q = 0; q < pg->num_passes; q++)
     for (unsigned k = 0; k < pg->passes[q].slots; k++) {
@@ -443,7 +481,7 @@ TEST(hbp_unreachable) {
   make_tmpdir(spool, sizeof spool);
   brj_hbp_settings_t s = settings(NULL);
   brj_hbp_cfg_t c = cfg_for(spool, closed_port());
-  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1, true);
   ASSERT_TRUE(j);
   ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
   char err[256] = "";
@@ -456,7 +494,7 @@ TEST(hbp_unreachable) {
 // A noisy page big enough that the job is several MiB.
 static brj_hbp_job_t *big_job(const brj_hbp_cfg_t *c,
                               const brj_hbp_settings_t *s) {
-  brj_hbp_job_t *j = brj_hbp_begin(c, s, 2);
+  brj_hbp_job_t *j = brj_hbp_begin(c, s, 2, true);
   if (j && !add_page(j, 1, 600, 0, 600, 0, IN_W, INK_NOISE)) {
     brj_hbp_abort(j);
     return NULL;
@@ -471,7 +509,7 @@ TEST(hbp_retry_after_temporary_outage) {
   brj_hbp_settings_t s = settings(NULL);
   brj_hbp_cfg_t c = cfg_for(spool, port);
   c.retry_delay_ms = 600, c.connect_timeout_ms = 100;
-  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1, true);
   ASSERT_TRUE(j);
   ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
 
@@ -527,7 +565,7 @@ TEST(hbp_open_socket_leaves_submission_unconfirmed) {
   brj_hbp_cfg_t c = cfg_for(spool, l.port);
   c.close_timeout_ms = 250;
   brj_hbp_settings_t s = settings(NULL);
-  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1, true);
   ASSERT_TRUE(j);
   ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
   char err[256] = "";
@@ -555,7 +593,7 @@ TEST(hbp_waits_for_a_device_that_closes_late) {
   c.io_timeout_ms = 100;
   c.close_timeout_ms = 10000;
   brj_hbp_settings_t s = settings(NULL);
-  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1, true);
   ASSERT_TRUE(j);
   ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
   unstall_t u = {&l, 600};
@@ -645,7 +683,7 @@ TEST(hbp_cancel_during_connect) {
   cfg.canceled = canceled_after_deadline;
   cfg.cancel_ctx = &cancel_at;
   brj_hbp_settings_t s = settings(NULL);
-  brj_hbp_job_t *j = brj_hbp_begin(&cfg, &s, 1);
+  brj_hbp_job_t *j = brj_hbp_begin(&cfg, &s, 1, true);
   ASSERT_TRUE(j);
   ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
   char err[256] = "";
@@ -692,7 +730,7 @@ TEST(hbp_connect_deadline_includes_resolution) {
   cfg.connect_timeout_ms = 250;
   cfg.max_attempts = 1;
   brj_hbp_settings_t settings_normal = settings(NULL);
-  print_attempt_t a = {.job = brj_hbp_begin(&cfg, &settings_normal, 1)};
+  print_attempt_t a = {.job = brj_hbp_begin(&cfg, &settings_normal, 1, true)};
   ASSERT_TRUE(a.job);
   ASSERT_TRUE(add_page(a.job, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
   hold_resolver();
@@ -726,7 +764,7 @@ TEST(hbp_cancel_during_retry_wait) {
   long long cancel_at = now_ms() + 250;
   c.canceled = canceled_after_deadline;
   c.cancel_ctx = &cancel_at;
-  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1, true);
   ASSERT_TRUE(j);
   ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
   long long t0 = now_ms();
@@ -774,7 +812,7 @@ TEST(hbp_spool_cleanup) {
 
   // abort, with the spool dir created on demand.
   brj_hbp_cfg_t c = cfg_for(nested, closed_port());
-  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1, true);
   ASSERT_TRUE(j);
   ASSERT_EQ_INT(count_entries(nested), 1);
   ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
@@ -782,14 +820,14 @@ TEST(hbp_spool_cleanup) {
   ASSERT_EQ_INT(count_entries(nested), 0);
 
   // failed finish.
-  j = brj_hbp_begin(&c, &s, 1);
+  j = brj_hbp_begin(&c, &s, 1, true);
   ASSERT_TRUE(j);
   ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
   ASSERT_TRUE(!brj_hbp_finish(j, NULL, 0));
   ASSERT_EQ_INT(count_entries(nested), 0);
 
   // a job with no pages fails without sending.
-  j = brj_hbp_begin(&c, &s, 1);
+  j = brj_hbp_begin(&c, &s, 1, true);
   ASSERT_TRUE(j);
   char err[256] = "";
   ASSERT_TRUE(!brj_hbp_finish(j, err, sizeof err));
@@ -800,7 +838,7 @@ TEST(hbp_spool_cleanup) {
   listener_t l;
   listener_start(&l, 0);
   c = cfg_for(nested, l.port);
-  j = brj_hbp_begin(&c, &s, 1);
+  j = brj_hbp_begin(&c, &s, 1, true);
   ASSERT_TRUE(j);
   ASSERT_TRUE(add_page(j, 1, 48, 40, 48, 0, IN_W, INK_BLACK));
   ASSERT_TRUE(brj_hbp_finish(j, NULL, 0));
@@ -811,13 +849,47 @@ TEST(hbp_spool_cleanup) {
   rm_dir(spool);
 }
 
+// The noise runs on: the same page looks different the second time, but not
+// in a job of its own (Brother's driver behaves so).
+TEST(second_page_depends_on_first) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  listener_t l[2];
+  hbpd_job_t p[2];
+  for (int i = 0; i < 2; i++) {
+    listener_start(&l[i], 0);
+    brj_hbp_settings_t s = settings(NULL);
+    brj_hbp_cfg_t c = cfg_for(spool, l[i].port);
+    brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1, true);
+    for (int k = 0; k < 2; k++)
+      ASSERT_TRUE(add_page(j, 1, 100, 40, 80, 100, 900, INK_NOISE));
+    ASSERT_TRUE(brj_hbp_finish(j, NULL, 0));
+    listener_stop(&l[i]);
+    ASSERT_TRUE(parse(&l[i], &p[i]));
+  }
+  ASSERT_EQ_INT(l[0].n, l[1].n);
+  ASSERT_TRUE(memcmp(l[0].d, l[1].d, l[0].n) == 0);
+  const hbpd_pass_t *a = p[0].pages[0].passes, *b = p[0].pages[1].passes;
+  bool same = true;
+  for (unsigned i = 0; i < a->slots; i++)
+    if (a->row_len[i] != b->row_len[i] ||
+        (a->row_len[i] && memcmp(a->rows[i], b->rows[i], a->row_len[i])))
+      same = false;
+  ASSERT_TRUE(!same);
+  for (int i = 0; i < 2; i++) {
+    hbpd_free(&p[i]);
+    free(l[i].d);
+  }
+  rm_dir(spool);
+}
+
 // Page geometry the pipeline can't take is refused, not crashed on.
 TEST(hbp_job_bad_header) {
   char spool[512];
   make_tmpdir(spool, sizeof spool);
   brj_hbp_settings_t s = settings(NULL);
   brj_hbp_cfg_t c = cfg_for(spool, closed_port());
-  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1, true);
   ASSERT_TRUE(j);
   cups_page_header2_t h = header(8);
   h.HWResolution[0] = 600; // unequal x/y resolution

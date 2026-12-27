@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Windows-exact plain paper (libbrj/plain.c). Dot-for-dot equality with
-// Brother's own output is checked by tests/tools/test_plain_exact.py.
+// Windows-exact plain paper (libbrj/plain.c). Equality with the Windows
+// driver's own output is checked by tests/tools/test_windows_exact.py.
 #include "brj.h"
 #include "test.h"
 
@@ -27,6 +27,7 @@ static brj_hbp_settings_t settings(bool color) {
 typedef struct {
   const brj_hbp_settings_t *s;
   unsigned rows, asked;
+  unsigned done;         // rows not in a white band
   uint64_t ink[4];       // ink the dots stand for
   unsigned first, last;  // inked rows
   uint8_t *page;         // plane 0, when set
@@ -35,9 +36,11 @@ typedef struct {
 // Ink of dot sizes 0..4: colour's (black's smallest two differ a little).
 static const unsigned dot_ink[16] = {0, 166, 235, 489, 1023};
 
-static bool take(void *ctx, const uint8_t *const *planes) {
+static bool take(void *ctx, const uint8_t *const *planes,
+                 const brj_ink_row_t *ink) {
   out_t *o = ctx;
-  size_t rb = o->s->width_px / 2;
+  size_t rb = o->s->row_bytes;
+  o->done += ink != NULL;
   bool any = false;
   for (int i = 0; i < 4; i++)
     if (planes[i]) {
@@ -64,26 +67,42 @@ static unsigned nozzle(void *ctx) {
   return o->rows % 209 + 1;
 }
 
-// A page of colour (r, g, b) on lines [y0, y1), pixels [x0, x1).
+typedef struct {
+  unsigned y0, y1, x0, x1;
+} box_t;
+
+// A page of colour rgb in the boxes, white elsewhere.
+static out_t run_page(brj_plain_t *p, const brj_hbp_settings_t *s,
+                      const uint8_t rgb[3], const box_t *box, unsigned boxes,
+                      bool turned, uint8_t *dots) {
+  out_t o = {.s = s, .first = UINT32_MAX, .page = dots};
+  unsigned ch = s->color ? 3 : 1;
+  brj_page_t *page = brj_page_new(W, H, 600, ch);
+  uint8_t *line = malloc(W * 3);
+  for (unsigned y = 0; y < H; y++) {
+    memset(line, 255, W * 3);
+    for (unsigned i = 0; i < boxes; i++)
+      for (unsigned x = box[i].x0; y >= box[i].y0 && y < box[i].y1 && x < box[i].x1; x++)
+        memcpy(line + (size_t)x * ch, rgb, ch);
+    if (!brj_page_line(page, line))
+      abort();
+  }
+  brj_page_area(page, s->layout->left_px, s->layout->top_px, 600, s->src_width,
+                s->src_height);
+  const brj_kernel_out_t out = {take, nozzle, &o};
+  if (!brj_plain_page(p, page, turned, &out))
+    abort();
+  brj_page_free(page);
+  free(line);
+  return o;
+}
+
 static out_t run(const brj_hbp_settings_t *s, const uint8_t rgb[3], unsigned y0,
                  unsigned y1, unsigned x0, unsigned x1, const brj_head_t *head,
-                 bool rotate, uint8_t *page) {
-  out_t o = {.s = s, .first = UINT32_MAX, .page = page};
-  unsigned ch = s->color ? 3 : 1;
-  brj_plain_t *p = brj_plain_new(s, W, H, 600, ch, head, rotate);
-  uint8_t *white = malloc(W * 3), *line = malloc(W * 3);
-  memset(white, 255, W * 3);
-  memset(line, 255, W * 3);
-  for (unsigned x = x0; x < x1; x++)
-    memcpy(line + (size_t)x * ch, rgb, ch);
-  for (unsigned y = 0; y < H; y++)
-    if (!brj_plain_line(p, y >= y0 && y < y1 ? line : white))
-      abort();
-  if (!brj_plain_finish(p, take, nozzle, &o))
-    abort();
+                 bool turned, uint8_t *dots) {
+  brj_plain_t *p = brj_plain_new(s, head);
+  out_t o = run_page(p, s, rgb, &(box_t){y0, y1, x0, x1}, 1, turned, dots);
   brj_plain_free(p);
-  free(white);
-  free(line);
   return o;
 }
 
@@ -121,9 +140,9 @@ TEST(blank_page_has_no_ink) {
 TEST(ink_stays_in_place) {
   brj_hbp_settings_t s = settings(true);
   static const uint8_t cyan[3] = {0, 255, 255};
-  size_t rb = s.width_px / 2;
+  size_t rb = s.row_bytes;
   uint8_t *page = calloc(s.layout->height_px / 2, rb);
-  unsigned top = s.layout->top_px, left = s.layout->left_px;
+  unsigned top = (unsigned)s.layout->top_px, left = (unsigned)s.layout->left_px;
   out_t o = run(&s, cyan, top + 1000, top + 1400, left + 200, left + 600, NULL,
                 false, page);
   ASSERT_EQ_INT(o.rows, s.layout->height_px / 2);
@@ -155,7 +174,7 @@ TEST(head_data_changes_ink) {
   brj_head_t h = {.droplet = {1000, 1100, 1000, 1000}};
   out_t a = run(&s, cyan, 1000, 1800, 1000, 1800, NULL, false, NULL);
   out_t b = run(&s, cyan, 1000, 1800, 1000, 1800, &h, false, NULL);
-  ASSERT_EQ_INT(b.asked, s.layout->height_px / 2);
+  ASSERT_EQ_INT(b.asked, b.done); // white bands need no correction
   double more = (double)b.ink[0] / (double)a.ink[0];
   ASSERT_TRUE(more > 1.05 && more < 1.15);
   // Strong nozzles place less: every cyan nozzle at +64/1023.
@@ -192,7 +211,7 @@ TEST(two_sided_grey_is_composite) {
 TEST(envelope_black_levels) {
   brj_hbp_settings_t s = settings_for(false, "iso_c5_162x229mm", NULL);
   static const uint8_t grey[3] = {128, 128, 128};
-  size_t size = (size_t)s.width_px / 2 * (s.layout->height_px / 2);
+  size_t size = s.row_bytes * (s.layout->height_px / 2);
   uint8_t *env = calloc(1, size), *plain = calloc(1, size);
   run(&s, grey, 1000, 1400, 1000, 1400, NULL, false, env);
   brj_media_size_t sheet = *s.size;
@@ -205,12 +224,12 @@ TEST(envelope_black_levels) {
 }
 
 // Brother dithers a turned page left to right and mirrors the finished rows,
-// so the ink sits mirrored but the row's dots are those of the unturned page.
+// padding included: the ink sits mirrored, the row's dots are unturned ones.
 TEST(turned_page_mirrors_finished_rows) {
   brj_hbp_settings_t s = settings(true);
   static const uint8_t cyan[3] = {0, 255, 255};
-  size_t rb = s.width_px / 2;
-  unsigned rows = s.layout->height_px / 2, t = s.layout->top_px;
+  size_t rb = s.row_bytes;
+  unsigned rows = s.layout->height_px / 2, t = (unsigned)s.layout->top_px;
   uint8_t *a = calloc(rows, rb), *b = calloc(rows, rb);
   // Ink symmetric top to bottom: only the columns can tell the two apart.
   run(&s, cyan, t, t + s.layout->height_px, 300, 900, NULL, false, a);
@@ -226,6 +245,48 @@ TEST(turned_page_mirrors_finished_rows) {
   free(b);
 }
 
+// Two boxes, more or fewer white bands between them: the same dots.
+TEST(white_band_moves_no_state) {
+  brj_hbp_settings_t s = settings(true);
+  static const uint8_t cyan[3] = {0, 255, 255};
+  size_t rb = s.row_bytes, rows = s.layout->height_px / 2, band = s.band_lines;
+  uint8_t *dots[2];
+  for (unsigned i = 0; i < 2; i++) {
+    unsigned at = (unsigned)s.layout->top_px, low = at + (3 + 4 * i) * (unsigned)band;
+    const box_t box[2] = {{at + 100, at + 200, 300, 900}, {low + 100, low + 200, 300, 900}};
+    brj_plain_t *p = brj_plain_new(&s, NULL);
+    dots[i] = calloc(rows, rb);
+    out_t o = run_page(p, &s, cyan, box, 2, false, dots[i]);
+    ASSERT_EQ_INT(o.done, band); // two bands, two lines a row
+    brj_plain_free(p);
+  }
+  ASSERT_TRUE(memcmp(dots[0] + 3 * band / 2 * rb, dots[1] + 7 * band / 2 * rb,
+                     band / 2 * rb) == 0);
+  free(dots[0]);
+  free(dots[1]);
+}
+
+// A blank page between two others leaves no trace; a printed one does.
+TEST(blank_page_changes_nothing) {
+  brj_hbp_settings_t s = settings(true);
+  static const uint8_t cyan[3] = {0, 255, 255};
+  const box_t box = {1000, 1100, 300, 900};
+  size_t size = s.row_bytes * (s.layout->height_px / 2);
+  uint8_t *dots[3];
+  for (int i = 0; i < 3; i++) { // before it: nothing, a blank page, a full one
+    brj_plain_t *p = brj_plain_new(&s, NULL);
+    if (i)
+      run_page(p, &s, cyan, &box, i - 1, false, NULL);
+    dots[i] = calloc(1, size);
+    run_page(p, &s, cyan, &box, 1, false, dots[i]);
+    brj_plain_free(p);
+  }
+  ASSERT_TRUE(memcmp(dots[0], dots[1], size) == 0);
+  ASSERT_TRUE(memcmp(dots[0], dots[2], size) != 0);
+  for (int i = 0; i < 3; i++)
+    free(dots[i]);
+}
+
 TEST(draft_uses_less_ink) {
   brj_hbp_settings_t s = settings(true);
   static const uint8_t red[3] = {255, 0, 0};
@@ -238,11 +299,9 @@ TEST(draft_uses_less_ink) {
 
 TEST(bad_arguments) {
   brj_hbp_settings_t s = settings(true);
-  ASSERT_TRUE(brj_plain_new(&s, W, H, 450, 3, NULL, false) == NULL);
-  ASSERT_TRUE(brj_plain_new(&s, W, H, 600, 2, NULL, false) == NULL);
-  ASSERT_TRUE(brj_plain_new(&s, 0, H, 600, 3, NULL, false) == NULL);
-  s.mode = BRJ_HBP_HQ;
-  ASSERT_TRUE(brj_plain_new(&s, W, H, 600, 3, NULL, false) == NULL);
+  ASSERT_TRUE(brj_plain_new(NULL, NULL) == NULL);
+  s.mode = BRJ_MODE_FINE;
+  ASSERT_TRUE(brj_plain_new(&s, NULL) == NULL);
 }
 
 RUN_TESTS()

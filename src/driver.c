@@ -231,6 +231,9 @@ typedef struct {
   bool have_prev;
   unsigned prev_y;
   unsigned lines;             // lines written to the current page
+  // Native pictures: pages after the first repeat it. The HBP job makes the
+  // copies itself.
+  bool first_page_only, skip_page;
   // Set when a driver callback failed. PAPPL ignores rwriteline's result,
   // and its image filters call rendjob before marking the job aborted.
   bool failed;
@@ -447,11 +450,13 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
                 papplPrinterGetDeviceURI(printer));
     return false;
   }
-  // PAPPL renders each copy as pages for formats it rasterizes itself
-  // (JPEG, PNG), but streams PWG raster input once: there we (native) or
-  // the device (pass-through) must make the copies.
-  int copies = strcmp(papplJobGetFormat(job), "image/pwg-raster") == 0
-                 ? o->copies : 1;
+  // PAPPL streams PWG raster input once: we (native) or the device
+  // (pass-through) must make the copies. Pictures (JPEG, PNG) it renders
+  // again for every copy, as further pages; those are for pass-through only.
+  const char *format = papplJobGetFormat(job);
+  bool raster = strcmp(format, "image/pwg-raster") == 0;
+  bool picture = strcmp(format, "image/jpeg") == 0 ||
+                 strcmp(format, "image/png") == 0;
   brj_job_t *bj = calloc(1, sizeof(*bj));
   if (!bj)
     return false;
@@ -476,6 +481,14 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     papplLogJob(job, PAPPL_LOGLEVEL_INFO, "brother-rendering=auto: %s (%s).",
                 native ? "native" : "printer", reason);
   }
+  const brj_media_size_t *size =
+      rq.media ? brj_model_find_size(brj_model_j470dw(), rq.media) : NULL;
+  bool native_only = size && size->native_only;
+  if (native_only && !native) {
+    job_note(job, bj, "The printer's own rendering has no %s; printing natively.",
+             rq.media);
+    native = true;
+  }
   brj_hbp_settings_t s;
   if (native && !native_raster_ok(&o->header)) {
     job_note(job, bj,
@@ -495,6 +508,12 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
   if (!native)
     warn_passthru_ignored(job, bj, o, pattrs);
   ippDelete(pattrs);
+  if (!native && native_only) {
+    papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Only native printing has %s.",
+                rq.media);
+    job_free(bj);
+    return false;
+  }
 
   if (native) {
     if (s.warning[0])
@@ -513,7 +532,15 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
       .close_timeout_ms = brj_raw_close_timeout_ms,
       .canceled = job_canceled, .cancel_ctx = job,
     };
-    bj->hbp = brj_hbp_begin(&cfg, &s, copies);
+    // Whole documents one after the other unless the job asks for 1 1 2 2.
+    ipp_attribute_t *order =
+        papplJobGetAttribute(job, "multiple-document-handling");
+    const char *way = order ? ippGetString(order, 0, NULL) : NULL;
+    bool collate =
+        !way || strcmp(way, "separate-documents-uncollated-copies") != 0;
+    bj->hbp = brj_hbp_begin(&cfg, &s, raster || picture ? o->copies : 1,
+                            collate);
+    bj->first_page_only = picture;
     if (!bj->hbp) {
       papplLogJob(job, PAPPL_LOGLEVEL_ERROR,
                   "Unable to create HBP spool in '%s'.", cfg.spool_dir);
@@ -521,9 +548,10 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
       return false;
     }
     papplLogJob(job, PAPPL_LOGLEVEL_INFO, "Native HBP to %s:%d (%s, %ux%u).",
-                host, brj_raw_port, s.mode == BRJ_HBP_HQ ? "hq" : "plain",
+                host, brj_raw_port, s.use_k ? "plain" : "hq",
                 s.x_dpi, s.y_dpi);
-  } else if (!start_passthru(job, o, bj, host, port, resource, copies)) {
+  } else if (!start_passthru(job, o, bj, host, port, resource,
+                             raster ? o->copies : 1)) {
     job_free(bj);
     return false;
   }
@@ -538,6 +566,9 @@ static bool rstartpage(pappl_job_t *job, pappl_pr_options_t *o,
   if (!bj || bj->failed)
     return false;
   bj->lines = 0;
+  bj->skip_page = bj->first_page_only && page > 0;
+  if (bj->skip_page)
+    return true;
   // PAPPL counts pages from 0; libbrj from 1 (and tracks sides itself).
   if (bj->hbp)
     return brj_hbp_start_page(bj->hbp, &o->header, page + 1) ||
@@ -589,6 +620,8 @@ static bool rwriteline(pappl_job_t *job, pappl_pr_options_t *o,
   if (!bj || bj->failed)
     return false;
   bj->lines++;
+  if (bj->skip_page)
+    return true;
   bool ok;
   if (bj->hbp)
     ok = brj_hbp_write_line(bj->hbp, y, line);
@@ -620,7 +653,9 @@ static bool rendpage(pappl_job_t *job, pappl_pr_options_t *o,
                     "sent to the printer.",
                     page + 1, bj->lines, o->header.cupsHeight);
   bool ok;
-  if (bj->hbp)
+  if (bj->skip_page)
+    ok = true;
+  else if (bj->hbp)
     ok = brj_hbp_end_page(bj->hbp);
   else
     ok = (!bj->halve || !bj->have_prev || halve_flush(bj, NULL)) &&

@@ -9,8 +9,8 @@
 //
 // Geometry is worked out in page units of 1/1200 in across and 1/2400 in
 // down, which every input and device resolution divides:
-//   device pixel i -> page x = 2*left_px + i*(1200/x_dpi)
-//   device row j   -> page y = 4*top_px  + j*(2400/y_dpi)
+//   device pixel i -> page x = 2*left + i*(1200/x_dpi)
+//   device row j   -> page y = 4*top  + j*(2400/y_dpi)
 // and the input pixel under page (x, y) is (x*in_dpi/1200, y*in_dpi/2400).
 // When the input is finer than the device rows (600 in, plain 300 down) a
 // device row averages the n = in_dpi/y_dpi input lines it covers.
@@ -28,7 +28,8 @@ struct brj_color_s {
   unsigned n;        // input lines per device row (1 when replicating)
   unsigned j;        // next device row
   unsigned line;     // next input line
-  unsigned have;     // lines summed into acc for row j
+  bool pending;      // acc holds part of row j
+  int left, top;     // printable area's corner on the input, 1/600 in
   int32_t *xmap;     // device pixel -> input pixel, -1 = outside the input
   uint8_t *conv;     // np planes of in_w ink values for the current line
   uint16_t *acc;     // np planes of width_px sums (n > 1 only)
@@ -208,6 +209,8 @@ brj_color_t *brj_color_new(const brj_hbp_settings_t *s, unsigned in_width,
   c->ch = in_channels;
   c->np = s->color ? 4 : 1;
   c->dev_rows = (unsigned)((unsigned long)s->layout->height_px * s->y_dpi / 600);
+  brj_hbp_area_origin(s->layout, in_width * (600 / in_dpi), in_height * (600 / in_dpi),
+                      600, &c->left, &c->top);
   c->n = in_dpi > s->y_dpi ? in_dpi / s->y_dpi : 1;
 
   size_t w = s->width_px;
@@ -220,21 +223,20 @@ brj_color_t *brj_color_new(const brj_hbp_settings_t *s, unsigned in_width,
     brj_color_free(c);
     return NULL;
   }
-  unsigned long xstep = 1200 / s->x_dpi;
-  // Past the inked width (envelopes) the row stays blank, as Brother's does.
-  size_t ink_w = s->layout->ink_width_px
-                     ? (size_t)s->layout->ink_width_px * s->x_dpi / 600 : w;
+  long xstep = 1200 / s->x_dpi;
   for (size_t i = 0; i < w; i++) {
-    unsigned long src = (2ul * s->layout->left_px + i * xstep) * in_dpi / 1200;
-    c->xmap[i] = src < in_width && i < ink_w ? (int32_t)src : -1;
+    long at = 2l * c->left + (long)i * xstep;
+    long src = at * (long)in_dpi / 1200;
+    c->xmap[i] = at >= 0 && src < (long)in_width ? (int32_t)src : -1;
   }
   return c;
 }
 
-// First input line under device row j.
-static unsigned long row_line(const brj_color_t *c, unsigned j) {
-  unsigned long y = 4ul * c->s.layout->top_px + (unsigned long)j * (2400 / c->s.y_dpi);
-  return y * c->in_dpi / 2400;
+// First input line under device row j; negative above the page.
+static long row_line(const brj_color_t *c, unsigned j) {
+  long y = 4l * c->top + (long)j * (2400 / (long)c->s.y_dpi);
+  long d = 2400 / (long)c->in_dpi;
+  return y >= 0 ? y / d : -((-y + d - 1) / d);
 }
 
 // Converts one input line into c->conv, planar, ink 0..255.
@@ -264,13 +266,18 @@ static bool emit_average(brj_color_t *c, brj_color_emit_fn emit, void *ctx) {
   for (size_t i = 0; i < total; i++)
     c->out[i] = (uint8_t)((c->acc[i] + c->n / 2) / c->n);
   memset(c->acc, 0, total * sizeof *c->acc);
-  c->have = 0;
+  c->pending = false;
   return emit_out(c, emit, ctx);
 }
 
 bool brj_color_line(brj_color_t *c, const uint8_t *line, brj_color_emit_fn emit,
                     void *ctx) {
-  unsigned long L = c->line++;
+  long L = c->line++;
+  while (c->j < c->dev_rows && row_line(c, c->j) + (long)c->n <= 0) {
+    memset(c->out, 0, (size_t)c->np * c->s.width_px); // above the page
+    if (!emit_out(c, emit, ctx))
+      return false;
+  }
   if (c->j >= c->dev_rows || L < row_line(c, c->j))
     return true; // below the imageable area, or above its next row
   convert(c, line);
@@ -284,9 +291,8 @@ bool brj_color_line(brj_color_t *c, const uint8_t *line, brj_color_emit_fn emit,
         if (c->xmap[i] >= 0)
           dst[i] += src[c->xmap[i]];
     }
-    if (++c->have == c->n)
-      return emit_average(c, emit, ctx);
-    return true;
+    c->pending = L < row_line(c, c->j) + (long)c->n - 1;
+    return c->pending || emit_average(c, emit, ctx);
   }
 
   for (unsigned p = 0; p < c->np; p++) {
@@ -302,7 +308,5 @@ bool brj_color_line(brj_color_t *c, const uint8_t *line, brj_color_emit_fn emit,
 }
 
 bool brj_color_flush(brj_color_t *c, brj_color_emit_fn emit, void *ctx) {
-  if (c->n > 1 && c->have > 0 && c->j < c->dev_rows)
-    return emit_average(c, emit, ctx);
-  return true;
+  return !c->pending || c->j >= c->dev_rows || emit_average(c, emit, ctx);
 }

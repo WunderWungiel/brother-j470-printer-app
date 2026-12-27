@@ -61,8 +61,10 @@ reason. The two paths:
   `plain` turns plain-paper pages into dots with the tables and method of
   Brother's Windows driver, once a page is complete; HQ media, and plain paper with
   `brother-color-match=printer`, go through `color` (ink amounts) and
-  `halftone` (diffusion) line by line; then `hbp_writer` schedules passes and writes the
-  HBP stream into a spool file, sent to `<host>:9100` when the job ends.
+  `halftone` (diffusion) line by line; then `hbp_writer` writes headers and
+  bands, and `hbp_passes` spreads the rows over the head's passes. The pages
+  go into a spool file; when the job ends `hbp_job` sends them to
+  `<host>:9100`, with copies and page ends as Windows orders them.
 
 **Vendor options and CUPS.** CUPS's `ipp` backend forwards standard job
 attributes only, so `brother-rendering` and `brother-ink-save` never arrive

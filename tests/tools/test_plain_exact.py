@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Plain paper dot for dot against Brother's filter captures.
+"""The plain paper kernel dot for dot against Brother's Linux filter captures.
 
-Renders each test page with Ghostscript, encodes it with `$BRJ hbp` and
-compares every dot with the capture. Skips without fixtures/private/hbp, gs or
-$BRJ, like test_hbp_encoder.py.
+Renders each test page with Ghostscript as the filter's own script does, runs
+the kernel on it with $PLAINDOTS and compares every dot with the capture. The
+filter's page area and bands are not the Windows driver's, which the program
+follows (test_windows_exact.py): $PLAINDOTS sets them up for this test alone.
+Skips without fixtures/private/hbp, gs or $PLAINDOTS.
 
 Pages of text are left out: Ghostscript versions draw glyph edges differently,
 so our input already differs from what Brother's filter was given.
@@ -13,7 +15,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -22,22 +23,21 @@ import hbpdump  # noqa: E402
 
 CAPS = os.path.join(ROOT, "fixtures", "private", "hbp")
 GS = shutil.which("gs")
-BRJ = os.environ.get("BRJ")
+PLAINDOTS = os.environ.get("PLAINDOTS")
 
-# capture -> (page, extra options)
+# capture -> (page, colour or mono)
 CASES = {
-    "base": ("cmyk-patches", []),
-    "k100": ("k100", []),
-    "grey-ramp": ("grey-ramp", []),
-    "rgb-ramp": ("rgb-ramp", []),
-    "photo-like": ("photo-like", []),
-    "mono": ("cmyk-patches", ["print-color-mode=monochrome"]),
-    "k100-mono": ("k100", ["print-color-mode=monochrome"]),
+    "base": ("cmyk-patches", "color"),
+    "k100": ("k100", "color"),
+    "grey-ramp": ("grey-ramp", "color"),
+    "rgb-ramp": ("rgb-ramp", "color"),
+    "photo-like": ("photo-like", "color"),
+    "mono": ("cmyk-patches", "mono"),
+    "k100-mono": ("k100", "mono"),
 }
 
-W, H = 4808, 6868            # A4's imageable area at 600 dpi (libbrj/model.c)
-LEFT, TOP = 75, 74
-PAGE_W, PAGE_H = 4960, 7016
+W, H = 4808, 6868            # the filter's A4 area at 600 dpi
+FIRST = 16720 // hbpdump.ROW_PITCH_UNITS   # its first row, from the page top
 
 
 def run(cmd, **kw):
@@ -53,33 +53,24 @@ def render(page):
                "-sDEVICE=ppmraw", "-sstdout=%stderr", "-sOutputFile=-", "-"], input=setup + ps)
     rgb = bytearray(ppm[-W * H * 3:])
     # Brother's Linux filter takes the page's full width as its right ink edge;
-    # the Windows driver, which we follow, trims it. One 254-grey pixel prints
+    # the Windows driver, which the kernel follows, trims it. One 254-grey pixel prints
     # nothing but moves our edge to where the filter has it.
     if rgb[3 * W - 3:3 * W] == b"\xff\xff\xff":
         rgb[3 * W - 3:3 * W] = b"\xfe\xfe\xfe"
     return bytes(rgb)
 
 
-def pwg(rgb):
-    """rgb inside a white A4 page, as an uncompressed-style PWG raster."""
-    head = run([GS, "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pwgraster", "-r600",
-                f"-g{PAGE_W}x{PAGE_H}", "-dcupsColorSpace=19", "-dcupsBitsPerColor=8",
-                "-sOutputFile=-", "-c", "showpage"])[:4 + 1796]
-
-    def line(px):
-        out = [b"\0"]   # not repeated
-        for i in range(0, len(px), 384):
-            run_ = px[i:i + 384]
-            out += [bytes([257 - len(run_) // 3]), run_]
-        return b"".join(out)
-
-    white = b"\xff" * (3 * PAGE_W)
-    pad_l, pad_r = white[:3 * LEFT], white[:3 * (PAGE_W - LEFT - W)]
-    blank, out = line(white), [head]
-    for y in range(PAGE_H):
-        k = (y - TOP) * W * 3
-        out.append(line(pad_l + rgb[k:k + 3 * W] + pad_r) if TOP <= y < TOP + H else blank)
-    return b"".join(out)
+def ours(rgb, mode):
+    """Like dots(), of the kernel's own output."""
+    raw, rb = run([PLAINDOTS, mode, str(W), str(H)], input=rgb), W // 2
+    if len(raw) != H // 2 * 4 * rb:
+        raise RuntimeError(f"plaindots wrote {len(raw)} bytes")
+    out = {}
+    for i in range(H // 2 * 4):
+        row = raw[i * rb:(i + 1) * rb].rstrip(b"\0")
+        if row:
+            out[FIRST + i // 4, 0 if mode == "mono" else i % 4] = row
+    return out
 
 
 def dots(path):
@@ -100,13 +91,8 @@ def dots(path):
 
 def compare(case):
     """(dots placed by Brother, dots that differ)"""
-    page, opts = CASES[case]
-    with tempfile.TemporaryDirectory(prefix="brj-exact-") as tmp:
-        src, ours = os.path.join(tmp, "p.pwg"), os.path.join(tmp, "o.hbp")
-        with open(src, "wb") as f:
-            f.write(pwg(render(page)))
-        run([BRJ, "hbp", src, ours] + [a for o in opts for a in ("-o", o)])
-        a, b = dots(ours), dots(os.path.join(CAPS, case + ".hbp"))
+    page, mode = CASES[case]
+    a, b = ours(render(page), mode), dots(os.path.join(CAPS, case + ".hbp"))
     total = differ = 0
     for key in a.keys() | b.keys():
         x, y = a.get(key, b""), b.get(key, b"")
@@ -119,7 +105,7 @@ def compare(case):
 
 
 @unittest.skipUnless(os.path.isdir(CAPS), "fixtures/private/hbp absent")
-@unittest.skipUnless(BRJ, "BRJ unset (run through meson test)")
+@unittest.skipUnless(PLAINDOTS, "PLAINDOTS unset (run through meson test)")
 @unittest.skipUnless(GS, "gs (Ghostscript) not installed")
 class TestPlainExact(unittest.TestCase):
     def test_every_dot(self):

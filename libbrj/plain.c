@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Tests: tests/test_plain.c, and dot for dot against Brother's captures in
-// tests/tools/test_plain_exact.py. docs/protocol/hbp.md §7.7 tells how it was
-// compared with the Windows driver's own code.
+// Tests: tests/test_plain.c, and byte for byte against captures of the
+// Windows driver in tests/tools/test_windows_exact.py.
 //
 // Integer widths, truncations and evaluation order follow Brother's code:
 // changing any of them changes dots.
@@ -159,39 +158,19 @@ void brj_plain_rgb_to_cmyk(uint8_t r, uint8_t g, uint8_t b, int16_t out[4]) {
 
 // ---- page -----------------------------------------------------------------
 
-typedef struct {
-  unsigned x0, n; // first stored input pixel, count
-  uint8_t *px;
-} span_t;
-
 struct brj_plain_s {
   brj_hbp_settings_t s;
   const variant_t *va;
-  unsigned in_w, in_h, in_dpi, ch, line;
-  bool rotate, has_head;
-  unsigned w, h, ink_w; // imageable area at 600 x 600 dpi
-  span_t *rows;         // in_h
+  bool has_head;
   int16_t levels[BRJ_NOZZLES][4][4];
-  int droplet[4];       // K, C, M, Y, thousandths
+  int droplet[4];            // K, C, M, Y, thousandths
+  unsigned noise_row, drift; // carried from page to page
 };
 
-void brj_plain_free(brj_plain_t *p) {
-  if (!p)
-    return;
-  if (p->rows)
-    for (unsigned i = 0; i < p->in_h; i++)
-      free(p->rows[i].px);
-  free(p->rows);
-  free(p);
-}
+void brj_plain_free(brj_plain_t *p) { free(p); }
 
-brj_plain_t *brj_plain_new(const brj_hbp_settings_t *s, unsigned in_width,
-                           unsigned in_height, unsigned in_dpi,
-                           unsigned in_channels, const brj_head_t *head,
-                           bool rotate) {
-  if (!s || !s->layout || s->mode != BRJ_HBP_PLAIN || !in_width || !in_height ||
-      (in_dpi != 300 && in_dpi != 600) ||
-      (in_channels != 1 && in_channels != 3))
+brj_plain_t *brj_plain_new(const brj_hbp_settings_t *s, const brj_head_t *head) {
+  if (!s || !s->layout || s->mode != BRJ_MODE_NORMAL || !s->band_lines)
     return NULL;
   pthread_once(&tables_once, build_tables);
   brj_plain_t *p = calloc(1, sizeof *p);
@@ -199,18 +178,6 @@ brj_plain_t *brj_plain_new(const brj_hbp_settings_t *s, unsigned in_width,
     return NULL;
   p->s = *s;
   p->va = variant_for(s);
-  p->in_w = in_width, p->in_h = in_height, p->in_dpi = in_dpi;
-  p->ch = in_channels;
-  p->rotate = rotate;
-  p->w = s->layout->width_px;
-  p->h = s->layout->height_px & ~1u;
-  // Past the inked width (envelopes) the page stays blank.
-  p->ink_w = s->layout->ink_width_px ? s->layout->ink_width_px : p->w;
-  p->rows = calloc(in_height, sizeof *p->rows);
-  if (!p->rows) {
-    brj_plain_free(p);
-    return NULL;
-  }
   if (head) {
     p->has_head = true;
     brj_head_plain_levels(head, p->va->levels, p->levels);
@@ -226,71 +193,23 @@ brj_plain_t *brj_plain_new(const brj_hbp_settings_t *s, unsigned in_width,
   return p;
 }
 
-bool brj_plain_line(brj_plain_t *p, const uint8_t *line) {
-  if (p->line >= p->in_h)
-    return true;
-  span_t *s = &p->rows[p->line++];
-  size_t a = 0, b = (size_t)p->in_w * p->ch;
-  while (a < b && line[a] == 0xFF)
-    a++;
-  while (b > a && line[b - 1] == 0xFF)
-    b--;
-  if (a == b)
-    return true;
-  s->x0 = (unsigned)(a / p->ch);
-  s->n = (unsigned)((b + p->ch - 1) / p->ch) - s->x0;
-  s->px = malloc((size_t)s->n * p->ch);
-  if (!s->px)
-    return false;
-  memcpy(s->px, line + (size_t)s->x0 * p->ch, (size_t)s->n * p->ch);
-  return true;
-}
-
-// The input pixel under imageable pixel (x, y), or NULL for white. A turned
-// page is read from its last line up, but still left to right: like Brother,
-// finish() mirrors the finished rows.
-static const span_t *span_at(const brj_plain_t *p, unsigned y) {
-  if (p->rotate)
-    y = p->h - 1 - y;
-  unsigned long l =
-      (unsigned long)(p->s.layout->top_px + y) * p->in_dpi / 600;
-  return l < p->in_h && p->rows[l].px ? &p->rows[l] : NULL;
-}
-
-static const uint8_t *pixel(const brj_plain_t *p, const span_t *s, unsigned x) {
-  if (!s || x >= p->ink_w)
-    return NULL;
-  unsigned i = (p->s.layout->left_px + x) * p->in_dpi / 600;
-  return i >= s->x0 && i - s->x0 < s->n ? s->px + (size_t)(i - s->x0) * p->ch
-                                        : NULL;
-}
-
-static bool is_white(const brj_plain_t *p, const uint8_t *px) {
-  return !px || (p->ch == 1 ? px[0] == 255 : (px[0] & px[1] & px[2]) == 255);
-}
-
-// Ink of the imageable pixels [l, r) of line y, 4 values each: C, M, Y, K.
-static void ink_line(const brj_plain_t *p, unsigned y, unsigned l, unsigned r,
-                     int16_t *out) {
-  static const uint8_t blank[3] = {255, 255, 255};
-  const span_t *s = span_at(p, y);
+// Ink of pixels [l, r) of line y, 4 values each: C, M, Y, K. rgb is scratch.
+static void ink_line(const brj_plain_t *p, const brj_page_t *page, unsigned y,
+                     unsigned l, unsigned r, uint8_t *rgb, int16_t *out) {
   uint32_t last = UINT32_MAX;
   int16_t ink[4] = {0};
-  for (unsigned x = l; x < r; x++) {
-    const uint8_t *px = pixel(p, s, x);
-    if (!px)
-      px = blank;
-    int cr = px[0], cg = p->ch == 3 ? px[1] : cr, cb = p->ch == 3 ? px[2] : cr;
-    uint32_t key = (uint32_t)(cr << 16 | cg << 8 | cb);
+  brj_page_rgb(page, y, l, r, rgb);
+  for (unsigned x = l; x < r; x++, rgb += 3) {
+    uint32_t key = (uint32_t)(rgb[0] << 16 | rgb[1] << 8 | rgb[2]);
     if (key != last) {
       last = key;
-      int lum = luminance(cr, cg, cb);
+      int lum = luminance(rgb[0], rgb[1], rgb[2]);
       if (!p->s.color)
         ink[3] = curve_mono[255 - lum];
       else if (p->s.grey)
         rgb_to_cmyk(p->va, lum, lum, lum, ink);
       else
-        rgb_to_cmyk(p->va, white(cr), white(cg), white(cb), ink);
+        rgb_to_cmyk(p->va, white(rgb[0]), white(rgb[1]), white(rgb[2]), ink);
     }
     memcpy(out + 4 * (size_t)x, ink, sizeof ink);
   }
@@ -313,7 +232,8 @@ static int noise(int c, unsigned y, unsigned x) {
 
 typedef struct {
   int16_t *err[4]; // 3 interleaved error rows per plane, K, C, M, Y
-  unsigned phase, row, drift;
+  unsigned phase, noise_row, drift;
+  bool back;       // from right to left
 } diffusion_t;
 
 // One device row of plane c over [l, r). Returns true if any dot was placed.
@@ -323,7 +243,7 @@ static bool diffuse(diffusion_t *d, const variant_t *va, int c, const int16_t *i
   static const int above1[3] = {1, -2, 1}, above2[3] = {2, -1, -1};
   static const int start[3] = {6, 8, 7};
   const int pb = above1[d->phase], pa = above2[d->phase];
-  const bool back = d->row & 1;
+  const bool back = d->back;
   const int dir = back ? -1 : 1, s3 = 3 * dir;
   const int16_t *lv = va->levels[c];
   const int th[4] = {0, lv[0], lv[1], lv[2]};
@@ -338,8 +258,8 @@ static bool diffuse(diffusion_t *d, const variant_t *va, int c, const int16_t *i
     if (t < floor_for(val))
       t = (int16_t)(brj_plain_noise[d->drift] / 8 + floor_for(val));
 
-    int nz = noise(c, d->row, 255 - x);
-    if (noise(c, d->row, x) < 0x50)
+    int nz = noise(c, d->noise_row, 255 - x);
+    if (noise(c, d->noise_row, x) < 0x50)
       nz = (nz >> 5) + 2;
     else {
       nz = (nz >> va->noise_shift) + 0x82;
@@ -377,87 +297,107 @@ static void mirror(uint8_t *row, size_t n) {
   }
 }
 
-// Extent of the page's ink across, [*l, *r).
-static bool ink_extent(const brj_plain_t *p, unsigned *l, unsigned *r) {
-  *l = p->w, *r = 0;
-  for (unsigned y = 0; y < p->h; y++) {
-    const span_t *s = span_at(p, y);
-    if (!s)
-      continue;
-    for (unsigned x = 0; x < *l; x++)
-      if (!is_white(p, pixel(p, s, x)))
-        *l = x;
-    for (unsigned x = p->w; x > *r; x--)
-      if (!is_white(p, pixel(p, s, x - 1)))
-        *r = x;
+typedef struct {
+  const brj_page_t *page;
+  bool turned;
+  const brj_kernel_out_t *out;
+  diffusion_t d;
+  uint8_t *rgb, *dots;
+  // 4 per pixel: the page line above, the upper line, the row's ink, and that
+  // corrected for the head's droplets.
+  int16_t *prev, *even, *ink, *put;
+} work_t;
+
+// One data row from two page lines.
+static bool plain_row(brj_plain_t *p, work_t *w, unsigned y, unsigned l,
+                      unsigned r) {
+  const size_t rb = p->s.row_bytes;
+  if (!w->d.back) // Brother also adds a table entry here, but it is never filled
+    p->drift = (p->drift + 0xFF) & 1023;
+  w->d.drift = p->drift;
+  w->d.noise_row = p->noise_row;
+  // Each data row mixes its two page lines with the line above them.
+  ink_line(p, w->page, y, l, r, w->rgb, w->even);
+  memcpy(w->ink + 4 * l, w->prev + 4 * l, 4 * (size_t)(r - l) * sizeof *w->ink);
+  ink_line(p, w->page, w->turned ? y - 1 : y + 1, l, r, w->rgb, w->prev);
+  const float scale = p->s.ink_scale;
+  for (size_t i = 4 * (size_t)l; i < 4 * (size_t)r; i++) {
+    int v = (w->ink[i] + 2 * w->even[i] + w->prev[i]) / 4;
+    if (scale < 1.0f) // draft and ink-save: ours, not Brother's
+      v = (int)((float)v * scale);
+    w->ink[i] = (int16_t)v;
+    if (p->has_head) {
+      v = v * p->droplet[(i + 1) & 3] / 1000;
+      v = v > INK_MAX ? INK_MAX : v;
+    }
+    w->put[i] = (int16_t)v;
   }
-  return *r > *l;
+
+  const int16_t(*sub)[4] = p->va->levels;
+  if (p->has_head && w->out->nozzle)
+    sub = (const int16_t(*)[4])p->levels[w->out->nozzle(w->out->ctx) % BRJ_NOZZLES];
+  memset(w->dots, 0, 4 * rb);
+  const uint8_t *planes[4] = {0};
+  for (int c = p->s.color ? 3 : 0; c >= 0; c--) { // table order K, C, M, Y
+    int plane = (c + 3) & 3;                       // stream order C, M, Y, K
+    uint8_t *o = w->dots + (size_t)plane * rb;
+    if (!diffuse(&w->d, p->va, c, w->put, plane, sub[c], l, r, o))
+      continue;
+    if (w->turned)
+      mirror(o, rb);
+    planes[p->s.color ? plane : 0] = o;
+  }
+  const brj_ink_row_t ink = {w->ink, l, r, w->d.back};
+  w->d.phase = (w->d.phase + 1) % 3;
+  w->d.back = !w->d.back;
+  p->noise_row++;
+  return w->out->row(w->out->ctx, planes, &ink);
 }
 
-bool brj_plain_finish(brj_plain_t *p, brj_plain_emit_fn emit,
-                      brj_plain_nozzle_fn nozzle, void *ctx) {
+static bool plain_bands(brj_plain_t *p, work_t *w) {
+  const unsigned lines = p->s.src_height & ~1u, band = p->s.band_lines;
+  const unsigned count = (lines + band - 1) / band;
   const uint8_t *none[4] = {0};
-  unsigned l, r, dev_rows = p->h / 2;
-  if (!ink_extent(p, &l, &r)) {
-    for (unsigned i = 0; i < dev_rows; i++)
-      if (!emit(ctx, none))
+  for (unsigned n = 0; n < count; n++) {
+    // A turned page is cut into the same bands and printed from its last.
+    unsigned b = w->turned ? count - 1 - n : n, top = b * band;
+    unsigned end = b == count - 1 ? lines : top + band, l, r;
+    if (!brj_page_extent(w->page, top, end, &l, &r)) {
+      for (unsigned i = 0; i < (end - top) / 2; i++)
+        if (!w->out->row(w->out->ctx, none, NULL))
+          return false;
+      continue;
+    }
+    for (unsigned i = 0; i < (end - top) / 2; i++) {
+      if (!plain_row(p, w, w->turned ? end - 1 - 2 * i : top + 2 * i, l, r))
         return false;
-    return true;
-  }
-
-  const size_t w = p->w, rb = w / 2, elen = 3 * w + SEED_PAD;
-  int16_t *mem = calloc(12 * w + 4 * elen, sizeof *mem);
-  uint8_t *out = malloc(4 * rb);
-  if (!mem || !out) {
-    free(mem);
-    free(out);
-    return false;
-  }
-  bool ok = true;
-  int16_t *prev = mem, *even = mem + 4 * w, *ink = mem + 8 * w;
-  diffusion_t d = {0};
-  for (int c = 0; c < 4; c++)
-    d.err[c] = mem + 12 * w + (size_t)c * elen;
-  for (size_t i = 0; i < 3 * w + 12; i++)
-    d.err[1][i] = brj_plain_seed[i & 255];
-  const float scale = p->s.ink_scale;
-  for (unsigned y = 0; ok && y < dev_rows; y++) {
-    if (!(y & 1)) // Brother also adds a table entry here, but it is never filled
-      d.drift = (d.drift + 0xFF) & 1023;
-    // Each device row mixes its two page lines with the line above them.
-    ink_line(p, 2 * y, l, r, even);
-    memcpy(ink + 4 * l, prev + 4 * l, 4 * (size_t)(r - l) * sizeof *ink);
-    ink_line(p, 2 * y + 1, l, r, prev);
-    for (size_t i = 4 * (size_t)l; i < 4 * (size_t)r; i++) {
-      int v = (ink[i] + 2 * even[i] + prev[i]) / 4;
-      if (p->has_head) {
-        v = v * p->droplet[(i + 1) & 3] / 1000;
-        v = v > INK_MAX ? INK_MAX : v;
+      if (!i) { // of the line above, only this band's stretch is ever kept
+        memset(w->prev, 0, 4 * (size_t)l * sizeof *w->prev);
+        memset(w->prev + 4 * (size_t)r, 0,
+               4 * (size_t)(p->s.src_width - r) * sizeof *w->prev);
       }
-      if (scale < 1.0f) // draft and ink-save: ours, not Brother's
-        v = (int)((float)v * scale);
-      ink[i] = (int16_t)v;
     }
+  }
+  return true;
+}
 
-    const int16_t(*sub)[4] = p->va->levels;
-    if (p->has_head && nozzle)
-      sub = (const int16_t(*)[4])p->levels[nozzle(ctx) % BRJ_NOZZLES];
-    memset(out, 0, 4 * rb);
-    const uint8_t *planes[4] = {0};
-    for (int c = p->s.color ? 3 : 0; c >= 0; c--) { // table order K, C, M, Y
-      int plane = (c + 3) & 3;                       // stream order C, M, Y, K
-      uint8_t *o = out + (size_t)plane * rb;
-      if (!diffuse(&d, p->va, c, ink, plane, sub[c], l, r, o))
-        continue;
-      if (p->rotate)
-        mirror(o, rb);
-      planes[p->s.color ? plane : 0] = o;
-    }
-    d.phase = (d.phase + 1) % 3;
-    d.row++;
-    ok = emit(ctx, planes);
+bool brj_plain_page(brj_plain_t *p, const brj_page_t *page, bool turned,
+                    const brj_kernel_out_t *out) {
+  const size_t n = p->s.src_width, elen = 3 * n + SEED_PAD;
+  int16_t *mem = calloc(16 * n + 4 * elen, sizeof *mem);
+  uint8_t *bytes = malloc(3 * n + 4 * p->s.row_bytes);
+  work_t w = {.page = page, .turned = turned, .out = out};
+  bool ok = mem && bytes;
+  if (ok) {
+    w.rgb = bytes, w.dots = bytes + 3 * n;
+    w.prev = mem, w.even = mem + 4 * n, w.ink = mem + 8 * n, w.put = mem + 12 * n;
+    for (int c = 0; c < 4; c++)
+      w.d.err[c] = mem + 16 * n + (size_t)c * elen;
+    for (size_t i = 0; i < 3 * n + 12; i++)
+      w.d.err[1][i] = brj_plain_seed[i & 255];
+    ok = plain_bands(p, &w);
   }
   free(mem);
-  free(out);
+  free(bytes);
   return ok;
 }
