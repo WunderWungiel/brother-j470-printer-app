@@ -29,7 +29,8 @@ static int usage(void) {
         "       brj head <out.pjl> [--host H] [--port 9100]\n"
         "       brj scan [--host H] [--port N] [--source auto|flatbed|adf]\n"
         "                [--mode color|gray|lineart] [--resolution DPI]\n"
-        "                [--area X,Y,W,H] [--brightness N] [--contrast N] -o OUT\n"
+        "                [--area X,Y,W,H] [--brightness N] [--contrast N]\n"
+        "                [--profile compat|windows-wia|windows-twain] -o OUT\n"
         "--host defaults to $BRJ_DEVICE_HOST\n"
         "\n"
         "hbp keys: media, media-type, sides, print-color-mode (color|monochrome),\n"
@@ -544,6 +545,7 @@ static int cmd_scan(int argc, char **argv) {
   brj_scan_request_default(&rq);
   brj_scan_opts_t o;
   brj_scan_opts_default(&o);
+  brj_scan_profile_t profile = BRJ_SCAN_PROFILE_COMPAT;
   for (int i = 0; i < argc; i++) {
     const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
     if (!v)
@@ -583,6 +585,9 @@ static int cmd_scan(int argc, char **argv) {
     } else if (strcmp(a, "--contrast") == 0) {
       if (!parse_int(v, -1000, 1000, &rq.contrast))
         return usage();
+    } else if (strcmp(a, "--profile") == 0) {
+      if (!brj_scan_profile_from_name(v, &profile))
+        return usage();
     } else if (strcmp(a, "--area") == 0) {
       if (!parse_area(v, &rq.area))
         return usage();
@@ -601,7 +606,8 @@ static int cmd_scan(int argc, char **argv) {
     return 2;
   }
   char err[256];
-  if (!brj_scan_request_check(brj_model_j470dw(), &rq, err, sizeof err)) {
+  const brj_model_t *model = brj_model_j470dw_scan(profile);
+  if (!brj_scan_request_check(model, &rq, err, sizeof err)) {
     fprintf(stderr, "brj: %s\n", err);
     return 2;
   }
@@ -614,8 +620,7 @@ static int cmd_scan(int argc, char **argv) {
   sigaction(SIGINT, &sa, NULL);
   o.canceled = scan_canceled;
 
-  brj_scan_result_t r = brj_scan_run(brj_model_j470dw(), host, &o, &rq, scan_on_page, &sink, err,
-                                     sizeof err);
+  brj_scan_result_t r = brj_scan_run(model, host, &o, &rq, scan_on_page, &sink, err, sizeof err);
   if (r == BRJ_SCAN_OK)
     return 0;
   if (!(r == BRJ_SCAN_ERR_SINK && sink.failed))

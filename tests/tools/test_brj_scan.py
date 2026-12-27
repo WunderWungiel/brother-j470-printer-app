@@ -177,6 +177,26 @@ class TestSynthetic(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(sorted(os.listdir(sub)), ["p1.pgm", "p2.pgm", "p3.pgm"])
 
+    def test_windows_profile(self):
+        f = self.fake("--rows", "20")
+        r = brj_scan(f.port, "--profile", "windows-wia", "--source", "flatbed", "--mode", "gray",
+                     "--resolution", "100", "--brightness", "30", "-o", self.path("w.png"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(png_ihdr(self.path("w.png")), (850, 1169, 8, 0))
+        rows = png_gray8_rows(self.path("w.png"))
+        self.assertEqual(set(rows[2]), {255})      # margin
+        self.assertEqual(rows[3][2:4], b"\xff\x00")
+        # Column 796 of the 848 sent is 239 on the wire, less 2 per step of brightness.
+        self.assertEqual(max(rows[3][3:800]), 239 - 40)
+
+    def test_profile_errors(self):
+        r = brj_scan(1, "--profile", "windows", "-o", self.path("w.png"))
+        self.assertEqual(r.returncode, 2)
+        r = brj_scan(1, "--profile", "windows-twain", "--area", "10,0,50,50",
+                     "-o", self.path("w.png"))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("offset", r.stderr)
+
     def test_busy_message(self):
         f = self.fake("--busy")
         r = brj_scan(f.port, "--mode", "gray", "-o", self.path("out.png"))

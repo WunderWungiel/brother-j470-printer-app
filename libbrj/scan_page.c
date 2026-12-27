@@ -23,6 +23,11 @@ struct brj_scan_page_priv_s {
   row_ref_t *rows;
   size_t nrows, rows_cap;
   unsigned last_rows_done;
+  brj_scan_layout_t layout;
+  unsigned src_width;   // columns the device sends
+  size_t src_row_bytes; // one decoded row from the device
+  bool toned;
+  uint8_t tone[256];
 };
 
 size_t brj_packbits_decode(const uint8_t *src, size_t n, uint8_t *dst, size_t cap) {
@@ -51,9 +56,29 @@ size_t brj_packbits_decode(const uint8_t *src, size_t n, uint8_t *dst, size_t ca
   return o;
 }
 
+static size_t row_size(brj_scan_mode_t m, unsigned width) {
+  switch (m) {
+  case BRJ_SCAN_COLOR: return 3 * (size_t)width;
+  case BRJ_SCAN_GRAY: return width;
+  default: return ((size_t)width + 7) / 8;
+  }
+}
+
 brj_scan_page_t *brj_scan_page_new(unsigned number, brj_scan_mode_t m, int dpi,
                                    const brj_scan_px_area_t *a, bool from_adf) {
-  if (a->x2 <= a->x1 || a->y2 <= a->y1 || a->x1 < 0 || a->y1 < 0)
+  int w = a->x2 - a->x1;
+  brj_scan_layout_t l = {.a = *a, .width = w, .height = a->y2 - a->y1, .used = w,
+                         .crop = from_adf};
+  return brj_scan_page_new_layout(number, m, dpi, &l, NULL, from_adf);
+}
+
+brj_scan_page_t *brj_scan_page_new_layout(unsigned number, brj_scan_mode_t m, int dpi,
+                                          const brj_scan_layout_t *l, const uint8_t *tone,
+                                          bool from_adf) {
+  const brj_scan_px_area_t *a = &l->a;
+  if (a->x2 <= a->x1 || a->y2 <= a->y1 || a->x1 < 0 || a->y1 < 0 || l->width < 1 ||
+      l->height < 1 || l->left < 0 || l->top < 0 || l->used < 1 || l->used > a->x2 - a->x1 ||
+      l->used > l->width - l->left || (m == BRJ_SCAN_LINEART && l->left % 8))
     return NULL;
   brj_scan_page_t *pg = calloc(1, sizeof *pg);
   if (!pg)
@@ -67,12 +92,15 @@ brj_scan_page_t *brj_scan_page_new(unsigned number, brj_scan_mode_t m, int dpi,
   pg->mode = m;
   pg->dpi = dpi;
   pg->from_adf = from_adf;
-  pg->width = (unsigned)(a->x2 - a->x1);
+  pg->width = (unsigned)l->width;
   pg->req_height = (unsigned)(a->y2 - a->y1);
-  switch (m) {
-  case BRJ_SCAN_COLOR: pg->row_bytes = 3 * (size_t)pg->width; break;
-  case BRJ_SCAN_GRAY: pg->row_bytes = pg->width; break;
-  case BRJ_SCAN_LINEART: pg->row_bytes = (pg->width + 7) / 8; break;
+  pg->row_bytes = row_size(m, pg->width);
+  pg->priv->layout = *l;
+  pg->priv->src_width = (unsigned)(a->x2 - a->x1);
+  pg->priv->src_row_bytes = row_size(m, pg->priv->src_width);
+  if (tone) {
+    pg->priv->toned = true;
+    memcpy(pg->priv->tone, tone, sizeof pg->priv->tone);
   }
   return pg;
 }
@@ -102,7 +130,7 @@ bool brj_scan_page_add(brj_scan_page_t *pg, const brj_scan_chunk_t *c) {
     return false;
   if (pg->mode == BRJ_SCAN_COLOR) {
     // Bound the store: a JPEG never outgrows the raw page, plus slack.
-    size_t max = pg->row_bytes * pg->req_height + JPEG_SLACK;
+    size_t max = p->src_row_bytes * pg->req_height + JPEG_SLACK;
     if (c->kind != BRJ_CHUNK_JPEG || c->len > max - p->len || !append(p, c->payload, c->len))
       return false;
     p->last_rows_done = c->rows_done;
@@ -188,14 +216,14 @@ static bool jpeg_validate(const brj_scan_page_t *pg, unsigned rows, bool *intact
   jpeg_mem_src(&di, pg->jpeg, (unsigned long)pg->jpeg_len);
   jpeg_read_header(&di, TRUE);
   // scan.md §4.1: SOF dimensions equal the requested A extent.
-  if (di.image_width != pg->width || di.image_height != pg->req_height ||
+  if (di.image_width != pg->priv->src_width || di.image_height != pg->req_height ||
       rows > di.image_height)
     goto done;
   di.out_color_space = JCS_RGB;
   jpeg_start_decompress(&di);
   // Scan has no out-of-memory error code, so a failed row allocation is
   // reported as an invalid page: rare, and never delivered half-valid.
-  row = malloc(pg->row_bytes ? pg->row_bytes : 1);
+  row = malloc(pg->priv->src_row_bytes);
   if (!row)
     goto done;
   for (unsigned y = 0; y < rows; y++) {
@@ -227,7 +255,7 @@ static bool rows_have_data(const brj_scan_page_t *pg) {
     return false;
   // Scan has no out-of-memory error code, so a failed row allocation is
   // reported as an invalid page: rare, and never delivered half-valid.
-  uint8_t *row = malloc(pg->row_bytes ? pg->row_bytes : 1);
+  uint8_t *row = malloc(p->src_row_bytes);
   if (!row)
     return false;
   bool ok = true;
@@ -235,9 +263,9 @@ static bool rows_have_data(const brj_scan_page_t *pg) {
     const row_ref_t *r = &p->rows[i];
     size_t got;
     if (r->packed)
-      got = brj_packbits_decode(p->data + r->off, r->len, row, pg->row_bytes);
+      got = brj_packbits_decode(p->data + r->off, r->len, row, p->src_row_bytes);
     else
-      got = r->len < pg->row_bytes ? r->len : pg->row_bytes;
+      got = r->len < p->src_row_bytes ? r->len : p->src_row_bytes;
     if (got == 0)
       ok = false;
   }
@@ -249,7 +277,7 @@ bool brj_scan_page_finish(brj_scan_page_t *pg) {
   brj_scan_page_priv_t *p = pg->priv;
   size_t sent = pg->mode == BRJ_SCAN_COLOR ? p->last_rows_done : p->nrows;
   pg->rows_sent = sent < pg->req_height ? (unsigned)sent : pg->req_height;
-  pg->height = pg->from_adf ? pg->rows_sent : pg->req_height;
+  pg->height = p->layout.crop ? pg->rows_sent : (unsigned)p->layout.height;
   pg->jpeg_intact = false;
   if (pg->mode != BRJ_SCAN_COLOR)
     return rows_have_data(pg);
@@ -258,7 +286,11 @@ bool brj_scan_page_finish(brj_scan_page_t *pg) {
   // The device's row counter can round up one MCU past a sub-area's height
   // (fb-colour-100/200/400-sub all report +1). The page is still the
   // requested size, so cap as before rather than reject that report.
-  return jpeg_validate(pg, pg->rows_sent, &pg->jpeg_intact);
+  bool ok = jpeg_validate(pg, pg->rows_sent, &pg->jpeg_intact);
+  if (p->toned || p->layout.top || p->layout.left || pg->width != p->src_width ||
+      (unsigned)p->layout.used != p->src_width || pg->height != pg->req_height)
+    pg->jpeg_intact = false;
+  return ok;
 }
 
 void brj_scan_page_free(brj_scan_page_t *pg) {
@@ -276,46 +308,85 @@ static uint8_t white_byte(const brj_scan_page_t *pg) {
   return pg->mode == BRJ_SCAN_LINEART ? 0x00 : 0xff;
 }
 
-// Rows [from, height) as white.
-static bool white_rows(const brj_scan_page_t *pg, unsigned from, uint8_t *row,
-                       brj_scan_row_fn fn, void *ctx) {
-  memset(row, white_byte(pg), pg->row_bytes);
-  for (unsigned y = from; y < pg->height; y++)
-    if (!fn(ctx, row))
+// The page being streamed: device rows go in, page rows come out.
+typedef struct {
+  const brj_scan_page_t *pg;
+  uint8_t *src; // one device row
+  uint8_t *row; // one page row
+  unsigned y;   // page rows delivered
+  brj_scan_row_fn fn;
+  void *ctx;
+} sink_t;
+
+// Delivers white rows up to page row `to`.
+static bool white_rows(sink_t *s, unsigned to) {
+  memset(s->row, white_byte(s->pg), s->pg->row_bytes);
+  for (; s->y < to; s->y++)
+    if (!s->fn(s->ctx, s->row))
       return false;
   return true;
 }
 
-static bool rlength_rows(const brj_scan_page_t *pg, uint8_t *row, brj_scan_row_fn fn,
-                         void *ctx) {
+// Device rows that have a place on the page.
+static unsigned image_rows(const brj_scan_page_t *pg) {
+  unsigned top = (unsigned)pg->priv->layout.top;
+  unsigned room = pg->height > top ? pg->height - top : 0;
+  return pg->rows_sent < room ? pg->rows_sent : room;
+}
+
+// Puts the device row in s->src on the page: margin, tone, unused columns off.
+// Only its first `got` bytes came from the device; the rest is white.
+static bool place_row(sink_t *s, size_t got) {
+  const brj_scan_page_t *pg = s->pg;
   const brj_scan_page_priv_t *p = pg->priv;
-  unsigned n = pg->rows_sent < pg->height ? pg->rows_sent : pg->height;
+  size_t left = row_size(pg->mode, (unsigned)p->layout.left);
+  size_t n = row_size(pg->mode, (unsigned)p->layout.used);
+  uint8_t *dst = s->row + left;
+  if (n > got)
+    n = got;
+  memset(s->row, white_byte(pg), pg->row_bytes);
+  if (p->toned)
+    for (size_t i = 0; i < n; i++)
+      dst[i] = p->tone[s->src[i]];
+  else
+    memcpy(dst, s->src, n);
+  // The last used column may lie inside a byte.
+  size_t last = (size_t)p->layout.used / 8;
+  if (pg->mode == BRJ_SCAN_LINEART && p->layout.used % 8 && n > last)
+    dst[last] &= (uint8_t)(0xff00 >> (p->layout.used % 8));
+  s->y++;
+  return s->fn(s->ctx, s->row);
+}
+
+static bool rlength_rows(sink_t *s) {
+  const brj_scan_page_t *pg = s->pg;
+  const brj_scan_page_priv_t *p = pg->priv;
+  unsigned n = image_rows(pg);
   for (unsigned y = 0; y < n; y++) {
     const row_ref_t *r = &p->rows[y];
-    const uint8_t *src = p->data + r->off;
+    const uint8_t *in = p->data + r->off;
     size_t got;
     if (r->packed) {
-      got = brj_packbits_decode(src, r->len, row, pg->row_bytes);
+      got = brj_packbits_decode(in, r->len, s->src, p->src_row_bytes);
     } else {
-      got = r->len < pg->row_bytes ? r->len : pg->row_bytes;
-      memcpy(row, src, got);
+      got = r->len < p->src_row_bytes ? r->len : p->src_row_bytes;
+      memcpy(s->src, in, got);
     }
-    memset(row + got, white_byte(pg), pg->row_bytes - got);
-    if (!fn(ctx, row))
+    if (!place_row(s, got))
       return false;
   }
-  return white_rows(pg, n, row, fn, ctx);
+  return true;
 }
 
 // Decodes rows [0, min(rows_sent, height)) and never reads further, so
 // libjpeg's grey fill past the data never shows (scan.md §4.3).
 // 1: done, 0: fn stopped, -1: decode error (err set).
-static int jpeg_rows(const brj_scan_page_t *pg, uint8_t *row, brj_scan_row_fn fn, void *ctx,
-                     char *err, size_t errlen) {
+static int jpeg_rows(sink_t *s, char *err, size_t errlen) {
+  const brj_scan_page_t *pg = s->pg;
   struct jpeg_decompress_struct di;
   jerr_t e;
   volatile unsigned y = 0;
-  unsigned n = pg->rows_sent < pg->height ? pg->rows_sent : pg->height;
+  unsigned n = image_rows(pg);
   jerr_init(&di, &e);
   jpeg_create_decompress(&di);
   if (setjmp(e.jb)) {
@@ -327,9 +398,9 @@ static int jpeg_rows(const brj_scan_page_t *pg, uint8_t *row, brj_scan_row_fn fn
   }
   jpeg_mem_src(&di, pg->jpeg, (unsigned long)pg->jpeg_len);
   jpeg_read_header(&di, TRUE);
-  if (di.image_width != pg->width) {
+  if (di.image_width != pg->priv->src_width) {
     snprintf(err, errlen, "page %u: JPEG width %u, expected %u", pg->number,
-             (unsigned)di.image_width, pg->width);
+             (unsigned)di.image_width, pg->priv->src_width);
     jpeg_destroy_decompress(&di);
     return -1;
   }
@@ -338,39 +409,39 @@ static int jpeg_rows(const brj_scan_page_t *pg, uint8_t *row, brj_scan_row_fn fn
   if (n > di.output_height)
     n = di.output_height;
   for (; y < n; y++) {
-    JSAMPROW rp = row;
+    JSAMPROW rp = s->src;
     if (jpeg_read_scanlines(&di, &rp, 1) != 1) {
       snprintf(err, errlen, "page %u: JPEG data ended at row %u", pg->number, y);
       jpeg_destroy_decompress(&di);
       return -1;
     }
-    if (!fn(ctx, row)) {
+    if (!place_row(s, pg->priv->src_row_bytes)) {
       jpeg_destroy_decompress(&di);
       return 0;
     }
   }
   jpeg_destroy_decompress(&di); // abort: rows past n stay unread
-  return white_rows(pg, n, row, fn, ctx) ? 1 : 0;
+  return 1;
 }
 
 bool brj_scan_page_rows(const brj_scan_page_t *pg, brj_scan_row_fn fn, void *ctx,
                         char *err, size_t errlen) {
   if (errlen)
     err[0] = '\0';
-  uint8_t *row = malloc(pg->row_bytes ? pg->row_bytes : 1);
-  if (!row) {
+  const brj_scan_page_priv_t *p = pg->priv;
+  sink_t s = {.pg = pg, .src = malloc(p->src_row_bytes), .row = malloc(pg->row_bytes),
+              .fn = fn, .ctx = ctx};
+  bool ok = false;
+  if (!s.src || !s.row)
     snprintf(err, errlen, "out of memory");
-    return false;
-  }
-  bool ok;
-  if (pg->mode == BRJ_SCAN_COLOR) {
-    if (pg->rows_sent == 0 || pg->height == 0)
-      ok = white_rows(pg, 0, row, fn, ctx);
+  else if (white_rows(&s, (unsigned)p->layout.top)) {
+    if (pg->mode != BRJ_SCAN_COLOR)
+      ok = rlength_rows(&s);
     else
-      ok = jpeg_rows(pg, row, fn, ctx, err, errlen) == 1;
-  } else {
-    ok = rlength_rows(pg, row, fn, ctx);
+      ok = image_rows(pg) == 0 || jpeg_rows(&s, err, errlen) == 1;
+    ok = ok && white_rows(&s, pg->height);
   }
-  free(row);
+  free(s.src);
+  free(s.row);
   return ok;
 }

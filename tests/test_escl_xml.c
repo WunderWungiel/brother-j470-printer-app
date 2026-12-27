@@ -310,4 +310,53 @@ TEST(settings_external_entity_never_loaded) {
   ASSERT_EQ_INT(external_loads, 0);
 }
 
+// --- the Windows profiles (scan.md §9) ---
+
+static int parse_as(brj_scan_profile_t p, const char *xml, brj_escl_settings_t *out, char *err,
+                    size_t errlen) {
+  return brj_escl_parse_settings(brj_model_j470dw_scan(p), xml, strlen(xml), out, err, errlen);
+}
+
+#define FEEDER "<pwg:InputSource>Feeder</pwg:InputSource>"
+
+TEST(windows_caps) {
+  const brj_model_t *w = brj_model_j470dw_scan(BRJ_SCAN_PROFILE_WIA);
+  const brj_model_t *t = brj_model_j470dw_scan(BRJ_SCAN_PROFILE_TWAIN);
+  ASSERT_XPATH(brj_escl_caps_xml(w, uuid, ""), "//scan:Platen//scan:MaxWidth", "2550");
+  ASSERT_XPATH(brj_escl_caps_xml(w, uuid, ""), "//scan:Platen//scan:MaxHeight", "3507");
+  ASSERT_XPATH(brj_escl_caps_xml(w, uuid, ""), "//scan:Adf//scan:MaxHeight", "4200");
+  ASSERT_XPATH(brj_escl_caps_xml(w, uuid, ""), "//scan:BrightnessSupport/scan:Max", "100");
+  ASSERT_XPATH(brj_escl_caps_xml(w, uuid, ""), "//scan:ContrastSupport/scan:Normal", "50");
+  ASSERT_XPATH(brj_escl_caps_xml(t, uuid, ""), "//scan:Platen//scan:MaxWidth", "2480");
+  ASSERT_XPATH(caps(), "count(//scan:BrightnessSupport)", "0");
+}
+
+TEST(windows_brightness_and_contrast) {
+  brj_escl_settings_t out;
+  char err[128];
+  const char *xml = SETTINGS_OPEN "<scan:Brightness>30</scan:Brightness>"
+    "<scan:Contrast>70</scan:Contrast>" SETTINGS_CLOSE;
+  ASSERT_EQ_INT(parse_as(BRJ_SCAN_PROFILE_WIA, xml, &out, err, sizeof err), 0);
+  ASSERT_EQ_INT(out.rq.brightness, 30);
+  ASSERT_EQ_INT(out.rq.contrast, 70);
+  ASSERT_EQ_INT(parse(xml, &out, err, sizeof err), 0); // compat ignores them, as before
+  ASSERT_EQ_INT(out.rq.brightness, 50);
+  ASSERT_EQ_INT(parse_as(BRJ_SCAN_PROFILE_WIA,
+                         SETTINGS_OPEN "<scan:Contrast>101</scan:Contrast>" SETTINGS_CLOSE,
+                         &out, err, sizeof err), 409);
+}
+
+TEST(windows_regions) {
+  brj_escl_settings_t out;
+  char err[128];
+  const char *part = SETTINGS_OPEN REGION("100", "4000", "600", "150") FEEDER SETTINGS_CLOSE;
+  ASSERT_EQ_INT(parse_as(BRJ_SCAN_PROFILE_WIA, part, &out, err, sizeof err), 0);
+  ASSERT_AREA(out.rq, 847, 33867, 5080, 1270);
+  const char *whole = SETTINGS_OPEN REGION("0", "0", "2550", "4200") FEEDER SETTINGS_CLOSE;
+  ASSERT_EQ_INT(parse_as(BRJ_SCAN_PROFILE_WIA, whole, &out, err, sizeof err), 0);
+  ASSERT_AREA(out.rq, 0, 0, 0, 0);
+  ASSERT_EQ_INT(parse_as(BRJ_SCAN_PROFILE_TWAIN, part, &out, err, sizeof err), 409);
+  ASSERT_TRUE(err[0]);
+}
+
 RUN_TESTS()

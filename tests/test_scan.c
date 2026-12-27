@@ -27,7 +27,7 @@ typedef struct {
   // script
   const char *greeting[4]; // per connection, "" = silent; the last one set repeats
   int lease_adf, lease_h;
-  uint8_t d_reply;
+  uint8_t d_reply, s_reply;
   uint8_t stream[8192]; // sent after X
   size_t stream_len;
   size_t close_after;   // nonzero: close after this many stream bytes
@@ -121,6 +121,8 @@ static void serve(fake_t *f, int c, int idx) {
       write_full(c, rep, 3 + (size_t)n + 1);
     } else if (q[1] == 'D') {
       write_full(c, &f->d_reply, 1);
+    } else if (q[1] == 'S') {
+      write_full(c, &f->s_reply, 1);
     } else if (q[1] == 'X') {
       atomic_store(&f->received_x, true);
       size_t n = f->stream_len;
@@ -181,6 +183,7 @@ static fake_t *fake_new(void) {
   f->lease_adf = 2;
   f->lease_h = 3484;
   f->d_reply = 0xc2;
+  f->s_reply = 0x80;
   return f;
 }
 
@@ -1094,5 +1097,118 @@ static void blocked_dial_case(bool late_ready) {
 
 TEST(scan_cancel_blocked_dial_then_scan_again) { blocked_dial_case(false); }
 TEST(scan_late_dial_readiness_cannot_deliver_a_request) { blocked_dial_case(true); }
+
+// --- the Windows profiles (scan.md §9) ---
+
+static run_t run_as(brj_scan_profile_t p, fake_t *f, const brj_scan_request_t *rq,
+                    brj_scan_opts_t *o, pages_t *pg) {
+  pthread_t th = fake_start(f);
+  o->port = f->port;
+  run_t res = {0};
+  res.r = brj_scan_run(brj_model_j470dw_scan(p), "127.0.0.1", o, rq, on_page, pg, res.err,
+                       sizeof res.err);
+  fake_stop(f, th);
+  return res;
+}
+
+static bool req_text(const fake_t *f, int i, const char *want) {
+  return req_is(f, i, (const uint8_t *)want, strlen(want));
+}
+
+TEST(scan_wia_dialogue) {
+  fake_t *f = fake_new();
+  put_row(f, 1, 16, 0);
+  put_page_end(f, 1);
+  put_session_end(f);
+  brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_FLATBED);
+  rq.area = (brj_scan_area_t){847, 847, 847, 254}; // 100,100 100x30 px at 300 dpi
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  pages_t pg = {.ok = true};
+  ASSERT_EQ_INT(run_as(BRJ_SCAN_PROFILE_WIA, f, &rq, &o, &pg).r, BRJ_SCAN_OK);
+  ASSERT_EQ_INT(atomic_load(&f->nconn), 1);
+  ASSERT_EQ_INT(f->nreq, 3);
+  ASSERT_TRUE(req_text(f, 0, "\x1bS\nFB\n\x80"));
+  ASSERT_TRUE(req_text(f, 1, "\x1bI\nR=300,300\nM=GRAY64\n\n\x80"));
+  ASSERT_TRUE(req_text(f, 2, "\x1bX\nR=300,300\nM=GRAY64\nC=RLENGTH\nB=50\nN=50\nU=OFF\n"
+                             "A=88,88,200,118\nP=1\n\x80"));
+  ASSERT_EQ_INT(pg.width[0], 100);
+  ASSERT_EQ_INT(pg.height[0], 30);
+  free(f);
+}
+
+TEST(scan_wia_auto_asks_for_the_feeder_first) {
+  for (int adf = 1; adf <= 2; adf++) {
+    fake_t *f = fake_new();
+    f->lease_adf = adf;
+    put_row(f, 1, 16, 0);
+    put_page_end(f, 1);
+    put_session_end(f);
+    brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_AUTO);
+    brj_scan_opts_t o;
+    brj_scan_opts_default(&o);
+    pages_t pg = {.ok = true};
+    ASSERT_EQ_INT(run_as(BRJ_SCAN_PROFILE_WIA, f, &rq, &o, &pg).r, BRJ_SCAN_OK);
+    ASSERT_EQ_INT(atomic_load(&f->nconn), 2);
+    ASSERT_EQ_INT(pg.adf[0], adf == 1);
+    ASSERT_TRUE(req_text(f, 1, adf == 1 ? "\x1bS\nADF\n\x80" : "\x1bS\nFB\n\x80"));
+    ASSERT_EQ_INT(pg.height[0], adf == 1 ? 4200 : 3507);
+    free(f);
+  }
+}
+
+// Windows goes on whatever status byte answers the source request.
+TEST(scan_wia_source_reply_is_not_judged) {
+  fake_t *f = fake_new();
+  f->s_reply = 0xc2;
+  put_row(f, 1, 16, 0);
+  put_page_end(f, 1);
+  put_session_end(f);
+  brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_FLATBED);
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  pages_t pg = {.ok = true};
+  ASSERT_EQ_INT(run_as(BRJ_SCAN_PROFILE_WIA, f, &rq, &o, &pg).r, BRJ_SCAN_OK);
+  free(f);
+}
+
+TEST(scan_windows_wrong_source_is_refused) {
+  for (int p = BRJ_SCAN_PROFILE_WIA; p <= BRJ_SCAN_PROFILE_TWAIN; p++) {
+    for (int adf = 1; adf <= 2; adf++) {
+      fake_t *f = fake_new();
+      f->lease_adf = adf;
+      brj_scan_request_t rq = grey_rq(adf == 1 ? BRJ_SCAN_SRC_FLATBED : BRJ_SCAN_SRC_ADF);
+      brj_scan_opts_t o;
+      brj_scan_opts_default(&o);
+      pages_t pg = {.ok = true};
+      ASSERT_EQ_INT(run_as((brj_scan_profile_t)p, f, &rq, &o, &pg).r,
+                    adf == 1 ? BRJ_SCAN_ERR_FEEDER_LOADED : BRJ_SCAN_ERR_FEEDER_EMPTY);
+      ASSERT_TRUE(!saw_x(f));
+      free(f);
+    }
+  }
+}
+
+TEST(scan_twain_dialogue) {
+  fake_t *f = fake_new();
+  f->lease_adf = 1;
+  put_row(f, 1, 16, 0);
+  put_page_end(f, 1);
+  put_session_end(f);
+  brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_AUTO);
+  rq.area = (brj_scan_area_t){0, 0, 20998, 29698};
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  pages_t pg = {.ok = true};
+  ASSERT_EQ_INT(run_as(BRJ_SCAN_PROFILE_TWAIN, f, &rq, &o, &pg).r, BRJ_SCAN_OK);
+  ASSERT_EQ_INT(atomic_load(&f->nconn), 1);
+  ASSERT_EQ_INT(f->nreq, 2);
+  ASSERT_TRUE(req_text(f, 0, "\x1bI\nR=300,300\nM=GRAY64\nD=SIN\n\x80"));
+  ASSERT_TRUE(req_text(f, 1, "\x1bX\nR=300,300\nM=GRAY64\nC=RLENGTH\nB=50\nN=50\n"
+                             "A=35,0,2499,3484\nD=SIN\nG=0\n\x80"));
+  ASSERT_EQ_INT(pg.width[0], 2456);
+  ASSERT_EQ_INT(pg.height[0], 3484);
+  free(f);
+}
 
 RUN_TESTS()

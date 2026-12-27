@@ -99,7 +99,7 @@ static int number(const xmlNode *parent, const char *name, int fallback) {
   return result;
 }
 
-static const char *parse_region(const xmlNode *root, const brj_scan_caps_t *caps,
+static const char *parse_region(const xmlNode *root, const brj_scan_caps_t *caps, int length,
                                 brj_scan_area_t *area) {
   const xmlNode *regions = child(root, "ScanRegions");
   const xmlNode *region = regions ? child(regions, "ScanRegion") : NULL;
@@ -118,12 +118,12 @@ static const char *parse_region(const xmlNode *root, const brj_scan_caps_t *caps
   if (x < 0 || y < 0 || w <= 0 || h <= 0)
     return "ScanRegion needs nonnegative offsets and positive width and height";
 
-  int max_w = escl_units(caps->max_width), max_h = escl_units(caps->flatbed_max_length);
+  int max_w = escl_units(caps->max_width), max_h = escl_units(length);
   int64_t right = (int64_t)x + w, bottom = (int64_t)y + h;
   if (x <= 1 && y <= 1 && llabs(right - max_w) <= 1 && llabs(bottom - max_h) <= 1)
-    return NULL; // whole platen, allowing the client's unit rounding
+    return NULL; // whole source, allowing the client's unit rounding
   if (x >= max_w || y >= max_h)
-    return "ScanRegion starts outside the platen";
+    return "ScanRegion starts outside the source";
   // Check rounded sums too, since the low-level converter adds these as ints.
   int64_t x_mm = mm100(x), y_mm = mm100(y), w_mm = mm100(w), h_mm = mm100(h);
   if (x_mm + w_mm > INT_MAX || y_mm + h_mm > INT_MAX)
@@ -179,8 +179,15 @@ static const char *parse_values(const xmlNode *root, const brj_model_t *m,
 
   if (!m->scan)
     return "this model has no scanner";
+  if (m->scan->profile != BRJ_SCAN_PROFILE_COMPAT) {
+    rq->brightness = number(root, "Brightness", rq->brightness);
+    rq->contrast = number(root, "Contrast", rq->contrast);
+    if (rq->source == BRJ_SCAN_SRC_ADF)
+      return parse_region(root, m->scan, m->scan->adf_max_length, &rq->area);
+  }
+  // Compat scans whole feeder pages and ignores a region there.
   if (rq->source == BRJ_SCAN_SRC_FLATBED)
-    return parse_region(root, m->scan, &rq->area);
+    return parse_region(root, m->scan, m->scan->flatbed_max_length, &rq->area);
   return NULL;
 }
 
@@ -318,6 +325,13 @@ char *brj_escl_caps_xml(const brj_model_t *m, const char *uuid, const char *admi
     source_caps(&b, m->scan, m->scan->adf_max_length);
     append(&b, "</scan:AdfSimplexInputCaps><scan:FeederCapacity>20</scan:FeederCapacity>"
                "</scan:Adf>");
+  }
+  if (m->scan && m->scan->profile != BRJ_SCAN_PROFILE_COMPAT) {
+    static const char *const adjust[] = {"Brightness", "Contrast"};
+    for (int i = 0; i < 2; i++)
+      append(&b, "<scan:%sSupport><scan:Min>0</scan:Min><scan:Max>100</scan:Max>"
+                 "<scan:Normal>50</scan:Normal><scan:Step>1</scan:Step></scan:%sSupport>",
+             adjust[i], adjust[i]);
   }
   append(&b, "</scan:ScannerCapabilities>");
   return take_xml(&b);

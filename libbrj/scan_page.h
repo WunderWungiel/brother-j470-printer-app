@@ -17,20 +17,27 @@ typedef struct brj_scan_page_s {
   brj_scan_mode_t mode;
   int dpi;
   bool from_adf;
-  unsigned width;      // A extent x2-x1
+  unsigned width;      // delivered columns; without a layout, the A extent x2-x1
   unsigned req_height; // A extent y2-y1
   unsigned rows_sent;  // RLENGTH: row chunks; JPEG: last chunk's rows_done (<= req_height)
-  unsigned height;     // delivered rows: flatbed = req_height (white-padded); ADF = rows_sent
+  unsigned height;     // delivered rows: flatbed = req_height (white-padded); ADF = rows_sent;
+                       // with a layout, the layout's
   size_t row_bytes;    // colour 3*width, grey width, line-art ceil(width/8)
   const uint8_t *jpeg; // colour only: the concatenated JFIF stream (set by finish)
   size_t jpeg_len;
-  bool jpeg_intact;    // colour && rows_sent == req_height == SOF height: write jpeg as is
+  bool jpeg_intact;    // colour && rows_sent == req_height == SOF height, and the layout
+                       // and tone table change nothing: write jpeg as is
   brj_scan_page_priv_t *priv;
 } brj_scan_page_t;
 
 // NULL on a bad area (empty or inverted) or out of memory.
 brj_scan_page_t *brj_scan_page_new(unsigned number, brj_scan_mode_t m, int dpi,
                                    const brj_scan_px_area_t *a, bool from_adf);
+// The same for a page laid out by brj_scan_layout. tone (256 entries, copied)
+// is applied to every grey or colour sample from the device; NULL: none.
+brj_scan_page_t *brj_scan_page_new_layout(unsigned number, brj_scan_mode_t m, int dpi,
+                                          const brj_scan_layout_t *l, const uint8_t *tone,
+                                          bool from_adf);
 // Data chunks only (JPEG for colour, ROW/RAW_ROW otherwise). false: chunk kind
 // wrong for the mode, page number mismatch, more rows than req_height, JPEG
 // bytes past row_bytes·req_height + 1 MiB, or out of memory. The caller

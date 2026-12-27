@@ -50,6 +50,19 @@ typedef struct brj_media_type_s {
   bool borderless_ok, duplex_ok;
 } brj_media_type_t;
 
+// Whose requests and image processing a scan follows (scan.md §9).
+typedef enum {
+  BRJ_SCAN_PROFILE_COMPAT, // brscan4's requests, the image as the scanner sends it
+  BRJ_SCAN_PROFILE_WIA,    // Brother's Windows WIA 2 driver
+  BRJ_SCAN_PROFILE_TWAIN   // Brother's Windows TWAIN driver
+} brj_scan_profile_t;
+
+// Sizes the Windows drivers work with, in 1/1000 in.
+typedef struct brj_scan_win_s {
+  int doc_width, glass_length, feeder_length;               // the paper
+  int area_width, glass_area_length, feeder_area_length;    // what can be scanned of it
+} brj_scan_win_t;
+
 // Scanner limits, docs/protocol/scan.md §3 and §5.
 typedef struct brj_scan_caps_s {
   const int *resolutions;     // native square dpi in every mode, ascending (scan.md §3)
@@ -58,6 +71,8 @@ typedef struct brj_scan_caps_s {
   int flatbed_max_length;     // hundredths of mm: 29500 (lease h_mm)
   int adf_max_length;         // hundredths of mm: 35560 (legal; what brscan4 asks for)
   int origin_x_300, origin_y_300; // device origin offset in 1/300 in (scan.md §5)
+  brj_scan_profile_t profile;
+  brj_scan_win_t win;             // Windows profiles only
 } brj_scan_caps_t;
 
 typedef struct brj_model_s {
@@ -74,6 +89,10 @@ typedef struct brj_model_s {
 } brj_model_t;
 
 const brj_model_t *brj_model_j470dw(void);
+// The same model with its scanner in another profile.
+const brj_model_t *brj_model_j470dw_scan(brj_scan_profile_t p);
+// "compat", "windows-wia" or "windows-twain".
+bool brj_scan_profile_from_name(const char *name, brj_scan_profile_t *out);
 
 // NULL if the model has no size with this PWG name.
 const brj_media_size_t *brj_model_find_size(const brj_model_t *m,

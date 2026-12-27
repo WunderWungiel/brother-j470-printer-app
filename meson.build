@@ -235,6 +235,19 @@ test('escl-service', python3,
   depends: brother_j470,
   timeout: 300)
 
+# Every scan the Windows drivers made, when the captures are present.
+pngraw = executable('pngraw', 'tests/integration/pngraw.c', dependencies: libbrj_dep)
+foreach k : range(4)
+  test('windows-scan-@0@'.format(k), python3,
+    args: ['-I', meson.project_source_root() / 'tests/integration/test_windows_scan.py',
+           '--shard', '@0@/4'.format(k)],
+    env: {'BRJ': brj.full_path(), 'BRJ_SERVICE': brother_j470.full_path(),
+          'BRJ_SCAN_FAKE': meson.project_source_root() / 'tests/integration/fake54921.py',
+          'PNGRAW': pngraw.full_path()},
+    depends: [brj, brother_j470, pngraw],
+    timeout: 600)
+endforeach
+
 test('buttons-service', python3,
   args: ['-IB', meson.project_source_root() / 'tests/integration/test_buttons.py'],
   env: {'BRJ_SERVICE': brother_j470.full_path(),

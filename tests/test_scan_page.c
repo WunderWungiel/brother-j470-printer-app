@@ -477,4 +477,88 @@ TEST(page_wrong_chunk_kind) {
   brj_scan_page_free(pg);
 }
 
+// --- the Windows profiles: image placed on a white page (scan.md §9) ---
+
+TEST(page_layout_places_grey) {
+  // 16 px wide on the wire, 10 used, 2 columns and 1 row of margin.
+  brj_scan_layout_t l = {.a = {0, 0, 16, 3}, .width = 13, .height = 6, .left = 2, .top = 1,
+                         .used = 10};
+  uint8_t tone[256];
+  for (int i = 0; i < 256; i++)
+    tone[i] = (uint8_t)(i + 1);
+  brj_scan_page_t *pg = brj_scan_page_new_layout(1, BRJ_SCAN_GRAY, 300, &l, tone, true);
+  ASSERT_TRUE(pg);
+  static const uint8_t r1[] = {0xf1, 7}, r2[] = {0xfd, 9}; // 16 sevens; a short row of 4
+  ASSERT_TRUE(add_row(pg, true, r1, sizeof r1));
+  ASSERT_TRUE(add_row(pg, true, r2, sizeof r2));
+  ASSERT_TRUE(brj_scan_page_finish(pg));
+  ASSERT_EQ_INT(pg->width, 13);
+  ASSERT_EQ_INT(pg->height, 6); // not cropped, although it comes from the feeder
+  uint8_t buf[13 * 6];
+  collect_t c = {buf, pg->row_bytes, 0, 6};
+  char err[64];
+  ASSERT_TRUE(brj_scan_page_rows(pg, collect, &c, err, sizeof err));
+  ASSERT_EQ_INT(c.rows, 6);
+  ASSERT_TRUE(all_bytes(buf, 13 + 2, 0xff));      // top row, left margin
+  ASSERT_TRUE(all_bytes(buf + 15, 10, 8));        // adjusted
+  ASSERT_TRUE(all_bytes(buf + 25, 1 + 2, 0xff));  // the extra columns are dropped
+  ASSERT_TRUE(all_bytes(buf + 28, 4, 10));
+  ASSERT_TRUE(all_bytes(buf + 32, 13 * 6 - 32, 0xff)); // white is not adjusted
+  brj_scan_page_free(pg);
+}
+
+TEST(page_layout_places_lineart) {
+  brj_scan_layout_t l = {.a = {0, 0, 16, 1}, .width = 21, .height = 1, .left = 8, .used = 11};
+  brj_scan_page_t *pg = brj_scan_page_new_layout(1, BRJ_SCAN_LINEART, 300, &l, NULL, false);
+  ASSERT_TRUE(pg);
+  static const uint8_t r[] = {0xff, 0xff};
+  ASSERT_TRUE(add_row(pg, false, r, sizeof r));
+  ASSERT_TRUE(brj_scan_page_finish(pg));
+  uint8_t buf[3];
+  collect_t c = {buf, pg->row_bytes, 0, 1};
+  char err[64];
+  ASSERT_TRUE(brj_scan_page_rows(pg, collect, &c, err, sizeof err));
+  ASSERT_EQ_INT(buf[0], 0);
+  ASSERT_EQ_INT(buf[1], 0xff);
+  ASSERT_EQ_INT(buf[2], 0xe0);
+  brj_scan_page_free(pg);
+}
+
+TEST(page_layout_colour_never_passes_the_jpeg_through) {
+  size_t len;
+  uint8_t *j = make_jpeg(64, 48, &len);
+  uint8_t plain[64 * 3 * 48], placed[64 * 3 * 48];
+  char err[64];
+  for (int k = 0; k < 4; k++) {
+    // 0: as sent; 1: cropped; 2: moved; 3: adjusted
+    brj_scan_layout_t l = {.a = {0, 0, 64, 48}, .width = 64, .height = 48, .used = 64};
+    uint8_t tone[256];
+    for (int i = 0; i < 256; i++)
+      tone[i] = (uint8_t)~i;
+    if (k == 1)
+      l.width = l.used = 63;
+    if (k == 2)
+      l.top = 1;
+    brj_scan_page_t *pg = brj_scan_page_new_layout(1, BRJ_SCAN_COLOR, 300, &l,
+                                                   k == 3 ? tone : NULL, false);
+    ASSERT_TRUE(pg);
+    ASSERT_TRUE(feed_jpeg(pg, j, len, 1000, 48));
+    ASSERT_TRUE(brj_scan_page_finish(pg));
+    ASSERT_EQ_INT(pg->jpeg_intact, k == 0);
+    collect_t c = {k ? placed : plain, pg->row_bytes, 0, 48};
+    ASSERT_TRUE(brj_scan_page_rows(pg, collect, &c, err, sizeof err));
+    ASSERT_EQ_INT(c.rows, 48);
+    if (k == 1)
+      ASSERT_TRUE(memcmp(placed + 63 * 3, plain + 64 * 3, 63 * 3) == 0);
+    if (k == 2) {
+      ASSERT_TRUE(all_bytes(placed, 64 * 3, 0xff));
+      ASSERT_TRUE(memcmp(placed + 64 * 3, plain, 47 * 64 * 3) == 0);
+    }
+    if (k == 3)
+      ASSERT_EQ_INT(placed[100], 255 - plain[100]);
+    brj_scan_page_free(pg);
+  }
+  free(j);
+}
+
 RUN_TESTS()

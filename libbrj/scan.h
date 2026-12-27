@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One scan session over TCP 54921 (scan.md §6): Q connection, then I,
-// D ADF (glass only), X and the image chunks. Pages go to a callback.
+// D ADF (glass only), X and the image chunks. Pages go to a callback. A model
+// from brj_model_j470dw_scan follows a Windows driver instead (scan.md §9).
 #ifndef BRJ_SCAN_H
 #define BRJ_SCAN_H
 
@@ -18,7 +19,7 @@ typedef struct brj_scan_request_s {
   brj_scan_mode_t mode;
   int dpi;                  // must be in caps->resolutions
   int brightness, contrast; // 0..100, 50 = neutral
-  brj_scan_area_t area;     // {0,0,0,0} = whole source; glass only otherwise
+  brj_scan_area_t area;     // {0,0,0,0} = whole source; compat: glass only otherwise
 } brj_scan_request_t;
 
 // AUTO, COLOR, 300 dpi, 50, 50, whole source.

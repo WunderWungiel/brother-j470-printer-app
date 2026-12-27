@@ -347,4 +347,166 @@ TEST(chunk_unknown) {
   ASSERT_EQ_INT(c.id, 0x83);
 }
 
+// --- the Windows profiles (scan.md §9), from the drivers' own requests ---
+
+static const brj_scan_caps_t *win(brj_scan_profile_t p) {
+  return brj_model_j470dw_scan(p)->scan;
+}
+
+// Hundredths of mm for v pixels, as the CLI and eSCL give them.
+static int px_mm100(int v, int dpi) { return (int)(((long long)v * 2540 * 2 + dpi) / (2 * dpi)); }
+
+TEST(profile_names) {
+  brj_scan_profile_t p;
+  ASSERT_TRUE(brj_scan_profile_from_name("compat", &p) && p == BRJ_SCAN_PROFILE_COMPAT);
+  ASSERT_TRUE(brj_scan_profile_from_name("windows-wia", &p) && p == BRJ_SCAN_PROFILE_WIA);
+  ASSERT_TRUE(brj_scan_profile_from_name("windows-twain", &p) && p == BRJ_SCAN_PROFILE_TWAIN);
+  ASSERT_TRUE(!brj_scan_profile_from_name("windows", &p));
+  ASSERT_EQ_INT(brj_model_j470dw()->scan->profile, BRJ_SCAN_PROFILE_COMPAT);
+}
+
+TEST(wia_layout_matches_windows) {
+  static const struct {
+    int dpi;
+    bool adf;
+    int x, y, w, h, lease_w;
+    brj_scan_px_area_t a;
+    int left, top, used;
+  } t[] = {
+      {100, false, 0, 0, 850, 1169, 842, {0, 0, 848, 1163}, 3, 3, 842},
+      {150, false, 0, 0, 1275, 1753, 1263, {0, 0, 1264, 1744}, 5, 5, 1263},
+      {300, false, 0, 0, 2550, 3507, 2527, {0, 0, 2528, 3485}, 11, 11, 2527},
+      {400, false, 0, 0, 3400, 4677, 3370, {0, 0, 3376, 4647}, 15, 15, 3369},
+      {600, false, 0, 0, 5100, 7015, 5055, {0, 0, 5056, 6970}, 23, 23, 5053},
+      {300, true, 0, 0, 2550, 3507, 2527, {0, 0, 2528, 3485}, 11, 11, 2527},
+      {150, false, 124, 1565, 312, 28, 1263, {118, 1559, 438, 1587}, 0, 0, 312},
+      {400, false, 3298, 4652, 101, 23, 3370, {3282, 4636, 3362, 4646}, 0, 0, 80},
+      {400, false, 1, 1, 97, 21, 3370, {0, 0, 96, 7}, 14, 14, 83},
+      {400, false, 3293, 4647, 101, 23, 3370, {3277, 4631, 3373, 4646}, 0, 0, 92},
+      {300, false, 2443, 3478, 101, 23, 2527, {2431, 3466, 2527, 3485}, 0, 0, 96},
+      {150, false, 1174, 1730, 101, 23, 1263, {1168, 1724, 1264, 1743}, 0, 0, 95},
+      {600, false, 24, 24, 4955, 6968, 5055, {0, 0, 4960, 6968}, 0, 0, 4955},
+  };
+  for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+    int d = t[i].dpi;
+    brj_scan_area_t mm = {px_mm100(t[i].x, d), px_mm100(t[i].y, d), px_mm100(t[i].w, d),
+                          px_mm100(t[i].h, d)};
+    brj_scan_layout_t o;
+    char err[128] = "";
+    ASSERT_TRUE(brj_scan_layout(win(BRJ_SCAN_PROFILE_WIA), d, BRJ_SCAN_GRAY, &mm, t[i].adf,
+                                t[i].lease_w, 0, &o, err, sizeof err));
+    ASSERT_EQ_INT(o.a.x1, t[i].a.x1);
+    ASSERT_EQ_INT(o.a.y1, t[i].a.y1);
+    ASSERT_EQ_INT(o.a.x2, t[i].a.x2);
+    ASSERT_EQ_INT(o.a.y2, t[i].a.y2);
+    ASSERT_EQ_INT(o.width, t[i].w);
+    ASSERT_EQ_INT(o.height, t[i].h);
+    ASSERT_EQ_INT(o.left, t[i].left);
+    ASSERT_EQ_INT(o.top, t[i].top);
+    ASSERT_EQ_INT(o.used, t[i].used);
+    ASSERT_TRUE(!o.crop);
+  }
+}
+
+TEST(wia_layout_whole_source_and_lineart) {
+  brj_scan_area_t whole = {0};
+  brj_scan_layout_t o;
+  char err[128];
+  const brj_scan_caps_t *c = win(BRJ_SCAN_PROFILE_WIA);
+  ASSERT_TRUE(brj_scan_layout(c, 300, BRJ_SCAN_GRAY, &whole, false, 2527, 0, &o, err, sizeof err));
+  ASSERT_EQ_INT(o.width, 2550);
+  ASSERT_EQ_INT(o.height, 3507);
+  ASSERT_TRUE(brj_scan_layout(c, 300, BRJ_SCAN_LINEART, &whole, true, 2527, 0, &o, err,
+                              sizeof err));
+  ASSERT_EQ_INT(o.height, 4200);
+  ASSERT_EQ_INT(o.left, 16); // whole bytes for line art
+  // Inside the unscannable margin: Windows fails without a scan.
+  brj_scan_area_t edge = {0, 0, px_mm100(99, 600), px_mm100(20, 600)};
+  ASSERT_TRUE(!brj_scan_layout(c, 600, BRJ_SCAN_GRAY, &edge, false, 5055, 0, &o, err, sizeof err));
+  ASSERT_TRUE(err[0]);
+  // Past the glass.
+  brj_scan_area_t out = {30000, 0, 1000, 1000};
+  ASSERT_TRUE(!brj_scan_layout(c, 300, BRJ_SCAN_GRAY, &out, false, 2527, 0, &o, err, sizeof err));
+}
+
+TEST(twain_layout_matches_windows) {
+  static const struct {
+    int dpi;
+    bool adf;
+    int x1, x2, w;
+  } t[] = {{100, false, 0, 832, 819},   {150, false, 0, 1232, 1228}, {300, false, 0, 2464, 2456},
+           {600, false, 0, 4912, 4912}, {100, true, 12, 844, 819}};
+  static const int h[] = {1161, 1742, 3484, 6967};
+  for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+    brj_scan_layout_t o;
+    char err[128];
+    brj_scan_area_t mm = {0, 0, t[i].adf ? 20998 : 0, t[i].adf ? 29698 : 0};
+    ASSERT_TRUE(brj_scan_layout(win(BRJ_SCAN_PROFILE_TWAIN), t[i].dpi, BRJ_SCAN_COLOR, &mm,
+                                t[i].adf, 0, 0, &o, err, sizeof err));
+    ASSERT_EQ_INT(o.a.x1, t[i].x1);
+    ASSERT_EQ_INT(o.a.x2, t[i].x2);
+    ASSERT_EQ_INT(o.width, t[i].w);
+    ASSERT_EQ_INT(o.used, t[i].w);
+    ASSERT_EQ_INT(o.height, h[i % 4]);
+    ASSERT_EQ_INT(o.a.y2, h[i % 4]);
+  }
+  // Windows drops a TWAIN frame's position, so refuse one instead.
+  brj_scan_layout_t o;
+  char err[128];
+  brj_scan_area_t moved = {1000, 0, 5000, 5000};
+  ASSERT_TRUE(!brj_scan_layout(win(BRJ_SCAN_PROFILE_TWAIN), 300, BRJ_SCAN_GRAY, &moved, false, 0,
+                               0, &o, err, sizeof err));
+}
+
+static bool req_eq(const uint8_t *b, size_t n, const char *want) {
+  return n == strlen(want) && memcmp(b, want, n) == 0;
+}
+
+TEST(windows_requests) {
+  uint8_t b[256];
+  const brj_scan_px_area_t a = {0, 0, 848, 1163};
+  brj_scan_profile_t w = BRJ_SCAN_PROFILE_WIA, t = BRJ_SCAN_PROFILE_TWAIN;
+  ASSERT_TRUE(req_eq(b, brj_scan_req_select(b, sizeof b, false), "\x1bS\nFB\n\x80"));
+  ASSERT_TRUE(req_eq(b, brj_scan_req_select(b, sizeof b, true), "\x1bS\nADF\n\x80"));
+  ASSERT_TRUE(req_eq(b, brj_scan_req_lease_for(b, sizeof b, w, 100, BRJ_SCAN_COLOR),
+                     "\x1bI\nR=100,100\nM=CGRAY\n\n\x80"));
+  ASSERT_TRUE(req_eq(b, brj_scan_req_lease_for(b, sizeof b, t, 100, BRJ_SCAN_COLOR),
+                     "\x1bI\nR=100,100\nM=CGRAY\nD=SIN\n\x80"));
+  ASSERT_TRUE(req_eq(b, brj_scan_req_start_for(b, sizeof b, w, 100, BRJ_SCAN_COLOR, 30, 50, &a, false),
+                     "\x1bX\nR=100,100\nM=CGRAY\nC=JPEG\nJ=MID\nB=30\nN=50\nU=OFF\n"
+                     "A=0,0,848,1163\nP=1\n\x80"));
+  ASSERT_TRUE(req_eq(b, brj_scan_req_start_for(b, sizeof b, w, 100, BRJ_SCAN_LINEART, 50, 50, &a, true),
+                     "\x1bX\nR=100,100\nM=TEXT\nC=RLENGTH\nB=50\nN=50\nU=OFF\nA=0,0,848,1163\n\x80"));
+  ASSERT_TRUE(req_eq(b, brj_scan_req_start_for(b, sizeof b, t, 100, BRJ_SCAN_COLOR, 50, 50, &a, false),
+                     "\x1bX\nR=100,100\nM=CGRAY\nC=JPEG\nJ=MIN\nB=50\nN=50\nA=0,0,848,1163\n"
+                     "D=SIN\nG=0\n\x80"));
+  ASSERT_TRUE(req_eq(b, brj_scan_req_start_for(b, sizeof b, t, 100, BRJ_SCAN_GRAY, 50, 50, &a, true),
+                     "\x1bX\nR=100,100\nM=GRAY64\nC=RLENGTH\nB=50\nN=50\nA=0,0,848,1163\n"
+                     "D=SIN\nG=0\n\x80"));
+}
+
+TEST(windows_tone_table) {
+  // Which modes the driver adjusts itself, on top of B and N on the wire.
+  brj_scan_profile_t w = BRJ_SCAN_PROFILE_WIA, t = BRJ_SCAN_PROFILE_TWAIN;
+  uint8_t o[256];
+  ASSERT_TRUE(!brj_scan_tone_table(w, BRJ_SCAN_GRAY, 50, 50, o));
+  ASSERT_TRUE(!brj_scan_tone_table(w, BRJ_SCAN_LINEART, 0, 50, o));
+  ASSERT_TRUE(!brj_scan_tone_table(t, BRJ_SCAN_COLOR, 0, 50, o));
+  ASSERT_TRUE(!brj_scan_tone_table(BRJ_SCAN_PROFILE_COMPAT, BRJ_SCAN_GRAY, 0, 50, o));
+  ASSERT_TRUE(brj_scan_tone_table(t, BRJ_SCAN_GRAY, 0, 50, o));
+  ASSERT_EQ_INT(o[255], 155);
+  ASSERT_EQ_INT(o[100], 0);
+  ASSERT_EQ_INT(o[101], 1);
+  ASSERT_TRUE(brj_scan_tone_table(w, BRJ_SCAN_COLOR, 50, 100, o));
+  ASSERT_EQ_INT(o[128], 128);
+  ASSERT_EQ_INT(o[130], 137); // 2*255/55 = 9.27, towards zero
+  ASSERT_EQ_INT(o[126], 119);
+  ASSERT_TRUE(brj_scan_tone_table(w, BRJ_SCAN_COLOR, 50, 0, o));
+  ASSERT_EQ_INT(o[255], 155); // 127*55/255 = 27.4
+  ASSERT_EQ_INT(o[0], 101);   // -27.6, towards zero
+  // Contrast is not clamped before brightness is added.
+  ASSERT_TRUE(brj_scan_tone_table(w, BRJ_SCAN_GRAY, 0, 100, o));
+  ASSERT_EQ_INT(o[160], 176); // 128 + 148 - 100
+}
+
 RUN_TESTS()

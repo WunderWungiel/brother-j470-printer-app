@@ -203,6 +203,12 @@ static scan_service_t *start_scanner(pappl_system_t *system, const char *spool_d
   brj_escl_cfg_t config;
   brj_escl_cfg_default(&config);
   config.spool_dir = spool;
+  const char *profile_name = getenv("BRJ_SCAN_PROFILE");
+  brj_scan_profile_t profile = BRJ_SCAN_PROFILE_COMPAT;
+  if (profile_name && *profile_name && !brj_scan_profile_from_name(profile_name, &profile))
+    papplLog(system, PAPPL_LOGLEVEL_ERROR,
+             "Unknown BRJ_SCAN_PROFILE '%s'; using 'compat'.", profile_name);
+  config.model = brj_model_j470dw_scan(profile);
   config.scan_port = env_int("BRJ_DEVICE_SCAN_PORT", config.scan_port);
   config.get_host = scan_host;
   config.host_ctx = system;

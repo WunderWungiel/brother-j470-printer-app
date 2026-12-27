@@ -35,6 +35,18 @@ static void area_msg(char *err, size_t errlen, const brj_scan_area_t *a, const c
            what);
 }
 
+static bool area_shape_ok(const brj_scan_area_t *a, char *err, size_t errlen) {
+  if (a->x < 0 || a->y < 0 || a->w < 0 || a->h < 0) {
+    area_msg(err, errlen, a, "is negative");
+    return false;
+  }
+  if ((a->w == 0) != (a->h == 0) || (a->w == 0 && (a->x != 0 || a->y != 0))) {
+    area_msg(err, errlen, a, "has no width or height");
+    return false;
+  }
+  return true;
+}
+
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 int brj_scan_max_height_px(const brj_scan_caps_t *c, int dpi, bool adf, int lease_h_px) {
@@ -48,15 +60,9 @@ int brj_scan_max_height_px(const brj_scan_caps_t *c, int dpi, bool adf, int leas
 
 bool brj_scan_area_to_px(const brj_scan_caps_t *c, int dpi, const brj_scan_area_t *a,
                          int max_h_px, brj_scan_px_area_t *out, char *err, size_t errlen) {
-  if (a->x < 0 || a->y < 0 || a->w < 0 || a->h < 0) {
-    area_msg(err, errlen, a, "is negative");
+  if (!area_shape_ok(a, err, errlen))
     return false;
-  }
   int max_w = round16(mm100_to_px(c->max_width, dpi));
-  if ((a->w == 0) != (a->h == 0) || (a->w == 0 && (a->x != 0 || a->y != 0))) {
-    area_msg(err, errlen, a, "has no width or height");
-    return false;
-  }
   if (a->w == 0 && a->h == 0) {
     *out = (brj_scan_px_area_t){0, 0, max_w, max_h_px};
     return true;
@@ -77,6 +83,143 @@ bool brj_scan_area_to_px(const brj_scan_caps_t *c, int dpi, const brj_scan_area_
   if (y2 <= y1)
     y2 = y1 + 1;
   *out = (brj_scan_px_area_t){x1, y1, x2, y2};
+  return true;
+}
+
+// --- the Windows drivers' layout (scan.md §9) ---
+// All divisions truncate, as theirs do. Lengths are 1/1000 in unless named px.
+
+static int up16(int v) { return (v + 15) / 16 * 16; }
+static int mil_to_px(int mil, int dpi) { return mil * dpi / 1000; }
+static int mil_to_px_near(int mil, int dpi) { return (mil * dpi + 500) / 1000; }
+static int mm100_near(int mm100, int per_inch) {
+  return (int)floor(mm100_to_px(mm100, per_inch) + 0.5);
+}
+
+// One axis of the paper: pos and len of the wanted area, the margin before the
+// scannable part and its length.
+typedef struct { int lead, start, trail; } wia_axis_t;
+
+static wia_axis_t wia_axis(int pos, int len, int margin, int area) {
+  wia_axis_t r = {pos < margin ? margin - pos : 0, pos < margin ? 0 : pos - margin, 0};
+  int use = len - r.lead;
+  if (r.lead < 1 && r.start + len > area)
+    use = area - r.start;
+  use = clampi(use, 0, area);
+  r.trail = len - use - r.lead > 0 ? len - use - r.lead : 0;
+  return r;
+}
+
+static bool wia_layout(const brj_scan_win_t *w, int dpi, brj_scan_mode_t m,
+                       const brj_scan_area_t *a, bool adf, int lease_w, brj_scan_layout_t *o,
+                       char *err, size_t errlen) {
+  int doc_len = adf ? w->feeder_length : w->glass_length;
+  int area_len = adf ? w->feeder_area_length : w->glass_area_length;
+  int doc_w = mil_to_px(w->doc_width, dpi), doc_h = mil_to_px(doc_len, dpi);
+  int x = mm100_near(a->x, dpi), y = mm100_near(a->y, dpi);
+  int pw = a->w ? mm100_near(a->w, dpi) : doc_w, ph = a->h ? mm100_near(a->h, dpi) : doc_h;
+  if (x >= doc_w || y >= doc_h) {
+    area_msg(err, errlen, a, "starts outside the source");
+    return false;
+  }
+  if (pw > doc_w - x)
+    pw = doc_w - x;
+  if (ph > doc_h - y)
+    ph = doc_h - y;
+
+  int margin_x = (w->doc_width - w->area_width) / 2, margin_y = (doc_len - area_len) / 2;
+  int x_mil = x * 1000 / dpi;
+  wia_axis_t h = wia_axis(x_mil, pw * 1000 / dpi, margin_x, w->area_width);
+  wia_axis_t v = wia_axis(y * 1000 / dpi, ph * 1000 / dpi, margin_y, area_len);
+  if (adf) { // the feeder path keeps fixed side margins and does not shift for them
+    h = (wia_axis_t){margin_x, x_mil, margin_x};
+    v.trail = v.lead;
+  }
+  int left = mil_to_px(h.lead, dpi), top = mil_to_px(v.lead, dpi);
+  int cols = pw - left - mil_to_px(h.trail, dpi), rows = ph - top - mil_to_px(v.trail, dpi);
+  int x1 = mil_to_px(h.start, dpi), y1 = mil_to_px(v.start, dpi);
+  // Rows come in multiples of 16 px that must end within the lease's width.
+  int full = up16(cols > 0 ? cols : 0), ext = full, over = x1 + full - up16(lease_w);
+  if (over > 0)
+    ext -= up16(over);
+  if (cols < 1 || rows < 1 || ext < 1) {
+    area_msg(err, errlen, a, "lies in the margin the scanner can't reach");
+    return false;
+  }
+  int used = ext < full ? ext : cols;
+  if (x1 + ext > lease_w && used > lease_w - x1)
+    used = lease_w - x1;
+  if (m == BRJ_SCAN_LINEART)
+    left = (left + 7) / 8 * 8;
+  if (used > pw - left)
+    used = pw - left;
+  if (used < 1) {
+    area_msg(err, errlen, a, "lies in the margin the scanner can't reach");
+    return false;
+  }
+  *o = (brj_scan_layout_t){.a = {x1, y1, x1 + ext, y1 + rows}, .width = pw, .height = ph,
+                           .left = left, .top = top, .used = used};
+  return true;
+}
+
+// TWAIN's frame loses 0.08 in each way and its position. The feeder centres it.
+static bool twain_layout(const brj_scan_win_t *w, const brj_scan_caps_t *c, int dpi,
+                         const brj_scan_area_t *a, bool adf, brj_scan_layout_t *o, char *err,
+                         size_t errlen) {
+  if (a->x || a->y) {
+    area_msg(err, errlen, a, "has an offset, which the TWAIN profile can't scan");
+    return false;
+  }
+  int fw = mm100_near(a->w ? a->w : c->max_width, 1000);
+  int fh = a->h ? mm100_near(a->h, 1000) : adf ? w->feeder_length : w->glass_length - 1;
+  int area_len = adf ? w->feeder_area_length : w->glass_area_length;
+  int width = clampi(fw - 80, 0, w->area_width), height = clampi(fh - 80, 0, area_len);
+  int start = adf ? (w->area_width - width) / 2 : 0;
+  int max_w = mil_to_px(w->area_width, dpi);
+  int x1 = mil_to_px_near(start, dpi);
+  int cols = clampi(mil_to_px_near(width, dpi), 0, max_w), rows = mil_to_px_near(height, dpi);
+  int span = clampi(mil_to_px_near(start + width, dpi) - x1, 0, max_w);
+  if (cols < 1 || rows < 1 || span < 1) {
+    area_msg(err, errlen, a, "is too small");
+    return false;
+  }
+  *o = (brj_scan_layout_t){.a = {x1, 0, x1 + up16(span), rows}, .width = cols, .height = rows,
+                           .used = cols};
+  return true;
+}
+
+bool brj_scan_layout(const brj_scan_caps_t *c, int dpi, brj_scan_mode_t m,
+                     const brj_scan_area_t *a, bool adf, int lease_w_px, int lease_h_px,
+                     brj_scan_layout_t *out, char *err, size_t errlen) {
+  if (c->profile == BRJ_SCAN_PROFILE_COMPAT) {
+    brj_scan_px_area_t px;
+    if (!brj_scan_area_to_px(c, dpi, a, brj_scan_max_height_px(c, dpi, adf, lease_h_px), &px,
+                             err, errlen))
+      return false;
+    int w = px.x2 - px.x1;
+    *out = (brj_scan_layout_t){.a = px, .width = w, .height = px.y2 - px.y1, .used = w,
+                               .crop = adf};
+    return true;
+  }
+  if (!area_shape_ok(a, err, errlen))
+    return false;
+  if (c->profile == BRJ_SCAN_PROFILE_WIA)
+    return wia_layout(&c->win, dpi, m, a, adf, lease_w_px, out, err, errlen);
+  return twain_layout(&c->win, c, dpi, a, adf, out, err, errlen);
+}
+
+bool brj_scan_tone_table(brj_scan_profile_t p, brj_scan_mode_t m, int brightness, int contrast,
+                         uint8_t out[256]) {
+  bool adjusts = m != BRJ_SCAN_LINEART &&
+                 (p == BRJ_SCAN_PROFILE_WIA || (p == BRJ_SCAN_PROFILE_TWAIN && m == BRJ_SCAN_GRAY));
+  int b = brightness - 50, c = contrast - 50;
+  if (!adjusts || (b == 0 && c == 0))
+    return false;
+  for (int v = 0; v < 256; v++) {
+    int d = v - 128;
+    int t = c > 0 ? d * 255 / (255 - 4 * c) : d * (255 + 4 * c) / 255;
+    out[v] = (uint8_t)clampi(t + 128 + 2 * b, 0, 255);
+  }
   return true;
 }
 
@@ -134,6 +277,34 @@ size_t brj_scan_req_start(uint8_t *buf, size_t cap, int dpi, brj_scan_mode_t m,
                    "S=NORMAL_SCAN\nP=0\nG=0\nL=0\n",
                    dpi, dpi, mode_code(m), jpeg ? "JPEG" : "RLENGTH", jpeg ? "J=MID\n" : "",
                    brightness, contrast, a->x1, a->y1, a->x2, a->y2);
+  return n < (int)sizeof body ? frame(buf, cap, body, n) : 0;
+}
+
+size_t brj_scan_req_select(uint8_t *buf, size_t cap, bool adf) {
+  return adf ? frame(buf, cap, "S\nADF\n", 6) : frame(buf, cap, "S\nFB\n", 5);
+}
+
+size_t brj_scan_req_lease_for(uint8_t *buf, size_t cap, brj_scan_profile_t p, int dpi,
+                              brj_scan_mode_t m) {
+  if (p == BRJ_SCAN_PROFILE_COMPAT)
+    return brj_scan_req_lease(buf, cap, dpi, m);
+  char body[64];
+  int n = snprintf(body, sizeof body, "I\nR=%d,%d\nM=%s\n%s\n", dpi, dpi, mode_code(m),
+                   p == BRJ_SCAN_PROFILE_TWAIN ? "D=SIN" : "");
+  return n < (int)sizeof body ? frame(buf, cap, body, n) : 0;
+}
+
+size_t brj_scan_req_start_for(uint8_t *buf, size_t cap, brj_scan_profile_t p, int dpi,
+                              brj_scan_mode_t m, int brightness, int contrast,
+                              const brj_scan_px_area_t *a, bool adf) {
+  if (p == BRJ_SCAN_PROFILE_COMPAT)
+    return brj_scan_req_start(buf, cap, dpi, m, brightness, contrast, a);
+  bool wia = p == BRJ_SCAN_PROFILE_WIA;
+  const char *coding = m != BRJ_SCAN_COLOR ? "RLENGTH" : wia ? "JPEG\nJ=MID" : "JPEG\nJ=MIN";
+  char body[256];
+  int n = snprintf(body, sizeof body, "X\nR=%d,%d\nM=%s\nC=%s\nB=%d\nN=%d\n%sA=%d,%d,%d,%d\n%s",
+                   dpi, dpi, mode_code(m), coding, brightness, contrast, wia ? "U=OFF\n" : "",
+                   a->x1, a->y1, a->x2, a->y2, !wia ? "D=SIN\nG=0\n" : adf ? "" : "P=1\n");
   return n < (int)sizeof body ? frame(buf, cap, body, n) : 0;
 }
 

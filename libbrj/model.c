@@ -91,23 +91,57 @@ static const brj_scan_caps_t j470dw_scan = {
     .origin_y_300 = 25,
 };
 
-static const brj_model_t j470dw = {
-    .make_and_model = "Brother MFC-J470DW",
-    .device_id_mdl = "MFC-J470DW",
-    .sizes = j470dw_sizes,
-    .num_sizes = sizeof(j470dw_sizes) / sizeof(j470dw_sizes[0]),
-    .media_types = j470dw_media_types,
-    .num_media_types = sizeof(j470dw_media_types) / sizeof(j470dw_media_types[0]),
-    .margin_left = 300,
-    .margin_right = 300,
-    .margin_top = 300,
-    .margin_bottom = 300,
-    .resolutions = j470dw_resolutions,
-    .num_resolutions = sizeof(j470dw_resolutions) / sizeof(j470dw_resolutions[0]),
-    .scan = &j470dw_scan,
-};
+// Paper and scan area as the Windows drivers know them (scan.md §9).
+#define J470DW_WIN(p, width, length) { \
+    .resolutions = j470dw_scan_resolutions, \
+    .num_resolutions = sizeof(j470dw_scan_resolutions) / sizeof(j470dw_scan_resolutions[0]), \
+    .max_width = width, \
+    .flatbed_max_length = length, \
+    .adf_max_length = 35560, \
+    .profile = p, \
+    .win = {8500, 11693, 14000, 8421, 11614, 13921}, \
+  }
+
+// WIA offers the whole 8.5 in glass. TWAIN's default frame is A4.
+static const brj_scan_caps_t j470dw_scan_wia = J470DW_WIN(BRJ_SCAN_PROFILE_WIA, 21590, 29695);
+static const brj_scan_caps_t j470dw_scan_twain = J470DW_WIN(BRJ_SCAN_PROFILE_TWAIN, 20998, 29695);
+
+#define J470DW(scan_caps) { \
+    .make_and_model = "Brother MFC-J470DW", \
+    .device_id_mdl = "MFC-J470DW", \
+    .sizes = j470dw_sizes, \
+    .num_sizes = sizeof(j470dw_sizes) / sizeof(j470dw_sizes[0]), \
+    .media_types = j470dw_media_types, \
+    .num_media_types = sizeof(j470dw_media_types) / sizeof(j470dw_media_types[0]), \
+    .margin_left = 300, \
+    .margin_right = 300, \
+    .margin_top = 300, \
+    .margin_bottom = 300, \
+    .resolutions = j470dw_resolutions, \
+    .num_resolutions = sizeof(j470dw_resolutions) / sizeof(j470dw_resolutions[0]), \
+    .scan = &scan_caps, \
+  }
+
+static const brj_model_t j470dw = J470DW(j470dw_scan);
+static const brj_model_t j470dw_wia = J470DW(j470dw_scan_wia);
+static const brj_model_t j470dw_twain = J470DW(j470dw_scan_twain);
 
 const brj_model_t *brj_model_j470dw(void) { return &j470dw; }
+
+const brj_model_t *brj_model_j470dw_scan(brj_scan_profile_t p) {
+  return p == BRJ_SCAN_PROFILE_WIA ? &j470dw_wia : p == BRJ_SCAN_PROFILE_TWAIN ? &j470dw_twain
+                                                                              : &j470dw;
+}
+
+bool brj_scan_profile_from_name(const char *name, brj_scan_profile_t *out) {
+  static const char *const names[] = {"compat", "windows-wia", "windows-twain"};
+  for (int i = 0; i < 3; i++)
+    if (strcmp(name, names[i]) == 0) {
+      *out = (brj_scan_profile_t)i;
+      return true;
+    }
+  return false;
+}
 
 const brj_media_size_t *brj_model_find_size(const brj_model_t *m,
                                             const char *pwg_name) {

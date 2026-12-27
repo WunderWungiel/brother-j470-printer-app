@@ -10,7 +10,7 @@ typedef enum { BRJ_ESCL_PNG, BRJ_ESCL_JPEG } brj_escl_format_t;
 const char *brj_escl_format_mime(brj_escl_format_t f);
 
 typedef struct brj_escl_settings_s {
-  brj_scan_request_t rq; // FLATBED or ADF, with neutral brightness and contrast
+  brj_scan_request_t rq; // FLATBED or ADF; compat: neutral brightness and contrast
   brj_escl_format_t format;
 } brj_escl_settings_t;
 

@@ -413,6 +413,7 @@ brj scan --area 0,0,100,150 --resolution 600 -o crop.png
 | `--resolution` | 300 | 100, 150, 200, 300, 400 or 600 dpi |
 | `--area X,Y,W,H` | the whole glass | in mm from the top-left corner of the glass. Glass only |
 | `--brightness`, `--contrast` | 50 | 0–100; 50 leaves the image unchanged |
+| `--profile` | `compat` | `windows-wia` or `windows-twain`: scan as Brother's Windows drivers do. Experimental: not yet tried on a real scanner |
 | `--host H` | `$BRJ_DEVICE_HOST` | the printer's name |
 
 **Formats.** `.jpg` or `.jpeg`, `.png`, and `.pnm`, `.ppm`, `.pgm` or
@@ -504,6 +505,7 @@ service.
 | `BRJ_LISTEN_PORT` | `8631` | the service's print port and web interface |
 | `BRJ_ESCL_PORT` | `8632` | the service's scanner port; also change `airscan.conf` if you set it there |
 | `BRJ_ESCL` | `on` | `off` turns desktop scanning off |
+| `BRJ_SCAN_PROFILE` | `compat` | desktop scanning's `--profile`; experimental, see [Scanning](#scanning) |
 | `BRJ_ESCL_UNSERVED_TIMEOUT_MS` | `120000` | how long a scanned page waits for the app before the scan is cancelled |
 | `BRJ_ESCL_FINISHED_TTL_MS` | `300000` | how long a finished scan job is kept |
 | `BRJ_BUTTONS` | `on` | `off` turns the scan buttons and their page off |

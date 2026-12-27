@@ -374,26 +374,96 @@ automatically; check the panel for a jam or open cover before retrying.
 - Rig gotcha: brscan4 crashes (NULL deref after `getprotobyname("tcp")`) when
   `/etc/protocols` is missing. The image therefore installs `netbase`.
 
-## 9. Windows offline preflight (2026-12-27)
+## 9. The Windows drivers (offline, 2026-12-27)
 
-Only synthetic responses were used. The network INF selects WIA 2 and
-names BrNetSti as the transport. Connecting loaded BrWi212c and BrNetSti.
-The x86 TWAIN client opened TW-Brother MFC-J470DW LAN and verified the
-MFJ470DWN BrTwdFe source in the process alongside BrTwds and BrTwdScn.
-The installed modules matched the installer hashes. JPEG decoder selection,
-LUT reads, colour processing and physical source handling remain unverified.
+Brother's WIA 2 driver (`BrWi212c.dll`, 3.18.1.1) and x86 TWAIN driver
+(`BrTwdFe.ds`, `BrTwdScn.dll`, 3.17) were run in an offline Windows 11 VM
+against `fake54921.py`, which sent a test chart or the recorded bytes of §4.
+Everything here comes from those traces and images, and from the decompiled
+drivers. **None of it has been checked on the real scanner.** The replies to
+`S` and to a lease with `D=SIN` are the fake's own.
 
-At 100 dpi grey each client used one connection without Q. WIA sent S FB
-(synthetic reply 0x80), I, X with U=OFF and P=1. A 64×20 request yielded
-A=0,0,64,17 and a 64×20 BMP with three white rows at the top. TWAIN sent
-I and X with D=SIN, and G=0 on X. Its full-area request used
-A=0,0,832,1161 and delivered an 819×1161 DIB. The fake supplied 20
-gradient rows in each case. Each API reproduced its own output byte for
-byte on replay. These different regions cannot establish an API difference
-in pixel processing. No hardware parity or application parity is claimed.
+### Requests
 
-Use tools/rig/scan/proxy.py NAME.jsonl --fake-port PORT for loopback only.
-It saves ordered events under fixtures/private/re/scan. Inspect with
-tools/scandump.py and replay with tests/integration/fake54921.py --port
-PORT trace FILE.jsonl --pages N. Keep the original trace and payloads
-before PNM conversion. Build the two C# clients using their header comments.
+Each uses one connection, with no `Q` and no `D ADF` probe.
+
+| | WIA 2 | TWAIN |
+|---|---|---|
+| source | `S`, then `FB` or `ADF`; one status byte back | none |
+| lease `I` | `R`, `M`, an empty line | `R`, `M`, `D=SIN` |
+| scan `X` | `R M C [J=MID] B N U=OFF A`, then `P=1` when the glass was asked for | `R M C [J=MIN] B N A D=SIN G=0` |
+
+`B` and `N` are 50 plus the brightness or contrast in -50..50. TWAIN's
+-1000..1000 is divided by 20. WIA goes on whatever byte answers `S` (0x80,
+0xC2, 0xC3 and 0xC5 were tried). It takes 0x00 for no answer and waits
+about 50 s. WIA's threshold property changes nothing on the wire.
+
+### Area
+
+Lengths are in 1/1000 in and all divisions truncate, except where noted.
+
+**WIA.** The paper is 8500×11693 (glass) or 8500×14000 (feeder). The scannable
+part, 8421×11614 or 8421×13921, starts 39 units (0.039 in) from the left and top.
+
+- On the glass, the request leaves out what lies in a margin, and `A` counts
+  from the scannable part. The feeder keeps that margin on both sides whatever the
+  offset.
+- The width in `A` is rounded up to 16 px and shortened in steps of 16 px to
+  end within the lease's width.
+- The page has the size asked for. The image sits at the margin, moved right
+  to a whole byte for line art; everything else is white, including rows the
+  scanner did not send.
+- An area wholly inside a margin fails without a scan.
+
+**TWAIN.** Only the frame's size counts: the driver discards its position.
+The image is the frame less 80 units (0.08 in) in each direction, at most the scannable
+part. The feeder centres it. Pixels are rounded to nearest and the width in
+`A` up to 16 px, and the extra columns are cut off. The default frame is A4,
+8267×11692.
+
+### Image processing
+
+- JPEG rows from the last chunk's row counter on are white, as in §4.3.
+- Brightness and contrast are applied by the driver **as well as** sent. With
+  b and c in -50..50 and d = v - 128, a sample v becomes
+  `t + 128 + 2b` clamped to 0..255, where t is `d*255/(255-4c)` for c > 0 and
+  `d*(255+4c)/255` otherwise, truncated towards zero and not clamped.
+- WIA does this for grey and for each colour channel. TWAIN does it for grey
+  only. Neither does it for line art or for the white it adds.
+- Nothing else changes a sample: no colour table, gamma or sharpening
+  appeared. WIA reads a grey correction table only if the registry has
+  `DeviceData\GrayCorrect`, which this installation does not. Whether
+  `BrLutCm.dat` and `brmfgray.bin` are opened was not traced.
+
+### Status bytes named by the WIA driver
+
+0xC2 no document, 0xC3 document jam, 0xC4 cover open, 0xC5 device busy, 0xC6
+memory full, 0xC8 duplex document length, 0xC9 secure function lock, 0xD0
+illegal parameter, 0xE3 cancelled after a timeout, 0xE5 lamp, 0xE6 A/D
+converter, 0xE7 CCD, 0xEA multiple feed, 0x86 stop key. The driver also
+accepts a "white data" chunk, a header without a payload. Our parser rejects
+it, and no capture holds one.
+
+### In this app
+
+`--profile windows-wia|windows-twain` and `BRJ_SCAN_PROFILE` follow these
+drivers. `compat`, the default, is the brscan4 dialogue of §6. Deliberate
+differences from Windows:
+
+- A glass scan with paper in the feeder, and a feeder scan without paper, are
+  refused. Windows goes on.
+- `--source auto` with WIA uses a separate connection to look at the feeder.
+- The TWAIN profile refuses an area with an offset.
+- With no area given, the feeder scans 14 in. Areas in mm are rounded to the
+  nearest pixel.
+
+Not covered: 1200 dpi, TWAIN's interpolated resolutions, cancelling from
+Windows, TWAIN's private set-area call and the real scanner.
+
+### Captures
+
+`tools/rig/scan/proxy.py NAME.jsonl --fake-port PORT` records a trace, on
+loopback only. `manifest.py` lists the captures with checksums, and
+`tests/integration/test_windows_scan.py` replays them through `brj scan` and
+eSCL. They stay in `fixtures/private/re/scan`. 42 cases were made after the
+rules above were written and were not used to derive them; 24 are repeats.

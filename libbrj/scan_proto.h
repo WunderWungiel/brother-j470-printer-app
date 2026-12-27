@@ -32,6 +32,28 @@ int brj_scan_max_height_px(const brj_scan_caps_t *c, int dpi, bool adf, int leas
 bool brj_scan_area_to_px(const brj_scan_caps_t *c, int dpi, const brj_scan_area_t *a,
                          int max_h_px, brj_scan_px_area_t *out, char *err, size_t errlen);
 
+// What to request and how to lay the image out on the delivered page.
+typedef struct brj_scan_layout_s {
+  brj_scan_px_area_t a; // the X request's A field
+  int width, height;    // the page
+  int left, top;        // the image's place on it; the rest is white
+  int used;             // columns kept of each row; the device sends a.x2 - a.x1
+  bool crop;            // end the page with the last row sent
+} brj_scan_layout_t;
+
+// The layout for area a at dpi under c's profile. Compat: brj_scan_area_to_px's
+// pixels, as they come. Windows: the driver's own rounding, paper margins and
+// row padding (scan.md §9); TWAIN takes no offset. false (err set) for an area
+// that cannot be scanned.
+bool brj_scan_layout(const brj_scan_caps_t *c, int dpi, brj_scan_mode_t m,
+                     const brj_scan_area_t *a, bool adf, int lease_w_px, int lease_h_px,
+                     brj_scan_layout_t *out, char *err, size_t errlen);
+
+// The adjustment the Windows drivers make themselves, after sending the same
+// brightness and contrast (0..100) to the device. false: none for this mode.
+bool brj_scan_tone_table(brj_scan_profile_t p, brj_scan_mode_t m, int brightness, int contrast,
+                         uint8_t out[256]);
+
 #define BRJ_SCAN_PORT 54921
 
 // --- greeting (scan.md §6, §7) ---
@@ -51,6 +73,15 @@ size_t brj_scan_req_adf_probe(uint8_t *buf, size_t cap);                        
 // ESC X. Colour is C=JPEG with J=MID; Grey and Line-art are C=RLENGTH, no J.
 size_t brj_scan_req_start(uint8_t *buf, size_t cap, int dpi, brj_scan_mode_t m,
                           int brightness, int contrast, const brj_scan_px_area_t *a);
+
+// The Windows drivers' requests (scan.md §9). select (WIA only) picks the
+// source before the lease; its reply is one status byte.
+size_t brj_scan_req_select(uint8_t *buf, size_t cap, bool adf);
+size_t brj_scan_req_lease_for(uint8_t *buf, size_t cap, brj_scan_profile_t p, int dpi,
+                              brj_scan_mode_t m);
+size_t brj_scan_req_start_for(uint8_t *buf, size_t cap, brj_scan_profile_t p, int dpi,
+                              brj_scan_mode_t m, int brightness, int contrast,
+                              const brj_scan_px_area_t *a, bool adf);
 
 // --- replies (scan.md §3) ---
 
