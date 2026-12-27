@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Framework csc /unsafe /platform:x86 twainscan.cs
-// twainscan [OUTPUT_PREFIX [hex-capability=integer ...]]
+// twainscan [OUTPUT_PREFIX [hex-capability=integer | layout=LEFT,TOP,RIGHT,BOTTOM ...]]
+// The layout is in 1/1000 inch.
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -59,6 +60,27 @@ unsafe class TwainScan {
             }
             Console.WriteLine();
         }
+    }
+    static int Fix(int thousandths) { // TW_FIX32 is 16.16 with the whole part first
+        long v = (long)Math.Round(thousandths * 65536 / 1000.0);
+        return (int)((v >> 16 & 0xffff) | (v & 0xffff) << 16);
+    }
+    static void Layout(Identity* app, Identity* ds, string value) {
+        string[] sides = value.Split(',');
+        int* layout = stackalloc int[7];
+        for (int i=0; i<4; ++i) layout[i] = Fix(int.Parse(sides[i]));
+        layout[4] = layout[5] = layout[6] = 1;
+        ushort rc = Entry(app,ds,2,0x102,6,layout);
+        Console.WriteLine("requested layout {0} rc={1}",value,rc);
+        if (rc != 2) Check(rc);
+    }
+    static void DumpLayout(Identity* app, Identity* ds, string stage) {
+        int* layout = stackalloc int[7];
+        ushort rc = Entry(app,ds,2,0x102,1,layout);
+        Console.Write("{0} layout rc={1}",stage,rc);
+        for (int i=0; i<4; ++i)
+            Console.Write(" {0:F5}",(short)layout[i] + (ushort)(layout[i] >> 16) / 65536.0);
+        Console.WriteLine();
     }
     static void Set(Identity* app, Identity* ds, string setting) {
         string[] pair = setting.Split('=');
@@ -137,10 +159,14 @@ unsafe class TwainScan {
                 if (!native) throw new Exception("native LAN source not loaded");
                 Dump(&app,&ds,3,"default");
                 Dump(&app,&ds,1,"supported");
+                DumpLayout(&app,&ds,"default");
                 if (args.Length == 0) return;
                 Set(&app,&ds,"103=0");
-                for (int i=1; i<args.Length; ++i) Set(&app,&ds,args[i]);
+                for (int i=1; i<args.Length; ++i)
+                    if (args[i].StartsWith("layout=")) Layout(&app,&ds,args[i].Substring(7));
+                    else Set(&app,&ds,args[i]);
                 Dump(&app,&ds,2,"returned");
+                DumpLayout(&app,&ds,"returned");
                 Transfer(&app,&ds,parent,args[0]);
             } finally { Entry(&app,null,1,3,0x402,&ds); }
         } finally { Entry(&app,null,1,4,0x302,&parent); }

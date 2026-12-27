@@ -7,7 +7,8 @@
     fake54921.py --port P synth [--busy] [--adf N] [--pages K] [--rows R]
                                 [--width W] [--drop-after-rows N]
                                 [--row-delay-ms N] [--greeting-delay-ms N]
-                                [--last-row-marker PATH]
+                                [--last-row-marker PATH] [--chart]
+                                [--recorded case.pcap] [--select-reply HEX]
 
 Listens on 127.0.0.1:P (P = 0 picks a free port) and prints
 `listening <port>` on stdout once bound.
@@ -31,11 +32,19 @@ synth: a scripted grey device that serves connections until killed.
   --greeting-delay-ms N  wait N ms after accept, before the greeting (default 0)
   --last-row-marker PATH  touch PATH after the final row, before end-of-page
 Rows are raw (0x40) chunks holding a left-to-right gradient.
+  --select-reply HEX   answer the source request ESC S with this byte (default 80)
+  --chart              fill the whole area with a test chart in the X request's
+                       own encoding (Colour needs cjpeg); --rows then caps the
+                       rows sent, as at the end of the paper
+  --recorded PCAP      answer X with the capture's image bytes when the area,
+                       mode and resolution are the same, else with the chart
 """
 import argparse
 import os
+import random
 import socket
 import struct
+import subprocess
 import sys
 import time
 
@@ -141,10 +150,12 @@ def run_replay(srv, path, pages=None):
 
 # --- synth ---
 
-def lease_reply(dpi, adf):
-    w_px = round(210 * dpi / 25.4)
-    h_mm, h_px = (0, 0) if adf else (295, 3484 * dpi // 300)
-    body = f"{dpi},{dpi},{1 if adf else 2},213,{w_px},{h_mm},{h_px},".encode() + b"\0"
+def lease_reply(dpi, adf, mode=None):
+    """The values of scan.md §3: Grey at 1200 dpi leases 600 across."""
+    xdpi = 600 if dpi == 1200 and mode == "GRAY64" else dpi
+    h_mm, h_px = (0, 0) if adf else (295, 13937 * dpi // 1200)
+    body = (f"{xdpi},{dpi},{1 if adf else 2},213,{10110 * xdpi // 1200},{h_mm},{h_px},"
+            .encode() + b"\0")
     return bytes([0x00]) + struct.pack("<H", len(body)) + body
 
 
@@ -156,7 +167,107 @@ def page_end(page):
     return struct.pack("<BHHB", 0x82, 0x0007, page, 0x84) + bytes(4)
 
 
+def packbits(row):
+    """PackBits, runs of 3 or more (scan.md §4.2)."""
+    out, lit, i = bytearray(), bytearray(), 0
+    def flush():
+        for p in range(0, len(lit), 128):
+            part = lit[p:p + 128]
+            out.append(len(part) - 1)
+            out.extend(part)
+        lit.clear()
+    while i < len(row):
+        n = 1
+        while n < 128 and i + n < len(row) and row[i + n] == row[i]:
+            n += 1
+        if n > 2:
+            flush()
+            out.extend((257 - n, row[i]))
+        else:
+            lit.extend(row[i:i + n])
+        i += n
+    flush()
+    return bytes(out)
+
+
+def chart_rows(width, height, channels, seed=1):
+    """8-bit rows in bands of 16: every level, noise, single dots, blocks, flat."""
+    rng = random.Random(seed)
+    for y in range(height):
+        band, n = y // 16 % 5, width * channels
+        if band == 0:
+            row = bytes((x * (c + 1) + y * 7) & 255 for x in range(width)
+                        for c in range(channels))
+        elif band == 1:
+            row = rng.randbytes(n)
+        elif band == 2:
+            row = bytearray(b"\xff" * n if y // 80 % 2 else bytes(n))
+            for i in range(y * 5 % 23, n, 23):
+                row[i] ^= 0xff
+            row = bytes(row)
+        elif band == 3:
+            row = bytes((40 * (x // 8 % 6) + 17 * c) & 255 for x in range(width)
+                        for c in range(channels))
+        else:
+            row = bytes([(y // 80 * 37 + 90) & 255]) * n
+        yield row
+
+
+def chart_page(x, page, rows):
+    """The image chunks of one page, without its end mark."""
+    a = [int(v) for v in x.fields["A"].split(",")]
+    width, height = a[2] - a[0], a[3] - a[1]
+    mode, out = x.fields["M"], bytearray()
+    if x.fields.get("C") == "JPEG":
+        ppm = b"P6 %d %d 255\n" % (width, height) + b"".join(chart_rows(width, height, 3, page))
+        jpeg = subprocess.run(["cjpeg", "-quality", "80", "-sample", "2x2", "-dct", "int"],
+                              input=ppm, stdout=subprocess.PIPE, check=True).stdout
+        for p in range(0, len(jpeg), 65524):
+            part = jpeg[p:p + 65524]
+            done = min(height, height * (p + len(part)) // len(jpeg))
+            out += struct.pack("<BHHBHHH", 0x64, 7, page, 0x84, done, 0, len(part)) + part
+        return bytes(out)
+    n = (width + 7) // 8 if mode in ("TEXT", "ERRDIF") else width
+    for row in chart_rows(n, min(height, rows), 1, page):
+        packed = packbits(row)
+        cid, data = (0x42, packed) if len(packed) < n else (0x40, row)
+        out += struct.pack("<BHHBHHH", cid, 7, page, 0x84, 0, 0, len(data)) + data
+    return bytes(out)
+
+
+def recorded_scan(path, x):
+    """The capture's server bytes after X, or None when X asks for another image."""
+    for stream in pcap.read_tcp_streams(path, scandump.PORT):
+        data = None
+        for dirn, part in stream.events:
+            if dirn == "c":
+                req = scandump.parse_requests(part)[-1]
+                extent = [int(v) for v in req.fields.get("A", "0,0,0,0").split(",")]
+                want = [int(v) for v in x.fields["A"].split(",")]
+                same = req.type == "X" and all(req.fields[k] == x.fields.get(k) for k in "RMC") \
+                    and extent[2] - extent[0] == want[2] - want[0] \
+                    and extent[3] - extent[1] == want[3] - want[1]
+                data = bytearray() if same else None
+            elif data is not None:
+                data += part
+        if data:
+            return bytes(data)
+    return None
+
+
 def synth_scan(conn, args, x):
+    if args.recorded:
+        data = recorded_scan(args.recorded, x)
+        print("recorded image" if data else "no recorded image, using the chart",
+              file=sys.stderr, flush=True)
+        if data:
+            send(conn, data)
+            return True
+    if args.chart or args.recorded:
+        for page in range(1, (args.adf or args.pages) + 1):
+            send(conn, chart_page(x, page, args.rows or 1 << 30) + page_end(page))
+        send(conn, b"\x80")
+        return True
     a = [int(v) for v in x.fields["A"].split(",")]
     width = args.width or a[2] - a[0]
     row = bytes(i * 255 // max(width - 1, 1) for i in range(width))
@@ -192,10 +303,10 @@ def synth_conn(conn, args):
             send(conn, Q_REPLY)
         elif req.type == "I":
             dpi = int(req.fields["R"].split(",")[0])
-            send(conn, lease_reply(dpi, args.adf > 0))
+            send(conn, lease_reply(dpi, args.adf > 0, req.fields["M"]))
         elif req.type == "S":
             # Synthetic source acknowledgement, unverified on hardware.
-            send(conn, b"\x80")
+            send(conn, bytes([args.select_reply]))
         elif req.type == "D":
             send(conn, bytes([0x80 if args.adf else 0xC2]))
         elif req.type == "X":
@@ -231,15 +342,20 @@ def main(argv):
     sp.add_argument("--busy", action="store_true")
     sp.add_argument("--adf", type=int, default=0)
     sp.add_argument("--pages", type=int, default=1)
-    sp.add_argument("--rows", type=int, default=20)
+    sp.add_argument("--rows", type=int, default=None)
     sp.add_argument("--width", type=int, default=0)
     sp.add_argument("--drop-after-rows", type=int, default=None)
     sp.add_argument("--row-delay-ms", type=int, default=0)
     sp.add_argument("--greeting-delay-ms", type=int, default=0)
     sp.add_argument("--last-row-marker")
+    sp.add_argument("--chart", action="store_true")
+    sp.add_argument("--recorded")
+    sp.add_argument("--select-reply", type=lambda v: int(v, 16), default=0x80)
     args = ap.parse_args(argv)
     if args.cmd == "synth" and (args.row_delay_ms < 0 or args.greeting_delay_ms < 0):
         sp.error("delays must be nonnegative")
+    if args.cmd == "synth" and args.rows is None:
+        args.rows = 0 if args.chart or args.recorded else 20
     srv = listen(args.port)
     if args.cmd == "replay":
         return run_replay(srv, args.pcap)

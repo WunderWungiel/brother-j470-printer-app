@@ -57,7 +57,7 @@ class Trace(unittest.TestCase):
         from types import SimpleNamespace
         peer = Peer(b"\x1bS\nFB\n\x80")
         with self.assertRaises(fake.ClientClosed):
-            fake.synth_conn(peer, SimpleNamespace(greeting_delay_ms=0, busy=False))
+            fake.synth_conn(peer, SimpleNamespace(greeting_delay_ms=0, busy=False, select_reply=0x80))
         self.assertEqual(peer.sent, fake.GREETING_OK + b"\x80")
 
     def test_incomplete(self):
@@ -97,6 +97,20 @@ class Trace(unittest.TestCase):
         scandump._parse_chunks(sess, chunk, 0, None)
         self.assertEqual(sess.pages[0].payloads, [b"abc"])
         self.assertEqual(sess.pages[0].rows, [b"abc"])
+
+    def test_chart(self):
+        for packed in [b"", b"a", b"aab", b"aaab" * 90, bytes(300), bytes(range(256))]:
+            self.assertEqual(scandump.unpackbits(fake.packbits(packed)), packed)
+        for mode, width, size in [("GRAY64", 48, 48), ("TEXT", 48, 6)]:
+            x = scandump.parse_requests(
+                f"\x1bX\nR=100,100\nM={mode}\nC=RLENGTH\nA=0,3,{width},203\n".encode()
+                + b"\x80")[0]
+            sess = scandump.Session()
+            data = fake.chart_page(x, 1, 1 << 30) + fake.page_end(1) + b"\x80"
+            self.assertEqual(scandump._parse_chunks(sess, data, 0, x), len(data))
+            self.assertEqual({len(r) for r in sess.pages[0].rows}, {size})
+            self.assertEqual(len(sess.pages[0].rows), 200)
+            self.assertEqual({c[0] for c in sess.pages[0].chunks}, {0x40, 0x42})
 
 
 if __name__ == "__main__":
