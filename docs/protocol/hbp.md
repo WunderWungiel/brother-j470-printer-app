@@ -503,7 +503,8 @@ emitted pass that covers it, i.e. the one with `0 ≤ y − p ≤ 202·80` and
   `D FF` on colour passes (317 of 322). The 5 exceptions are mostly-K
   passes on `edge-marks` pages. The Windows driver decides by ink density per
   tile; the rule is in `docs/superpowers/plans/2026-12-27-windows-parity.md`.
-- **Duplex2** (`2S 02`): `D 00` on every pass.
+- **Duplex2** (`2S 02`): `D 00` on every pass (Linux filter; Windows mixes
+  `00` and `FF`).
 - **Plain mono (`I 0x40`)**, **HQ** (both border modes), and
   **bidirectional off** (header `D FF`): no per-pass `D`.
 - `libbrj`'s rule: `D 00` for K-only passes, `D FF` for any pass with C, M or

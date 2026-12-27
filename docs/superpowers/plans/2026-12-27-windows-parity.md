@@ -4,11 +4,11 @@
 
 **Goal:** For every setting in Brother's Windows print dialog, send the printer the same page Brother's Windows driver sends for the same pixels.
 
-**Architecture:** The reference is the real driver, running in a Windows 11 VM and printing to a file. 108 captured jobs, plus 37 from an independent review, are stored privately; a comparison tool checks every dot, pass and header byte of ours against them. Work goes: page geometry, bands and halftone state, stream, then two new kernels (one for Draft, one for Photographic and all photo papers), then options.
+**Architecture:** The reference is the real driver, running in a Windows 11 VM and printing to a file. 108 captured jobs, plus 37 from the first of two independent reviews, are stored privately; a comparison tool checks every dot, pass and header byte of ours against them. Work goes: page geometry, bands and halftone state, stream, then two new kernels (one for Draft, one for Photographic and all photo papers), then options, then dither, which is an engine of its own.
 
 **Tech Stack:** C11, meson, CUPS/PAPPL, Python 3 (stdlib) for tools and tests; private Windows captures as test data.
 
-**Spec:** `docs/protocol/hbp.md`. Evidence: `fixtures/private/win-vm/` (`README.md`, `captures/matrix/`, `captures/review/`, `rig/`). Scanning has its own plan: `2026-12-27-windows-scan-parity.md`.
+**Spec:** `docs/protocol/hbp.md`. Evidence: `fixtures/private/win-vm/` (`README.md`, `captures/matrix/`, `captures/review/`, `rig/`). The second reviewer's models in `rig/review2/` (`sim.c` Normal, `draft.c`, `photo.c`, `irule.c`) reproduce the captures from these rules; they contain Brother-derived data, so use them for checking and never commit them. Scanning has its own plan: `2026-12-27-windows-scan-parity.md`.
 
 ## Where we are
 
@@ -85,13 +85,13 @@ Borderless `S` is −62 −58 −62 −58, except Letter −62 −58 −38 −34
 | 5×7 | 3212×4412 | 3000×4200 | 189120 |
 | 5×8 | 3212×5012 | 3000×4800 | 205920 |
 
-Applications draw onto the enlarged page, so Windows prints borderless slightly bigger than the paper. On the paper itself, the A4 area starts at about −62,−62. A custom size sends size code `FF` followed by an extra `b` field (`62 01` in the 100×150 mm capture), not decoded yet. A3 and Ledger are scaled onto A4 by the driver and are out of scope.
+Windows adds 212 pixels in each direction, whatever the size, and applications draw onto that page. A picture fitted to it prints slightly bigger than the paper. Stretching a paper-sized page to it would distort it: A4 by 4.3 % across but 3.0 % down, 4×6 by 8.8 % and 5.9 %. On the paper itself, the A4 area starts at about −62,−62. A custom size sends size code `FF` followed by an extra `b` field (`62 01` in the 100×150 mm capture). Its bands, dots and direction bytes follow the normal rules; only the `b` field and the area formula are open. A3 and Ledger are scaled onto A4 by the driver and are out of scope.
 
-**Stream differences from ours:** `T 01` (ours 03), 2 NULs after `X` (ours 4610), `4Y<user>\0` in the header, one `I` per band in the body, the `S` values above. The last envelope pass sits at the feed total (C5: 174880) and we drop it. In a one-sided job of several pages, a byte `t` (0x74) comes before the form feed on every page but the last; two-sided jobs have none.
+**Stream differences from ours:** `T 01` (ours 03), 2 NULs after `X` (ours 4610), `4Y<user>\0` in the header, one `I` per band in the body, the `S` values above. The last envelope pass sits at the feed total (C5: 174880) and we drop it. Feed totals follow the existing rule in `hbp.md` §7.3 with `T_end` 291760 for A4 plain Normal, on both sides of a sheet: the total depends on where the last pass with ink is. In a one-sided job of several pages, a byte `t` (0x74) comes before the form feed on every page but the last; two-sided jobs have none.
 
-**Where `I` goes:** at the start of each band, while a pass is written once its last row exists. This predicts C5 completely. On A4, Letter and A5 the last passes come later than predicted; not worked out yet.
+**Where `I` goes:** at the start of each band; a pass is written in the band where its last row ends. In 300 dpi rows, `end = first row + 209` (210 for borderless and envelopes); the pass follows `I` number `ceil(end / (band height / 2))`, or the last `I` if `end` is past the page. Right for every pass on 60 of 61 plain Normal pages; the exception is pass 7 of `bl-a6` (Windows 34, rule 35). Not tested on other modes. Borderless pages also write their blank 210-row feeds inside the bands; do not merge them.
 
-**Copies:** two copies of a two-page job are sent as pages 1,1,2,2 one-sided and 1,2,1,2 two-sided. Every repeat is byte-identical and moves no state. With both one-sided copies sent this way, the job ends without a form feed. Whether an application's own "collate" changes this was not tested.
+**Copies:** two copies of a two-page job are sent as pages 1,1,2,2 one-sided and 1,2,1,2 two-sided. Every repeat is byte-identical and moves no state. With DEVMODE collate set (`y-coll`), one-sided copies become 1,2,1,2. One-sided jobs with copies end without a form feed either way.
 
 **Landscape:** the portrait pixel (X, Y) is the landscape pixel (6875 − Y, X). Dots are exact with that turn and wrong with the opposite one.
 
@@ -102,7 +102,7 @@ n = 0; H = height
 repeat: n++;  stop if H < 500 and height <= n*H;  H = floor8((n + height) / (n + 1))
 ```
 
-`height` is the page height in the mode's own lines (3438 for Draft A4). A4 gives 20 × 344, Letter 27 × 240, A5 55 × 88, C5 46 × 96. This predicts the band count of 103 of the 107 captures checked; the others are ink save (1 band, three captures) and A3 (scaled). The 108th, the custom size, is not decoded. Memory does not matter: 10 jobs were identical with 3 GB and 8 GB.
+`height` is the page height in the mode's own lines (3438 for Draft A4). A4 gives 20 × 344, Letter 27 × 240, A5 55 × 88, C5 46 × 96. This predicts the band count of 103 of the 107 captures checked; the others are ink save (1 band, three captures) and A3 (scaled). The custom size fits too. Memory does not matter: 10 jobs were identical with 3 GB and 8 GB, and 12 with 2.5 GB.
 
 **Halftone state** (plain Normal, checked dot for dot, including three pages, a blank page between, and blank bands at the top and in the middle):
 - Each band is halftoned only between its own leftmost and rightmost non-white pixel. Errors outside that span stay as they were.
@@ -111,12 +111,12 @@ repeat: n++;  stop if H < 500 and height <= n*H;  H = floor8((n + height) / (n +
 - At each page start these reset: error rows (to the seed tables), phase, left-right direction, carried ink line. These carry over from the page before: noise row and drift index.
 - A turned page is cut into bands from the source page's top, then processed bottom up.
 
-**Direction byte per pass** (plain Normal colour, bidirectional on, not envelopes). Right on every bordered pass tested, all sizes, two-sided and slow-drying; a reference version is `rig/review/drule.py`.
+**Direction byte per pass** (plain Normal colour, bidirectional on, not envelopes). Right on every pass tested: all sizes, bordered and borderless, two-sided and slow-drying. `rig/review/drule.py` is a reference for 209-row passes only.
 
 - A counter `k` starts at 0 in each pass and counts only rows really halftoned; rows of all-white bands do not advance it. Tile row = `(k + 1) / 16`, so the first tile has 15 rows. Tile rows from 13 on are not looked at. *(code)*: the first pixel handled in each row still uses `k / 16`.
 - Column width is `w = W / (W / 49)`, integer division; tile column = `x / w`. Columns past the last are not looked at.
 - `total` is the tile's C+M+Y ink, `dark` the C+M+Y ink of its pixels with K ≥ 56. Take ink after vertical smoothing and before head correction.
-- Divide both by `rows × columns × 3069`. Here `rows` is 16, or 17 for the last tile; `columns` is `w`, or `w + W % w` for the last. These divisors stay fixed even where fewer pixels were counted.
+- Divide both by `rows × columns × 3069`. Here `rows` is 16, or for the last tile 17 in a 209-row pass and 18 in a 210-row pass (borderless; `bl-photo46` pass 3 shows it); `columns` is `w`, or `w + W % w` for the last. These divisors stay fixed even where fewer pixels were counted.
 - A pass of `n` < 209 rows has `n / 16` tile rows, at least 1; the last one's `rows` is `n − 16 × (tiles − 1)`.
 - Send `D FF` if any tile exceeds a limit, else `D 00`. The "first and last" limits apply to tile rows 0 and 12 only.
 
@@ -144,16 +144,19 @@ repeat: n++;  stop if H < 500 and height <= n*H;  H = floor8((n + height) / (n +
 | Transparency | Normal | 0304 | 31 | 00010053 | 8007 | 2030 | 203 | FF |
 
 - Draft works on a **300 dpi** page (2410×3438 for A4), not 150 dpi. The 150 dpi modes 10F/10E are never selected by the dialog.
-- **Two kernels** *(code)*. Draft (quality 205, table rows 4205, envelope 4215, two-sided and slow-drying 4225) runs `0x43b8d0`, which shares its head-correction helper `FUN_0042fabc` with plain Normal's `0x43c530`. Photographic and every photo paper (rows 45xx, 46xx, 47xx) run `0x43e1f0`, with helper `FUN_0042fb40`.
-- The dot-level rows start at `0x53fb40`, 0x68 bytes each *(code)*: plain Photographic `4500`; glossy and BP71 `4540`, `4640`, `4740`; inkjet and matte `4650`; transparency `4640`. The nozzle correction entry comes from the table at `0x5a66e0` (media, quality, offset).
-- Glossy and BP71 use quality 508 instead of 600 at Fast for paper ids 109, 110, 116 and 118 *(code)*; seen on 4×6 and 3.5×5, bordered and borderless.
-- Two-sided Draft tables *(code)*: `BRPRI13AH.BCM` tags 8810/C810 colour, 8800/C800 grey.
+- **Two kernels** *(code)*. Draft (quality 205, table rows 4205, envelope 4215, two-sided and slow-drying 4225) runs `0x43b8d0`, which shares its head-correction helper `FUN_0042fabc` with plain Normal's `0x43c530`. Photographic and every photo paper (rows 45xx, 46xx, 47xx) run `0x43e1f0`, with helper `FUN_0042fb40`. Both use the same diffusion as `plain.c`, with 3 dot sizes and no vertical smoothing. Dither uses neither (Task 12).
+- Droplet correction is off for Draft; nozzle correction stays *(code)*.
+- **Where dot levels come from.** One-sided plain and envelopes: rows in the DLL at `0x53fb40`, 0x68 bytes each (Draft `4205`, envelope `4215`; Photographic `4500`, envelope `4510`). Everything whose colours come from a `.bcm` file: that file's `Exxx` block, which also holds the noise shift. Checked: with the block, `plain-draft-long-c`, `plain-photo-long-c`, `glossy-q3-c` and `inkjet-q4-c` have 0 differing dots; with the DLL row, three of these were tried and each had millions. The nozzle correction entry comes from the table at `0x5a66e0` (media, quality, offset).
+- Glossy and BP71 use quality 508 instead of 600 at Fast for paper ids 0x109, 0x110, 0x116 and 0x118 (265, 272, 278, 280) *(code)*; seen on 4×6 and 3.5×5, bordered and borderless.
+- Two-sided tables, all in `BRPRI13AH.BCM` (lattice/curves/levels): Draft 8810/C810/E810 colour, 8800/C800/E800 grey; Photographic 8813/C813/E813 colour, 8803/C803/E803 grey.
+- One-sided Draft uses the DLL's own curves at `0x472770` with ink limit 3072 *(code)*.
+- Slow-drying loads `BRPRI13AG.BCM` (87xx), whose blocks equal those in `AH`. Two-sided mode 2 loads `BRPRI13AI.BCM` (89xx), with other curves and limits *(code)*. Its direction bytes are mixed on colour pages; which limits it uses is open.
 - Plain has no High entry. Inkjet and matte give the same bytes as each other.
 - The dialog's Normal on inkjet and matte is quality **3** with byte 181=3. The captures named `inkjet-q2` and `bp60-q2` are not Normal; use `captures/review/x-inkq3` and `x-bp60q3`.
 - Grey is a true black-only stream on plain one-sided pages only. On photo papers, two-sided and slow-drying pages it is sent as colour.
 - Colour mode defaults: plain vivid, every other paper natural.
-- Glossy and BP71 use no black ink.
-- Two-sided back pages: long edge is turned, with third margin 64 (Draft 56) and total 277600, or 289800 in 58 passes for Photographic; short edge is not turned and has the front's values. The header has `2S mode`, `2R side`.
+- Glossy, BP71 and transparency use no black ink.
+- Two-sided back pages: long edge is turned, with third margin 64 (Draft 56); short edge is not turned and has the front's values. The header has `2S mode`, `2R side`.
 
 **Options and their DEVMODE bytes** (offsets equal `ctx` offsets):
 
@@ -190,6 +193,8 @@ repeat: n++;  stop if H < 500 and height <= n*H;  H = floor8((n + height) / (n +
 **Interfaces:**
 - Produces: `cmp WIN OURS`, one JSON line per page: `{"page", "header": {field: [win, ours]}, "passes_equal", "d_equal", "total": [w, o], "inks": {"C": {"win", "ours", "differ"}, …}}`. `cases.py` maps a capture name to `brj hbp` options, page generator arguments and status `exact`, `dots` or `todo`.
 
+- Capture new jobs on queues M0–M2. The saved defaults of `J470` were changed while mapping the dialog.
+
 - [ ] **Step 1:** Write the test. It skips unless `captures/matrix/SHA256SUMS` exists and matches. An `exact` case asserts 0 differing dots, equal passes, equal `D`, equal header apart from `4Y`, and more than 0 dots. A `dots` case asserts the dots and passes only. A `todo` case must still differ, so a fixed case has to be promoted. Expected: FAIL, tool missing.
 - [ ] **Step 2:** Port the generator and comparison from `rig/genpwg.c` and `rig/cmpc.c`, one statement per line, with bounds checks on the stream. Fix what the review found in `cmpc.c`: a different page count must fail, no row may be dropped or overwritten silently, all `D` bytes are compared, and `t` is understood. `rig/review/dec.py` is an independent second opinion.
 - [ ] **Step 3:** Teach `hbpdump.py` the `4Y` field, the `t` byte, `I` inside the body, and short header padding.
@@ -202,7 +207,7 @@ repeat: n++;  stop if H < 500 and height <= n*H;  H = floor8((n + height) / (n +
 
 - [ ] **Step 1:** Model tests from the table above for every size, bordered and borderless, including row bytes (A4 2412: width rounded up to 8 pixels). Expected: FAIL.
 - [ ] **Step 2:** Replace the layouts. The printer-matched path uses the same page area.
-- [ ] **Step 3:** Borderless: map the CUPS page (paper size) onto Windows' area. Proposed: enlarge the page to Windows' enlarged size, as Windows does. The alternative keeps the exact size and risks thin white edges. Show the owner both on screen and let them decide before writing it.
+- [ ] **Step 3:** Borderless: map the CUPS page (paper size) onto Windows' area. Proposed: scale the page evenly until it fills Windows' enlarged size, then crop the overhang equally on both sides. The alternative keeps the exact size and risks thin white edges. Do not stretch the two directions differently. Show the owner both on screen and let them decide before writing it.
 - [ ] **Step 4:** The Linux filter captures no longer line up. Keep comparing them by dots at their own offset, through a test-only layout.
 - [ ] **Step 5:** Test that a 300 dpi page and a 600 dpi page put a one-inch box within one 300 dpi pixel of each other, and that borderless ink reaches the first and last column.
 - [ ] **Step 6:** Commit.
@@ -226,11 +231,11 @@ typedef struct brj_plain_state brj_plain_state_t;  // noise row and drift; owned
 
 **Files:** Modify `libbrj/hbp_writer.c`, `libbrj/hbp_settings.c`, `libbrj/hbp_job.c`, `src/driver.c`, `tests/test_hbp_writer.c`, `tests/test_hbp_job.c`, `hbp.md` §4 and §7.2–7.4
 
-- [ ] **Step 1:** Writer tests: `T 01`, 2 NULs after `X`, `t` between one-sided pages, last envelope pass at the feed total, long edge turning side 2 with third margin 64 and total 277600. Expected: FAIL.
+- [ ] **Step 1:** Writer tests: `T 01`, 2 NULs after `X`, `t` between one-sided pages, last envelope pass at the feed total, long edge turning side 2 with third margin 64, a blank back page feeding to 291760, and the total 277600 for the pattern page. Expected: FAIL.
 - [ ] **Step 2:** Implement. Leave the `4Y` user field out: it only carries the login name. Record that as our one deliberate difference.
-- [ ] **Step 3:** Work out where `I` and the passes interleave, from the byte offsets in the A4, Letter and A5 captures, then implement. If the rule stays unclear, compare without `I` positions and say so in `hbp.md`.
-- [ ] **Step 4:** Implement the direction rule exactly as listed. `plain.c` reports per-row tile sums; the writer adds them up per pass. Unit-test each limit just below and just above, and a pass that starts with a white band.
-- [ ] **Step 5:** Copies: one-sided uncollated jobs repeat each finished page; two-sided and collated jobs repeat the document. The job's IPP collation request decides. Repeats reuse the finished bytes.
+- [ ] **Step 3:** Implement where `I` goes. Look at `bl-a6` pass 7 first; if it stays unexplained, keep that one case at `dots` and note it in `hbp.md`.
+- [ ] **Step 4:** Implement the direction rule exactly as listed. `plain.c` reports per-row tile sums; the writer adds them up per pass. Unit-test each limit just below and just above, a pass that starts with a white band, and a 210-row pass.
+- [ ] **Step 5:** Copies: one-sided uncollated jobs repeat each finished page; two-sided and collated jobs repeat the document. The job's IPP collation request decides. Repeats reuse the finished bytes. For JPEG and PNG, PAPPL sends copies as extra pages, which would move the page-to-page state: detect the repeats or take over the copying.
 - [ ] **Step 6:** Landscape: print a landscape test page through CUPS and compare the turn with `captures/review/r-land`.
 - [ ] **Step 7:** Promote to `exact`: every plain Normal case, bordered, borderless, envelopes, two-sided, multi-page and copies. Restore the "matches Windows" wording in the docs for exactly these. Commit.
 
@@ -239,7 +244,7 @@ typedef struct brj_plain_state brj_plain_state_t;  // noise row and drift; owned
 **Files:** Create `libbrj/ink.[ch]`, `libbrj/draft.[ch]`, `libbrj/draft_tables.c`, `tests/test_draft.c`; modify `plain.c`, `head.[ch]`, `hbp_settings.[ch]`, `hbp_job.c`, `gen-plain-tables.py`, docs
 
 - [ ] **Step 1:** Move colour conversion to `ink.c`; all promoted cases stay exact. Commit separately.
-- [ ] **Step 2:** Generate Draft's tables: rows 4205, 4215 and 4225 of the table at `0x53fb40`, the lattices and curves the loader picks for quality 205, and the two-sided tags listed above.
+- [ ] **Step 2:** Generate Draft's tables: DLL rows 4205 and 4215 for one-sided and envelope levels, the one-sided curves and limit, and all six two-sided blocks including E810 and E800.
 - [ ] **Step 3:** Port kernel `0x43b8d0` to `draft.c`, reusing `band.c`. Compare it with `0x43c530` first: share code with `plain.c` where the two agree. Unit tests: blank page has no ink, dots never exceed 3, turned page mirrors rows, no head data is fine.
 - [ ] **Step 4:** Draft takes a 300 dpi page. From 600 dpi input, average 2×2 pixels; that averaging is ours, so the tests feed 300 dpi pages.
 - [ ] **Step 5:** Promote every `plain-draft-*` pattern case, including C5, two-sided and grey. Drop "20 % less ink" from the docs. Commit.
@@ -249,26 +254,26 @@ typedef struct brj_plain_state brj_plain_state_t;  // noise row and drift; owned
 **Files:** Create `libbrj/fine.[ch]`, `libbrj/fine_tables.c`, `tests/test_fine.c`; modify `head.[ch]`, `hbp_settings.c`, `hbp_writer.c`, `src/driver.c`, docs
 
 - [ ] **Step 1:** Port kernel `0x43e1f0` with its per-dot functions and head helper `FUN_0042fb40` to `fine.c`. This is a full port, not a new layout. Same four unit tests as Draft.
-- [ ] **Step 2:** Writer tests from the captures: 207 rows, step 4140; C5's four overlapping passes 20 units apart every 16800; back page total 289800. Expected: FAIL.
-- [ ] **Step 3:** Add the layout and quality 500. Tables: the DLL's own for plain, row 4500.
+- [ ] **Step 2:** Writer tests from the captures: 207 rows, step 4140; C5's four overlapping passes 20 units apart every 16800; feed total 289800 on both sides. Expected: FAIL.
+- [ ] **Step 3:** Add the layout and quality 500. Tables: the DLL's own with rows 4500 and 4510 (envelope); two-sided from `BRPRI13AH.BCM` as listed.
 - [ ] **Step 4:** Promote the `plain-photo-*` pattern cases. `brother-quality=photographic` stops falling back to Normal. Commit.
 
 ### Task 7: Inkjet, matte, glossy, transparency
 
-- [ ] **Step 1:** Generate tables from `BRPRI13AA.BCM` (inkjet, matte), `AD` (glossy), `AE` (BP71), `AF` (transparency), natural colour first, then vivid and grey.
-- [ ] **Step 2:** Add layouts one at a time, each with writer tests from its capture: 600 bordered, transparency, 700, 508, then the three borderless ladders (`P` third byte `ca`, `ce`, `d0`).
+- [ ] **Step 1:** Generate tables from `BRPRI13AA.BCM` (inkjet, matte), `AD` (glossy), `AE` (BP71), `AF` (transparency), natural colour first, then vivid and grey, each with its `Exxx` levels.
+- [ ] **Step 2:** Add layouts one at a time, each with writer tests from its capture: 600 bordered, transparency, 700, 508, then the three borderless ladders (`P` third byte `ca`, `ce`, `d0`). Unsolved: Windows leaves out one dot row near the bottom of `gbl-letter` and `gbl-photo46`, and about 2000 dots per ink differ near the bottom of `gbest-bl46` and `gbest-blphotol`. Explain these before promoting the four cases.
 - [ ] **Step 3:** Offer the dialog's own qualities per paper: Fast, Photographic, Best on glossy; Normal and Photographic on inkjet and matte, which differ only in direction. Fast on glossy differs from Photographic only in direction, except on 4×6 and 3.5×5.
 - [ ] **Step 4:** Promote all `inkjet`, `bp60`, `bp71`, `glossy`, `transp`, `gsize`, `gbl`, `gfast` and `gbest` cases, and `captures/review/x-inkq3`, `x-bp60q3`.
 - [ ] **Step 5:** Remove the media ink limits and "not calibrated" warnings where the new path replaces them. Commit.
 
 ### Task 8: Options
 
-- [ ] **Step 1:** Add `brother-color-mode=auto|natural|vivid|none`, `brother-slow-drying`, `brother-two-sided-mode=normal|1|2`, `brother-bidirectional`, `brother-halftone=diffusion|dither`. Unsupported combinations warn and use the nearest setting.
+- [ ] **Step 1:** Add `brother-color-mode=auto|natural|vivid|none`, `brother-slow-drying`, `brother-two-sided-mode=normal|1|2`, `brother-bidirectional`. Tables for slow-drying and mode 2 are listed above; find mode 2's direction limits. Unsupported combinations warn and use the nearest setting.
 - [ ] **Step 2:** Colour enhancement: port `FUN_00436c68`, `FUN_00436d78`, `FUN_00437718` for density, white balance, brightness, contrast, red, green, blue. Capture both ends of each slider in the VM first.
 - [ ] **Step 3:** Ink save: port `FUN_00422ecc`, `FUN_00422e10`, `FUN_00423074`. It uses one band for the whole page. Replaces our 30 % reduction.
 - [ ] **Step 4:** Capture a page of fine line patterns to see what pattern correction and data transfer mode do. If still nothing, document them as having no effect.
 - [ ] **Step 5:** Decode the custom-size `b` field from three captured sizes, then allow custom sizes.
-- [ ] **Step 6:** Promote all `plain-opt-*` cases. Commit per option.
+- [ ] **Step 6:** Promote all `plain-opt-*` cases except dither. Commit per option.
 
 ### Task 9: Head correction
 
@@ -289,6 +294,12 @@ typedef struct brj_plain_state brj_plain_state_t;  // noise row and drift; owned
 - [ ] **Step 3:** Record in `docs/acceptance/`: position, order, rotation, smearing, white cyan lines near nozzles 117, 120, 137 and 163.
 - [ ] **Step 4:** Propose whether `brother-rendering` should default to `native`. The owner decides.
 
+### Task 12: Dither
+
+- [ ] **Step 1:** Plain one-sided dither runs kernels `0x438a70` and `0x439564` with table `0x53f040` and matrices of its own *(code)*. Trace which kernel serves which quality, and where the matrices are.
+- [ ] **Step 2:** Capture Draft and Photographic with dither; only Normal, colour and grey, exists.
+- [ ] **Step 3:** Port, add `brother-halftone=diffusion|dither`, promote `plain-opt-dither` and `plain-opt-ditherg`. Commit.
+
 ## Order
 
-1, 2, 3, 4 in order: after them plain Normal is finished. Then 5, 6, 7 in order. Tasks 8, 9 and 10 can follow in any order; 9 before 11. The first two sheets of Task 11 can be printed after Task 4.
+1, 2, 3, 4 in order: after them plain Normal is finished. Then 5, 6, 7 in order. Tasks 8, 9 and 10 can follow in any order; 9 before 11. Task 12 comes last and is the least used. The first two sheets of Task 11 can be printed after Task 4.
