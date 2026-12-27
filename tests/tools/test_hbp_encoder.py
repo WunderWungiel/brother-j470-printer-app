@@ -171,7 +171,7 @@ def ink_bbox(data):
         bpp = hbpdump.bits_per_pixel(page)
         ppb = 8 // bpp
         mask = (1 << bpp) - 1
-        hq = page.get("I") == hbpdump.MODE_HQ
+        hq = hbpdump.bits_per_pixel(page) == 2
         row_units = hbpdump.FEED_UNITS_PER_INCH // (2400 if hq else 300)
         x0 = y0 = None
         x1 = y1 = -1
@@ -224,8 +224,8 @@ def ink_in_boxes(data, boxes):
     planes = hbpdump.planes_for(page)
     bpp = hbpdump.bits_per_pixel(page)
     ppb = 8 // bpp
-    top = (1 << bpp) - 1 if page.get("I") == hbpdump.MODE_HQ else 4
-    dpi = 1200 if page.get("I") == hbpdump.MODE_HQ else 600
+    top = (1 << bpp) - 1 if hbpdump.bits_per_pixel(page) == 2 else 4
+    dpi = 1200 if hbpdump.bits_per_pixel(page) == 2 else 600
     lut = _level_sums(bpp)
     acc = [{pl: [0, 0] for pl in planes} for _ in boxes]
     y = 0
@@ -338,11 +338,11 @@ class TestEncoderVsBrother(unittest.TestCase):
                     else:
                         self.assertEqual(o["feed_total"], t["feed_total"], f"page {t['page']}")
                 for i, (o, t) in enumerate(zip(ours, theirs), 1):
-                    if self.sum_theirs[name][i - 1]["I"] == hbpdump.MODE_HQ:
+                    if hbpdump.bits_per_pixel(self.sum_theirs[name][i - 1]) == 2:
                         t, bad = without_hq_doubling(o, t)
                         self.assertFalse(bad, f"page {i}: Brother passes not explained")
                     self.assertEqual(len(o), len(t), f"page {i} passes: ours {o} Brother {t}")
-                    tol = 0 if self.sum_theirs[name][i - 1]["I"] == hbpdump.MODE_HQ else TOL_Y
+                    tol = 0 if hbpdump.bits_per_pixel(self.sum_theirs[name][i - 1]) == 2 else TOL_Y
                     far = [(a, b) for a, b in zip(o, t) if abs(a - b) > tol]
                     self.assertFalse(far, f"page {i} pass positions (ours, Brother)")
 
@@ -381,7 +381,7 @@ class TestEncoderVsBrother(unittest.TestCase):
             with self.subTest(case=name, opts=opts):
                 if case["page"] == "cmyk-patches":
                     x0, x1, y0, y1, _ = ink_bbox(theirs)[0]
-                    dpi = 1200 if hbpdump.parse(theirs)[1][0].get("I") == hbpdump.MODE_HQ else 600
+                    dpi = 1200 if hbpdump.bits_per_pixel(hbpdump.parse(theirs)[1][0]) == 2 else 600
                     if (x1 - x0) * 72 / dpi < 275 or (y1 - y0) * 72 / hbpdump.FEED_UNITS_PER_INCH < 275:
                         continue   # page narrower than the 280 pt patch grid: patches clipped
                     o = ink_in_boxes(ours, PATCH_BOXES)

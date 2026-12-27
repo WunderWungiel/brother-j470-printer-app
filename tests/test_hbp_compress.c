@@ -490,6 +490,102 @@ TEST(parse_rejects_truncation_everywhere) {
   }
 }
 
+// What Brother's Windows driver sends differently from its Linux filter:
+// two NULs after X, one I per band, t before the form feed of every page but
+// the last, no form feed on the last copy, and s ff + u16 for custom paper.
+static void windows_head(buf_t *b, unsigned nuls) {
+  put(b, ESC_BAR, sizeof ESC_BAR);
+  put(b, "R\x02\x01", 3);
+  put(b, "I\x41", 2);
+  put(b, "T\x01", 2);
+  put(b, "s\xFF\x62\x01", 4);
+  put1(b, 'S');
+  put16(b, 68);
+  put16(b, 72);
+  put16(b, 68);
+  put16(b, 72);
+  put1(b, 'X');
+  putz(b, nuls);
+}
+
+static void windows_page(buf_t *b, bool more) {
+  windows_head(b, 2);
+  put(b, "I\x41I\x41", 4);
+  put1(b, 'F');
+  put16(b, 16720);
+  put(b, "D\x00ivT", 5);
+  put16(b, 306);
+  put(b, "G\x02\x00\x23\x05Z", 6);
+  put(b, "I\x41", 2);
+  if (more)
+    put(b, "t\x0C", 2);
+}
+
+static void windows_job(buf_t *b) {
+  b->n = 0;
+  putz(b, 4608);
+  put(b, ESC_BAR, sizeof ESC_BAR);
+  put(b, ESC_AT, sizeof ESC_AT);
+  windows_page(b, true);
+  windows_page(b, false);
+  end_job(b);
+}
+
+TEST(parse_windows_job) {
+  static buf_t b;
+  windows_job(&b);
+  hbpd_job_t j;
+  if (!hbpd_parse(b.d, b.n, &j))
+    TEST_FAIL_("%s", j.error);
+  ASSERT_EQ_INT(j.num_pages, 2);
+  ASSERT_EQ_INT(j.pages[0].padding, 2);
+  ASSERT_EQ_INT(j.pages[0].h.s, 0xFF);
+  ASSERT_EQ_INT(j.pages[0].h.custom_width, 354);
+  ASSERT_EQ_INT(j.pages[0].h.S[0], 68);
+  ASSERT_EQ_INT(j.pages[0].h.S[3], 72);
+  ASSERT_EQ_INT(j.pages[0].num_bands, 3);
+  ASSERT_EQ_INT(j.pages[0].passes[0].bands_before, 2);
+  ASSERT_EQ_INT(j.pages[0].passes[0].slots, 2);
+  ASSERT_TRUE(j.pages[0].more_pages);
+  ASSERT_TRUE(j.pages[0].form_feed);
+  ASSERT_TRUE(!j.pages[1].more_pages);
+  ASSERT_TRUE(!j.pages[1].form_feed);
+  hbpd_free(&j);
+}
+
+TEST(parse_rejects_bad_windows_framing) {
+  static buf_t b;
+  b.n = 0;
+  putz(&b, 4608);
+  put(&b, ESC_BAR, sizeof ESC_BAR);
+  put(&b, ESC_AT, sizeof ESC_AT);
+  size_t start = b.n;
+  windows_head(&b, 3); // neither driver's padding
+  put(&b, "I\x41\x0C", 3);
+  end_job(&b);
+  ASSERT_TRUE(parse_fails(&b));
+  b.n = start;
+  windows_head(&b, 2);
+  put(&b, "I\x41tt\x0C", 5); // two marks
+  end_job(&b);
+  ASSERT_TRUE(parse_fails(&b));
+  b.n = start;
+  windows_head(&b, 2);
+  put(&b, "I\x41", 2); // a page without a form feed that is not the last
+  windows_head(&b, 2);
+  put(&b, "I\x41\x0C", 3);
+  end_job(&b);
+  ASSERT_TRUE(parse_fails(&b));
+  b.n = start; // the Windows user name must never come from us
+  windows_head(&b, 2);
+  put(&b, "I\x41\x0C", 3);
+  end_job(&b);
+  memmove(b.d + start + 9, b.d + start + 5, b.n - start - 5);
+  memcpy(b.d + start + 5, "4Ya", 4);
+  b.n += 4;
+  ASSERT_TRUE(parse_fails(&b));
+}
+
 // --- Brother captures (skipped when fixtures/private is absent) ----------
 
 static uint8_t *slurp(const char *path, size_t *n) {

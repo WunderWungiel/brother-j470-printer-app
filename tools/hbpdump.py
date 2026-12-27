@@ -19,12 +19,11 @@ import sys
 
 PLANES_COLOR = ("C", "M", "Y", "K")
 PLANES_MONO = ("K",)
-MODE_HQ = 0x31                   # I byte of the high-quality mode
 
 
 def bits_per_pixel(page):
-    """Plain mode: 4 bpp (levels 0..4, 600 dpi). HQ: 2 bpp (levels 0..3, 1200 dpi)."""
-    return 2 if page.get("I") == MODE_HQ else 4
+    """I 0x4x: 4 bpp, levels 0..4. I 0x3x: 2 bpp, levels 0..3."""
+    return 2 if (page.get("I") or 0) & 0xF0 == 0x30 else 4
 
 
 def pixels_per_byte(page):
@@ -119,13 +118,31 @@ class Cmd:
 
 
 def _parse_header(d, p, cmds):
-    """Page header: 'M' ... 'X'. Returns (offset after X, fields dict)."""
+    """Page header: R (after 4Y, if any) ... X. Returns (offset after X, fields)."""
     f = {}
     while True:
         if p >= len(d):
             raise HbpError("unterminated page header")
         o, c = p, d[p]
-        if d[p:p + 2] == b"2S":                  # duplex mode 0 normal, 1 Duplex1, 2 Duplex2
+        if c == 0x52:                            # R <2 bytes>
+            f["R"] = d[p + 1:p + 3].hex(); cmds.append(Cmd(o, "R", {"data": f["R"]})); p += 3
+        elif c == 0x49:                          # I <mode byte>
+            f["I"] = d[p + 1]
+            cmds.append(Cmd(o, "I", {"mode": _mode(d[p + 1]), "raw": d[p + 1]})); p += 2
+        elif d[p:p + 2] == b"4Y":                # Windows: the login name, NUL-terminated
+            end = d.find(b"\0", p)
+            if end < 0:
+                raise HbpError(f"unterminated 4Y at {o}")
+            f["user"] = d[p + 2:end].decode("latin-1")
+            cmds.append(Cmd(o, "4Y", {"user": f["user"]})); p = end + 1
+        elif c == 0x71:                          # q <2 bytes>: JPEG jobs
+            f["q"] = d[p + 1:p + 3].hex(); cmds.append(Cmd(o, "q", {"data": f["q"]})); p += 3
+        elif c == 0x70:                          # p <u16> <u16>: JPEG width and height
+            f["jpeg_size"] = [_u16(d, p + 1), _u16(d, p + 3)]
+            cmds.append(Cmd(o, "p", {"size": f["jpeg_size"]})); p += 5
+        elif c == 0x68:                          # h <u8>: JPEG jobs
+            f["h"] = d[p + 1]; cmds.append(Cmd(o, "h", {"v": d[p + 1]})); p += 2
+        elif d[p:p + 2] == b"2S":                  # duplex mode 0 normal, 1 Duplex1, 2 Duplex2
             f["duplex_mode"] = d[p + 2]; cmds.append(Cmd(o, "2S", {"duplex_mode": d[p + 2]})); p += 3
         elif d[p:p + 2] == b"2R":                # duplex side: 1 front, 2 back
             f["duplex_side"] = d[p + 2]; cmds.append(Cmd(o, "2R", {"side": d[p + 2]})); p += 3
@@ -147,6 +164,8 @@ def _parse_header(d, p, cmds):
             f["T"] = d[p + 1]; cmds.append(Cmd(o, "T", {"v": d[p + 1]})); p += 2
         elif c == 0x73:                          # s <u8>: paper size code
             f["size_code"] = d[p + 1]; cmds.append(Cmd(o, "s", {"size": d[p + 1]})); p += 2
+            if d[p - 1] == 0xFF:                 # custom paper: its width, 1/90 in
+                f["custom_width"] = _u16(d, p); p += 2
         elif c == 0x53:                          # S <i16 x4>: margins
             m = [_i16(d, p + 1 + 2 * k) for k in range(4)]
             f["margins"] = m; cmds.append(Cmd(o, "S", {"margins": m})); p += 9
@@ -161,43 +180,83 @@ def _parse_header(d, p, cmds):
             raise HbpError(f"unknown header byte 0x{c:02x} at {o}")
 
 
+def _mode(i):
+    return "color" if i & 1 else "mono"
+
+
 def parse(d, keep_rows=False):
     """Return (commands, pages). Raises HbpError on an unknown byte."""
+    try:
+        return _parse(d, keep_rows)
+    except IndexError:
+        raise HbpError("truncated stream") from None
+
+
+def _parse_jpeg_body(d, p, cmds, page):
+    """Blocks 'G' u16 length, 0, data; 'G' 0 0 0xff ends the page."""
+    out = []
+    while True:
+        if d[p] != 0x47:
+            raise HbpError(f"expected a JPEG block at {p}")
+        n, flag = _u16(d, p + 1), d[p + 3]
+        cmds.append(Cmd(p, "G", {"flag": flag}, n))
+        if n + flag == 0xFF and not n:
+            break
+        if flag or not n or p + 4 + n > len(d):
+            raise HbpError(f"bad JPEG block at {p}")
+        out.append(d[p + 4:p + 4 + n]); p += 4 + n
+    page["jpeg"] = b"".join(out)
+    return p + 4
+
+
+def _parse(d, keep_rows):
     cmds, pages = [], []
     p, n = 0, len(d)
     page = None
+    family = None
     state = "job"
     while p < n:
         o, c = p, d[p]
-        if c == 0:
+        if c == 0 and state == "job":
             q = p
             while q < n and d[q] == 0:
                 q += 1
             cmds.append(Cmd(o, "NUL", {"count": q - p}, q - p)); p = q
             continue
-        if d[p:p + 2] == b"\x1b|":               # ESC | <3 bytes>
+        if d[p:p + 2] == b"\x1b|" and state == "job":  # ESC | <3 bytes>: 1 dots, 2 JPEG
+            family = {1: "dots", 2: "jpeg"}.get(d[p + 2])
+            if family is None:
+                raise HbpError(f"unknown stream family {d[p + 2]} at {o}")
             cmds.append(Cmd(o, "ESC|", {"data": d[p + 2:p + 5].hex()})); p += 5
-        elif d[p:p + 2] == b"\x1b@":             # reset
+        elif d[p:p + 2] == b"\x1b@":             # reset; also ends a last page without FF
             cmds.append(Cmd(o, "ESC@")); p += 2
-        elif state == "job" and c == 0x52:       # R <2 bytes>: page start
-            cmds.append(Cmd(o, "R", {"data": d[p + 1:p + 3].hex()})); p += 3
+            state = "job"
+        elif state == "job" and (c == 0x52 or d[p:p + 2] == b"4Y"):   # page start
             page = {"index": len(pages) + 1, "header": None, "mode": None, "passes": [],
-                    "feed_total": 0, "rows": 0, "R": d[o + 1:o + 3].hex(), "pending_D": None}
+                    "feed_total": 0, "rows": 0, "pending_D": None, "family": family,
+                    "bands": 0, "more_pages": False}
             pages.append(page)
-            state = "page"
-        elif c == 0x49 and state in ("page", "body_start"):   # I <mode byte>
-            mb = d[p + 1]
-            mode = "color" if mb & 1 else "mono"   # observed: 0x41/0x31 colour, 0x40 mono
-            cmds.append(Cmd(o, "I", {"mode": mode, "raw": mb})); p += 2
-            if page is None:
-                raise HbpError(f"I outside a page at {o}")
-            page["mode"] = mode
-            page["I"] = mb
-            if page["header"] is None:
-                p, page["header"] = _parse_header(d, p, cmds)
-                state = "body_start"
-            else:
-                state = "body"
+            p, page["header"] = _parse_header(d, p, cmds)
+            page["R"], page["I"] = page["header"].pop("R"), page["header"].pop("I", None)
+            if page["I"] is None:
+                raise HbpError(f"header without I at {o}")
+            page["mode"] = _mode(page["I"])
+            q = p
+            while d[q] == 0:
+                q += 1
+            page["padding"] = q - p
+            cmds.append(Cmd(p, "NUL", {"count": q - p}, q - p)); p = q
+            if family == "jpeg":
+                p = _parse_jpeg_body(d, p, cmds, page)
+            state = "body"
+        elif state == "body" and c == 0x49:      # I <mode byte>: Windows starts every band with one
+            cmds.append(Cmd(o, "I", {"mode": _mode(d[p + 1]), "raw": d[p + 1]})); p += 2
+            if d[p - 1] != page["I"]:
+                raise HbpError(f"body I differs from the header's at {o}")
+            page["bands"] += 1
+        elif state == "body" and c == 0x74:      # t: another page of a one-sided job follows
+            cmds.append(Cmd(o, "t")); p += 1
+            page["more_pages"] = True
         elif state == "body" and c == 0x46:      # F <u16>: paper feed, 1/24000 in
             v = _u16(d, p + 1)
             cmds.append(Cmd(o, "F", {"feed": v})); page["feed_total"] += v; p += 3
@@ -232,6 +291,8 @@ def parse(d, keep_rows=False):
             state = "job"
         else:
             raise HbpError(f"unknown byte 0x{c:02x} in state {state} at {o}")
+    if state != "job":
+        raise HbpError("stream ends inside a page")
     return cmds, pages
 
 

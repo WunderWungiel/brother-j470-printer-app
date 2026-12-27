@@ -190,6 +190,17 @@ test('plain-exact', python3,
   depends: brj,
   timeout: 300)
 
+# Every byte against the Windows driver's own streams, when they are present.
+genpwg = executable('genpwg', 'tools/rig/print/windows/genpwg.c',
+  dependencies: cups_dep)
+wincmp = executable('wincmp', 'tools/rig/print/windows/cmp.c')
+test('windows-exact', python3,
+  args: ['-I', meson.project_source_root() / 'tests' / 'tools' / 'test_windows_exact.py'],
+  env: {'BRJ': brj.full_path(), 'GENPWG': genpwg.full_path(), 'WINCMP': wincmp.full_path()},
+  depends: [brj, genpwg, wincmp],
+  is_parallel: false,
+  timeout: 600)
+
 # `brj scan` against fake54921.py: synthetic always, capture replay when
 # fixtures/private/scan is present.
 test('scan-cli', python3,

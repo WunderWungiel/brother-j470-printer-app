@@ -3,8 +3,15 @@
 // in docs/protocol/hbp.md §4, strictly. Header-only; include it once per
 // test executable.
 //
+// Accepts both of Brother's drivers. Windows: 2 NULs after the header, a
+// body I per band, t once the paper no longer needs holding on every page
+// but the last, no form feed on the last copy, s ff + u16 for custom paper.
+// Linux: 4610 NULs, one body I, a form feed on every page.
+//
 // Rejected: bad job framing (anything but NUL×4608 ESC| ESC@ page+ ESC@ and
-// end of data), unknown command bytes, a row before a pass start, a pass
+// end of data), any other header padding, a page without a form feed that is
+// not the last, a second t, unknown command bytes (the Windows user name,
+// 4Y, included: we never send it), a row before a pass start, a pass
 // not preceded by a feed, a G length longer than the remaining bytes, a G
 // payload whose literal overruns it, a G row in a form Brother never sends
 // (0x00 control, literals after a 31-zero field, a zero literal byte), G
@@ -25,11 +32,13 @@ typedef struct {
   bool bidir_off;
   int16_t S[4];
   bool has_duplex;
+  unsigned custom_width; // s ff: paper width in 1/90 inch, else 0
 } hbpd_header_t;
 
 typedef struct {
   unsigned feed_before; // sum of F since the previous pass (or page start)
   int D;                // per-pass D byte, -1 absent
+  unsigned bands_before; // body I bytes sent on the page so far
   unsigned slots;
   uint8_t **rows; // slots entries: a copy of the G payload, NULL = Z
   size_t *row_len;
@@ -43,6 +52,12 @@ typedef struct {
   unsigned *feeds;     // every F value on the page, in order
   size_t num_feeds;
   size_t row_bytes; // decoded width of every G row on the page (0: none yet)
+  unsigned padding;    // NULs after X: 2 (Windows) or 4610 (Linux)
+  unsigned num_bands;  // body I bytes
+  bool more_pages;     // t seen
+  size_t mark_passes;  // passes sent before t
+  unsigned mark_feed;  // feed_total at t
+  bool form_feed;
 } hbpd_page_t;
 
 typedef struct {
@@ -52,7 +67,8 @@ typedef struct {
 } hbpd_job_t;
 
 #define HBPD_JOB_NULS 4608
-#define HBPD_HEADER_NULS 4610
+#define HBPD_LINUX_NULS 4610
+#define HBPD_WINDOWS_NULS 2
 
 // Decompresses one G payload into out (cap bytes). Returns the number of
 // bytes written (trailing zeros are implicit: callers pad to the row
@@ -149,6 +165,13 @@ static inline bool hbpd_nuls_(hbpd_cur_t *c, size_t k) {
   return true;
 }
 
+static inline bool hbpd_padding_(hbpd_cur_t *c, unsigned *k) {
+  bool windows = c->n - c->p > HBPD_WINDOWS_NULS &&
+                 c->d[c->p + HBPD_WINDOWS_NULS] != 0;
+  *k = windows ? HBPD_WINDOWS_NULS : HBPD_LINUX_NULS;
+  return hbpd_nuls_(c, *k);
+}
+
 static inline void *hbpd_grow_(void *a, size_t *cap, size_t need, size_t el) {
   if (need <= *cap)
     return a;
@@ -204,6 +227,8 @@ static inline bool hbpd_header_(hbpd_cur_t *c, hbpd_header_t *h) {
     case 's':
       if (!hbpd_u8_(c, &h->s))
         return false;
+      if (h->s == 0xFF && !hbpd_u16_(c, &h->custom_width))
+        return false;
       break;
     case 'S':
       for (int k = 0; k < 4; k++) {
@@ -243,7 +268,8 @@ static inline bool hbpd_header_(hbpd_cur_t *c, hbpd_header_t *h) {
   }
 }
 
-// body := I (F+ pass)* F* FF ; the leading I is consumed by the caller.
+// body := I (F+ pass)* F* FF, with I and at most one t between commands; the
+// leading I is consumed by the caller. The job's last page may lack the FF.
 static inline bool hbpd_body_(hbpd_cur_t *c, hbpd_page_t *pg) {
   size_t pass_cap = 0, slot_cap = 0, feed_cap = 0;
   unsigned feed = 0;
@@ -254,13 +280,39 @@ static inline bool hbpd_body_(hbpd_cur_t *c, hbpd_page_t *pg) {
     unsigned v;
     if (!hbpd_u8_(c, &b))
       return false;
-    if (b == 0x0C)
-      return pending_D < 0 ? true : (c->p--, hbpd_fail_(c, "D without pass"));
+    if (b == 0x0C || (b == hbpd_esc_at_[0] && c->n - c->p == 1 &&
+                      c->d[c->p] == hbpd_esc_at_[1])) {
+      pg->form_feed = b == 0x0C;
+      if (!pg->form_feed || pending_D >= 0)
+        c->p--;
+      return pending_D < 0 || hbpd_fail_(c, "D without pass");
+    }
     if (pending_D >= 0 && b != 'i') {
       c->p--;
       return hbpd_fail_(c, "D not followed by i");
     }
     switch (b) {
+    case 'I':
+      if (!hbpd_u8_(c, &b))
+        return false;
+      if (b != pg->h.I) {
+        c->p--;
+        return hbpd_fail_(c, "body I 0x%02x differs from header I 0x%02x", b,
+                          pg->h.I);
+      }
+      pg->num_bands++;
+      in_pass = false;
+      break;
+    case 't':
+      if (pg->more_pages) {
+        c->p--;
+        return hbpd_fail_(c, "second t");
+      }
+      pg->more_pages = true;
+      pg->mark_passes = pg->num_passes;
+      pg->mark_feed = pg->feed_total;
+      in_pass = false;
+      break;
     case 'F':
       if (!hbpd_u16_(c, &v))
         return false;
@@ -297,6 +349,7 @@ static inline bool hbpd_body_(hbpd_cur_t *c, hbpd_page_t *pg) {
       hbpd_pass_t *ps = &pg->passes[pg->num_passes++];
       ps->feed_before = feed;
       ps->D = pending_D;
+      ps->bands_before = pg->num_bands;
       feed = 0;
       pending_D = -1;
       fed = false;
@@ -404,7 +457,7 @@ static inline bool hbpd_parse(const uint8_t *d, size_t n, hbpd_job_t *out) {
     if (!hbpd_lit_(&c, "R", 1, "R") || !hbpd_u8_(&c, &pg->h.R[0]) ||
         !hbpd_u8_(&c, &pg->h.R[1]) || !hbpd_lit_(&c, "I", 1, "header I") ||
         !hbpd_u8_(&c, &pg->h.I) || !hbpd_header_(&c, &pg->h) ||
-        !hbpd_nuls_(&c, HBPD_HEADER_NULS) ||
+        !hbpd_padding_(&c, &pg->padding) ||
         !hbpd_lit_(&c, "I", 1, "body I") || !hbpd_u8_(&c, &mode2))
       goto fail;
     if (mode2 != pg->h.I) {
@@ -413,6 +466,7 @@ static inline bool hbpd_parse(const uint8_t *d, size_t n, hbpd_job_t *out) {
                  pg->h.I);
       goto fail;
     }
+    pg->num_bands = 1;
     if (!hbpd_body_(&c, pg))
       goto fail;
   }

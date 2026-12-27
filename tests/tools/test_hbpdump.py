@@ -57,6 +57,78 @@ class TestRowCodec(unittest.TestCase):
         self.assertIn("width", hbpdump.strict_row_errors([page])[0])
 
 
+def stream(mode=0x41, extra=b"", size=b"s\x01", body=b"", family=1, tail=b"\x1b@"):
+    """A one-page job in the form the Windows driver sends."""
+    esc = bytes([0x1B, 0x7C, family, 0, 0x0C])
+    head = (b"R\x02\x01I" + bytes([mode]) + b"M\x08D\0N\x04\0N\x05\0P\x80\x01\xd1T\x01" + size +
+            b"S" + bytes([68, 0, 68, 0, 68, 0, 72, 0]) + b"y\0US\x04\0\x02\x01\0\x51Y\0\0X\0\0")
+    return bytes(4608) + esc + b"\x1b@" + esc + extra + head + body + tail
+
+
+class TestWindowsStreams(unittest.TestCase):
+    PASS = b"F\x50\x41ivT\x32\x01"
+
+    def parse(self, data):
+        return hbpdump.parse(data, keep_rows=True)[1]
+
+    def test_login_name_and_short_padding(self):
+        page, = self.parse(stream(extra=b"4Yuser\0", body=b"I\x41F\x01\0\x0c"))
+        self.assertEqual(page["header"]["user"], "user")
+        self.assertEqual(page["padding"], 2)
+        self.assertEqual(page["header"]["margins"], [68, 68, 68, 72])
+
+    def test_custom_size_width_is_not_a_command(self):
+        for width in (b"\x62\x01", b"\x53\x01"):        # 0x53 is also S
+            page, = self.parse(stream(size=b"s\xff" + width, body=b"I\x41F\x01\0\x0c"))
+            self.assertEqual(page["header"]["custom_width"], int.from_bytes(width, "little"))
+            self.assertEqual(page["header"]["margins"], [68, 68, 68, 72])
+
+    def test_band_markers_inside_the_body(self):
+        body = b"I\x40" + self.PASS + b"\x5a" * 2 + b"I\x40\x5a" + b"I\x40F\x01\0\x0c"
+        page, = self.parse(stream(mode=0x40, body=body))
+        self.assertEqual(page["bands"], 3)
+        self.assertEqual(page["passes"][0]["slots"], 3)
+        self.assertEqual(page["feed_total"], 0x4151)
+
+    def test_page_mark_before_the_form_feed(self):
+        page, = self.parse(stream(body=b"I\x41F\x01\0t\x0c"))
+        self.assertTrue(page["more_pages"])
+
+    def test_last_copy_ends_without_a_form_feed(self):
+        page, = self.parse(stream(body=b"I\x41F\x01\0"))
+        self.assertFalse(page["more_pages"])
+
+    def test_two_bit_modes(self):
+        for mode, bits in ((0x30, 2), (0x31, 2), (0x40, 4), (0x41, 4)):
+            page, = self.parse(stream(mode=mode, body=bytes([0x49, mode]) + b"\x0c"))
+            self.assertEqual(hbpdump.bits_per_pixel(page), bits)
+
+    def test_truncated_fields(self):
+        for data in (stream(extra=b"4Yuser", body=b"")[:4630], stream(size=b"s\xff\x62")[:4660],
+                     stream(body=b"I\x41F\x01", tail=b""), stream(body=b"I\x41F\x01\0", tail=b"")):
+            with self.assertRaises(hbpdump.HbpError):
+                self.parse(data)
+
+    def jpeg(self, blocks, tail=b"G\0\0\xff\x1b@"):
+        body = b"".join(b"G" + len(b).to_bytes(2, "little") + b"\0" + b for b in blocks)
+        head = (b"4Yuser\0R\x03\x03q\x02\x02p\xd4\x12\xdc\x1aI\x31D\xffN\x04\0N\x05\0T\x01s\x01S" +
+                bytes([68, 0, 68, 0, 68, 0, 72, 0]) + b"h\x02y\0Y\0\0X\0\0")
+        esc = b"\x1b|\x02\0\x0c"
+        return bytes(4608) + esc + b"\x1b@" + esc + head + body + tail
+
+    def test_jpeg_family(self):
+        page, = self.parse(self.jpeg([b"\xff\xd8ab", b"c\xff\xd9"]))
+        self.assertEqual(page["family"], "jpeg")
+        self.assertEqual(page["header"]["jpeg_size"], [4820, 6876])
+        self.assertEqual(page["jpeg"], b"\xff\xd8abc\xff\xd9")
+
+    def test_jpeg_family_truncated(self):
+        good = self.jpeg([b"\xff\xd8ab"])
+        for data in (good[:-6], good[:-9], self.jpeg([b"\xff\xd8ab"], b"G\x05\0\0ab")):
+            with self.assertRaises(hbpdump.HbpError):
+                self.parse(data)
+
+
 def dump_strict(case):
     return subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "hbpdump.py"),
                            os.path.join(CAPS, case + ".hbp"), "--strict", "--summary"],
