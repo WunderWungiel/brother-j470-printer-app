@@ -178,6 +178,7 @@ test('scanread', python3,
 # hbpdump decodes every HBP capture (~2.5 min with fixtures present).
 foreach t : [['hbpdump', 'test_hbpdump.py', 600],
              ['scandump', 'test_scandump.py', 120],
+             ['scantrace', 'test_scantrace.py', 30],
              ['skey-probe', 'test_skey_probe.py', 30]]
   test(t[0], python3,
     args: ['-I', meson.project_source_root() / 'tests' / 'tools' / t[1]],

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Decode a Brother TCP 54921 network-scan capture (dev-only tool).
 
-    scandump.py <case.pcap> [--image out.pnm]
+    scandump.py <case.pcap|case.jsonl> [--image out.pnm]
 
 Prints the request/response dialogue of every 54921 connection in the
 capture and, with --image, writes the reconstructed page(s). For several
@@ -13,6 +13,8 @@ Protocol notes are in docs/protocol/scan.md. Python API:
     decode(path) -> Session
     page_to_pnm(page) -> bytes
 """
+import base64
+import json
 import os
 import shutil
 import struct
@@ -55,6 +57,7 @@ class Page:
         self.data = bytearray()
         self.rows = []         # decoded rows (RLENGTH pages)
         self.chunks = []       # header tuples, for the dump
+        self.payloads = []  # original chunks, including compressed rows
         self.payload_bytes = 0  # chunk payload bytes received, any encoding
         self.end_header = None
         self.x_req = None      # the X request this page answers
@@ -69,6 +72,7 @@ class Session:
         self.lease = None      # parsed I reply
         self.pages = []
         self.greetings = []    # raw greeting line of every connection
+        self.ends = []  # terminal status bytes following image chunks
         self.after_x = b""     # client bytes after an X request that are not a request (ESC R = cancel)
 
 
@@ -137,8 +141,6 @@ def _parse_chunks(sess, buf, p, x_req):
     page = last if last and last.x_req is x_req and last.end_header is None else None
     while p < len(buf):
         hid = buf[p]
-        if hid == SESSION_END and p + 1 == len(buf):
-            return p + 1
         if hid in (CHUNK_DATA, CHUNK_ROW, CHUNK_RAW_ROW):
             if p + 12 > len(buf):
                 raise ScanError(f"truncated chunk header at {p}")
@@ -149,6 +151,9 @@ def _parse_chunks(sess, buf, p, x_req):
                 page = _page(sess, num, x_req)
             page.chunks.append(h)
             payload = buf[p + 12:p + 12 + n]
+            page.payloads.append(bytes(payload))
+            if len(payload) != n:
+                raise ScanError(f"truncated chunk payload at {p}")
             page.payload_bytes += len(payload)
             if hid == CHUNK_ROW:
                 page.rows.append(unpackbits(payload))
@@ -158,12 +163,15 @@ def _parse_chunks(sess, buf, p, x_req):
                 page.data += payload
             p += 12 + n
         elif hid == CHUNK_PAGE_END:
+            if p + 10 > len(buf):
+                raise ScanError(f"truncated page end at {p}")
             if page is None:
                 page = _page(sess, struct.unpack("<H", buf[p + 3:p + 5])[0], x_req)
             page.end_header = bytes(buf[p:p + 10])
             p += 10
             page = None
         elif hid == SESSION_END:
+            sess.ends.append(hid)
             return p + 1
         else:
             # a 1-byte status (e.g. no paper) or a new reply: let the caller handle it
@@ -186,13 +194,85 @@ def _page(sess, num, x_req):
     return pg
 
 
+def read_trace(log):
+    """Read proxy JSON lines. Merge adjacent reads before parsing requests."""
+    streams, closed = [], {"c", "s"}
+    for line in log:
+        _, kind, encoded = json.loads(line)
+        data = base64.b64decode(encoded, validate=True)
+        if kind == "connect" and len(closed) == 2:
+            stream = pcap.Stream(None, None)
+            streams.append(stream)
+            closed = set()
+        elif kind in ("c", "s") and kind not in closed and data:
+            if not stream.events or stream.events[-1][0] != kind:
+                stream.events.append((kind, bytearray()))
+            stream.events[-1][1].extend(data)
+            (stream.client if kind == "c" else stream.server).extend(data)
+        elif kind in ("c-eof", "s-eof") and kind[0] not in closed:
+            if not closed:
+                stream.first_eof = kind[0]
+            closed.add(kind[0])
+        elif kind == "cancel" and "c" not in closed and stream.client.endswith(b"\x1bR"):
+            continue
+        else:
+            raise ScanError(f"unexpected proxy event {kind}: {data[:80]!r}")
+    if not streams or len(closed) != 2:
+        raise ScanError("incomplete proxy trace")
+    return streams
+
+
 def decode(path):
+    if str(path).endswith(".jsonl"):
+        with open(path) as log:
+            return decode_streams(read_trace(log))
+    return decode_streams(pcap.read_tcp_streams(path, PORT))
+
+
+def check_pages(streams, expected):
+    """Validate successful images before replay. A cancel can leave a partial page."""
+    count = 0
+    for stream in streams:
+        sess = decode_streams([stream])
+        starts = sum(r.type == "X" for r in sess.requests)
+        if not starts:
+            continue
+        cancelled = bool(sess.after_x)
+        if sess.ends != [SESSION_END] * (starts - int(cancelled)) + ([0x83] if cancelled else []):
+            raise ScanError("missing or unexpected scan termination")
+        for page in sess.pages:
+            if cancelled and page is sess.pages[-1] and not page.end_header:
+                continue
+            if (not page.payload_bytes or not page.end_header or
+                    int.from_bytes(page.end_header[3:5], "little") != page.number):
+                raise ScanError(f"incomplete page {page.number}")
+            count += 1
+    if count != expected:
+        raise ScanError(f"expected {expected} pages, got {count}")
+
+
+def _decode_events(events):
+    # A cancel can interrupt even a chunk header. Keep the original event
+    # order for replay, but join the two halves for the image parser.
+    i = 0
+    while i < len(events):
+        side, data = events[i]
+        i += 1
+        if (side == "s" and i + 1 < len(events) and
+                events[i] == ("c", b"\x1bR") and events[i+1][0] == "s"):
+            yield events[i]
+            data = data + events[i+1][1]
+            i += 2
+        yield side, data
+
+
+def decode_streams(streams):
     sess = Session()
-    for st in pcap.read_tcp_streams(path, PORT):
+    for st in streams:
         dialogue = []
         sess.connections.append(dialogue)
         last = None
-        for dirn, data in st.events:
+        for dirn, data in _decode_events(st.events):
             if dirn == "c":
                 reqs = parse_requests(data)
                 for r in reqs:
@@ -219,6 +299,8 @@ def decode(path):
                         p = q
                         continue
                 rest = bytes(data[p:])
+                if last is not None and last.type == "X":
+                    sess.ends.append(0x83 if rest == b"\x83" else None)
                 if last is not None and last.type == "I":
                     sess.lease = parse_lease(rest)
                     dialogue.append(("s", f"lease {sess.lease}"))

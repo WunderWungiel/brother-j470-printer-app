@@ -373,3 +373,27 @@ automatically; check the panel for a jam or open cover before retrying.
 - `tools/pcap.py` is a stdlib pcap reader with TCP reassembly.
 - Rig gotcha: brscan4 crashes (NULL deref after `getprotobyname("tcp")`) when
   `/etc/protocols` is missing. The image therefore installs `netbase`.
+
+## 9. Windows offline preflight (2026-12-27)
+
+Only synthetic responses were used. The network INF selects WIA 2 and
+names BrNetSti as the transport. Connecting loaded BrWi212c and BrNetSti.
+The x86 TWAIN client opened TW-Brother MFC-J470DW LAN and verified the
+MFJ470DWN BrTwdFe source in the process alongside BrTwds and BrTwdScn.
+The installed modules matched the installer hashes. JPEG decoder selection,
+LUT reads, colour processing and physical source handling remain unverified.
+
+At 100 dpi grey each client used one connection without Q. WIA sent S FB
+(synthetic reply 0x80), I, X with U=OFF and P=1. A 64×20 request yielded
+A=0,0,64,17 and a 64×20 BMP with three white rows at the top. TWAIN sent
+I and X with D=SIN, and G=0 on X. Its full-area request used
+A=0,0,832,1161 and delivered an 819×1161 DIB. The fake supplied 20
+gradient rows in each case. Each API reproduced its own output byte for
+byte on replay. These different regions cannot establish an API difference
+in pixel processing. No hardware parity or application parity is claimed.
+
+Use tools/rig/scan/proxy.py NAME.jsonl --fake-port PORT for loopback only.
+It saves ordered events under fixtures/private/re/scan. Inspect with
+tools/scandump.py and replay with tests/integration/fake54921.py --port
+PORT trace FILE.jsonl --pages N. Keep the original trace and payloads
+before PNM conversion. Build the two C# clients using their header comments.

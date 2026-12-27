@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Stand-in for the scanner's TCP 54921 (docs/protocol/scan.md).
 
+    fake54921.py --port P trace <case.jsonl> --pages N
     fake54921.py --port P replay <case.pcap>
     fake54921.py --port P synth [--busy] [--adf N] [--pages K] [--rows R]
                                 [--width W] [--drop-after-rows N]
@@ -88,7 +89,7 @@ def listen(port):
 
 # --- replay ---
 
-def replay_conn(conn, stream, idx):
+def replay_conn(conn, stream, idx, strict=False):
     """Replays one captured connection. Returns False on a request mismatch."""
     buf = bytearray()
     try:
@@ -102,6 +103,8 @@ def replay_conn(conn, stream, idx):
                     print(f"connection {idx + 1}: request differs from the capture\n"
                           f"  capture: {want.raw!r}\n  client:  {got!r}", file=sys.stderr)
                     return False
+        if strict and stream.first_eof == "s":
+            conn.shutdown(socket.SHUT_WR)
         # The capture's dialogue is over: the client should only close now.
         while True:
             data = buf or conn.recv(65536)
@@ -112,17 +115,26 @@ def replay_conn(conn, stream, idx):
             return False
     except ClientClosed:
         print(f"connection {idx + 1}: client closed early", file=sys.stderr)
-        return True
+        return not strict
     except ConnectionResetError:
-        return True
+        return not strict
 
 
-def run_replay(srv, path):
-    streams = pcap.read_tcp_streams(path, scandump.PORT)
+def run_replay(srv, path, pages=None):
+    strict = pages is not None
+    if strict:
+        with open(path) as log:
+            streams = scandump.read_trace(log)
+        scandump.check_pages(streams, pages)
+        srv.settimeout(120)
+    else:
+        streams = pcap.read_tcp_streams(path, scandump.PORT)
     for i, st in enumerate(streams):
         conn, _ = srv.accept()
         with conn:
-            if not replay_conn(conn, st, i):
+            if strict:
+                conn.settimeout(120)
+            if not replay_conn(conn, st, i, strict):
                 return 3
     return 0
 
@@ -181,6 +193,9 @@ def synth_conn(conn, args):
         elif req.type == "I":
             dpi = int(req.fields["R"].split(",")[0])
             send(conn, lease_reply(dpi, args.adf > 0))
+        elif req.type == "S":
+            # Synthetic source acknowledgement, unverified on hardware.
+            send(conn, b"\x80")
         elif req.type == "D":
             send(conn, bytes([0x80 if args.adf else 0xC2]))
         elif req.type == "X":
@@ -209,6 +224,9 @@ def main(argv):
     sub = ap.add_subparsers(dest="cmd", required=True)
     rp = sub.add_parser("replay")
     rp.add_argument("pcap")
+    tp = sub.add_parser("trace")
+    tp.add_argument("jsonl")
+    tp.add_argument("--pages", type=int, required=True)
     sp = sub.add_parser("synth")
     sp.add_argument("--busy", action="store_true")
     sp.add_argument("--adf", type=int, default=0)
@@ -225,6 +243,8 @@ def main(argv):
     srv = listen(args.port)
     if args.cmd == "replay":
         return run_replay(srv, args.pcap)
+    if args.cmd == "trace":
+        return run_replay(srv, args.jsonl, pages=args.pages)
     return run_synth(srv, args)
 
 
