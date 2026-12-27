@@ -338,6 +338,31 @@ TEST(draft_ignores_droplets) {
   ASSERT_TRUE(a.ink[0] == b.ink[0]);
 }
 
+// Photographic: two rows per page line, two dots across per pixel.
+TEST(photographic_rows) {
+  brj_hbp_settings_t s = settings(true);
+  brj_hbp_set_mode(&s, BRJ_MODE_PHOTO);
+  static const uint8_t blue[3] = {0, 0, 255};
+  size_t size = 2 * (size_t)s.src_height * s.row_bytes;
+  uint8_t *up = calloc(1, size);
+  out_t o = run(&s, blue, 1200, 1400, 1000, 1400, NULL, false, up);
+  ASSERT_EQ_INT(o.rows, 2 * s.src_height);
+  unsigned top = 2 * (1200 - s.layout->top_px), left = 2 * (1000 - s.layout->left_px);
+  ASSERT_TRUE(o.first >= top && o.first < top + 4);
+  ASSERT_TRUE(o.last < top + 400 && o.last >= top + 396);
+  size_t in = 0, outside = 0;
+  for (unsigned y = 0; y < o.rows; y++)
+    for (unsigned x = 0; x < s.width_px; x++) {
+      unsigned dot = up[y * s.row_bytes + x / 4] >> (6 - 2 * (x & 3)) & 3;
+      bool inside = y >= top && y < top + 400 && x >= left && x < left + 800;
+      in += dot && inside;
+      outside += dot && !inside;
+    }
+  ASSERT_TRUE(in > 10000);
+  ASSERT_EQ_INT(outside, 0);
+  free(up);
+}
+
 TEST(bad_arguments) {
   brj_hbp_settings_t s = settings(true);
   ASSERT_TRUE(brj_dots_new(NULL, NULL) == NULL);

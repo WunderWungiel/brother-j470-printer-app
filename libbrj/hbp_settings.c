@@ -124,8 +124,9 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
   }
 
   // 3. Photographic quality.
-  if (rq->photographic && !s->type->hq)
-    warn(s, "photographic quality needs photo or inkjet paper; using normal quality.");
+  if (rq->photographic && !s->type->hq && rq->printer_colors)
+    warn(s, "photographic quality needs the Windows colours on plain paper; "
+            "using normal quality.");
 
   // 4. Borderless.
   if (rq->borderless) {
@@ -165,13 +166,15 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
     // Brother's driver mixes two-sided greys from all four inks (§7.7).
     s->color = s->grey = true;
   bool draft = rq->quality == IPP_QUALITY_DRAFT;
-  brj_hbp_set_mode(s, !s->use_k          ? BRJ_MODE_FINE
-                      : s->exact && draft ? BRJ_MODE_DRAFT
-                                          : BRJ_MODE_NORMAL);
+  brj_hbp_set_mode(s, !s->use_k                       ? BRJ_MODE_FINE
+                      : !s->exact                      ? BRJ_MODE_NORMAL
+                      : rq->photographic               ? BRJ_MODE_PHOTO
+                      : draft                          ? BRJ_MODE_DRAFT
+                                                       : BRJ_MODE_NORMAL);
 
   // 8. Less ink where Brother's own way is not ported.
   s->ink_scale = 1.0f;
-  if (draft && s->mode != BRJ_MODE_DRAFT)
+  if (draft && !s->exact)
     s->ink_scale *= 0.8f;
   if (rq->ink_save)
     s->ink_scale *= 0.7f;

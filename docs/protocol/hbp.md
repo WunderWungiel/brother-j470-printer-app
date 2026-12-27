@@ -693,8 +693,8 @@ each with and without one printer's head data: 0 differing dots. The harness
 handed both sides the page as one piece, which Windows does not do, so it
 proves the kernel but not the page.
 
-Whole pages follow §7.0. Every captured plain-paper job at Draft or
-Normal quality that prints graphics comes out byte for byte the same, but for the login name
+Whole pages follow §7.0. Every captured plain-paper job at Draft,
+Normal or one-way Photographic quality that prints graphics comes out byte for byte the same, but for the login name
 (`tests/tools/test_windows_exact.py`; `cases.py` lists each job and what is
 not covered).
 
@@ -744,11 +744,17 @@ of 3072, two-sided ones blocks `8810`, `8800`, `C810` and `E810` and a limit of
 1512. A program on Windows draws the page at 300 dpi itself; `libbrj` averages
 600 dpi input two by two.
 
+**Photographic** on plain paper (`500`) works at 600 dpi and prints 1200×1200:
+each pixel gives two dots across and two rows, the first left to right, the
+second back. No smoothing; the droplet factor applies. The noise is capped at
+1535 instead of 255. Dot sizes stand for 732, 1249 and 1536 ink (K one-sided and
+two-sided: 706, 1227, 1536); before noise they print from 0, 64 and 96. One-sided
+pages have a limit of 1020, two-sided ones blocks `8813`, `8803`, `C813` and
+`E813` and a limit of 728. The dialog prints it one way (`D FF`).
+
 Not Brother's behaviour:
 
 - Ink-save scales the ink after step 4.
-- Photographic quality on plain paper falls back to normal; Windows has a
-  mode for it (`500`).
 
 ### 7.8 Print head data
 

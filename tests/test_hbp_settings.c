@@ -275,6 +275,11 @@ TEST(settings_photo_on_plain) {
   rq.photographic = true;
   brj_hbp_settings_t s;
   ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.mode, BRJ_MODE_PHOTO);
+  ASSERT_EQ_INT(s.D, 0xFF);
+  ASSERT_EQ_INT(s.warning[0], 0);
+  rq.printer_colors = true; // this path has Normal only
+  ASSERT_TRUE(resolve(&rq, &s));
   ASSERT_EQ_INT(s.mode, BRJ_MODE_NORMAL);
   ASSERT_TRUE(strstr(s.warning, "photographic") != NULL);
 }
