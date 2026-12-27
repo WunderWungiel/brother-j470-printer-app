@@ -24,6 +24,7 @@ TABLES = [
     ("brj_plain_curve_mono", 0x470370 + 0x1000, "H", 256, "const uint16_t brj_plain_curve_mono[256]"),
     ("brj_plain_noise", 0x5426E0, "h", 65536, "const int16_t brj_plain_noise[65536]"),
     ("brj_plain_seed", 0x5416E0, "h", 256, "const int16_t brj_plain_seed[256]"),
+    ("brj_pass_noise", 0x5A9E80, "h", 1024, "const int16_t brj_pass_noise[1024]"),
 ]
 
 

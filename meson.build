@@ -21,6 +21,8 @@ libbrj = static_library('brj',
   'libbrj/passthru.c',
   'libbrj/hbp_settings.c',
   'libbrj/hbp_compress.c',
+  'libbrj/hbp_band.c',
+  'libbrj/hbp_passes.c',
   'libbrj/hbp_writer.c',
   'libbrj/color.c',
   'libbrj/halftone.c',
@@ -189,6 +191,15 @@ test('plain-exact', python3,
   env: {'BRJ': brj.full_path()},
   depends: brj,
   timeout: 300)
+
+# The pass engine alone, fed with the rows of the Windows captures.
+hbp_replay = executable('test_hbp_replay', 'tests/test_hbp_replay.c',
+  dependencies: libbrj_dep)
+foreach k : range(8)
+  test('hbp-replay-@0@'.format(k), hbp_replay, args: ['--shard', '@0@'.format(k), '8'],
+    env: {'WINDOWS_CAPTURES': meson.project_source_root() / 'fixtures' / 'private' / 'win-vm' / 'captures'},
+    timeout: 120)
+endforeach
 
 # Every byte against the Windows driver's own streams, when they are present.
 genpwg = executable('genpwg', 'tools/rig/print/windows/genpwg.c',

@@ -182,11 +182,9 @@ static bool pass_store(brj_hbp_writer_t *w, pass_t *p, unsigned r,
                        const uint8_t *const *planes) {
   bool stored = false;
   for (unsigned i = 0; i < w->np; i++) {
-    if (!planes[i])
+    if (!planes[i] || (!planes[i][0] && !memcmp(planes[i], planes[i] + 1, w->rb - 1)))
       continue;
     size_t n = brj_hbp_compress_row(planes[i], w->rb, w->cbuf);
-    if (!n)
-      continue;
     if (!p->data) {
       p->data = calloc(w->slots, sizeof *p->data);
       p->len = calloc(w->slots, sizeof *p->len);

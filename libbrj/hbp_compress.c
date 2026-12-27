@@ -20,12 +20,6 @@ size_t brj_hbp_compress_bound(size_t n) { return n + n / 7 + 2; }
 
 size_t brj_hbp_compress_row(const uint8_t *row, size_t n, uint8_t *out) {
   size_t i = 0, o = 0;
-  while (i < n && row[i] == 0)
-    i++;
-  if (i == n)
-    return 0; // all zero: the caller emits 'Z'
-
-  i = 0;
   while (i < n) {
     unsigned z = 0;
     while (i < n && row[i] == 0) {

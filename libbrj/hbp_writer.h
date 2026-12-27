@@ -8,14 +8,13 @@
 #ifndef BRJ_HBP_WRITER_H
 #define BRJ_HBP_WRITER_H
 
+#include "hbp_passes.h"
 #include "hbp_settings.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-// Writes len bytes; false aborts the job (the writer stops and returns false).
-typedef bool (*brj_write_fn)(void *ctx, const void *buf, size_t len);
 
 bool brj_hbp_write_prologue(brj_write_fn fn, void *ctx); // NUL×4608, ESC|, ESC@
 bool brj_hbp_write_epilogue(brj_write_fn fn, void *ctx); // ESC@

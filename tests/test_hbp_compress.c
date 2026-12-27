@@ -15,8 +15,13 @@ static size_t enc(const uint8_t *row, size_t n, uint8_t *out) {
 TEST(compress_zero_row) {
   uint8_t row[2404] = {0};
   uint8_t out[3000];
-  ASSERT_EQ_INT(enc(row, sizeof row, out), 0);
-  ASSERT_EQ_INT(enc(row, 1, out), 0);
+  // Sent when a mask removes every dot of a row: full width, no literals.
+  ASSERT_EQ_INT(enc(row, sizeof row, out), 78);
+  for (int i = 0; i < 77; i++)
+    ASSERT_EQ_INT(out[i], 0x1F);
+  ASSERT_EQ_INT(out[77], 2404 - 77 * 31);
+  ASSERT_EQ_INT(enc(row, 1, out), 1);
+  ASSERT_EQ_INT(out[0], 1);
 }
 
 TEST(compress_single_byte) {

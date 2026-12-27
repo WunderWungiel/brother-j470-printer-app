@@ -14,8 +14,9 @@
 size_t brj_hbp_compress_bound(size_t n);
 
 // Encodes row (n bytes) into out, which holds at least
-// brj_hbp_compress_bound(n) bytes; returns the payload length. Returns 0
-// when the row is all zero (the caller emits 'Z').
+// brj_hbp_compress_bound(n) bytes; returns the payload length. An all-zero
+// row is encoded like any other: whether to send Z instead is the caller's
+// choice (§7.4).
 size_t brj_hbp_compress_row(const uint8_t *row, size_t n, uint8_t *out);
 
 #endif
