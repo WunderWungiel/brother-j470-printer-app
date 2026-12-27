@@ -25,7 +25,7 @@ from dataclasses import dataclass
 ENHANCEMENT = {"brightness": 0x31E, "contrast": 0x320, "red": 0x322, "green": 0x324,
                "blue": 0x326, "density": 0x32A, "white-balance": 0x32C}
 STATUSES = ("exact", "except-4Y", "dots", "todo", "unsupported", "observational")
-DRIVER = "Brother MFC-J470DW Printer 1.1.0.0, Windows 11 26H2, no head data"
+DRIVER = "Brother MFC-J470DW Printer 1.1.0.0, Windows 11 26H2"
 
 
 @dataclass(frozen=True)
@@ -377,6 +377,45 @@ CASES["custom470"] = {
 }
 
 
+# M0 file queue. p740 disables nozzle adjustment only. Each private PJL
+# file encodes the effective calibration, including the driver's defaults
+# when a queue value is absent. A baseline has no calibration at all.
+_HEAD_MODES = {"normal": "q=2", "draft": "q=1 res=300", "photo": "q=4 p181=00",
+               "gloss": "media=0x107 q=3" + PHOTO}
+_HEAD_REQUESTS = {
+    "h-best": "media=0x107 q=4" + PHOTO,
+    "h-fast": "media=0x107 q=2" + PHOTO + " paper=265",
+    "h-grey": "q=2 color=1",
+    "h-duplex": "q=2 duplex=2 pages=2",
+    "h-env": "q=2 paper=28",
+    "h-bl": "paper=276",
+    "h-ink": "media=0x105 q=4" + PHOTO,
+    "h-matte": "media=0x114 q=4" + PHOTO,
+    "h-high": "media=0x10f q=4" + PHOTO,
+    "h-trans": "media=0x2 q=4" + PHOTO,
+    "h-gap": "q=2 mode=gap pages=2",
+    "h-probe": "q=2",
+    "restored": "q=2",
+}
+for _mode, _req in _HEAD_MODES.items():
+    _HEAD_REQUESTS["h-" + _mode] = _HEAD_REQUESTS["baseline-" + _mode] = _req
+    _HEAD_REQUESTS["off-" + _mode] = _req + " p740=00"
+    _HEAD_REQUESTS["h-lines" if _mode == "normal" else f"h-{_mode}-lines"] = _req + " mode=lines"
+for _key in ("N0", "N1", "N2", "W", "DC"):
+    _HEAD_REQUESTS["missing-" + _key] = "q=2"
+CASES["head470"] = {name: (request, "except-4Y", "") for name, request in _HEAD_REQUESTS.items()}
+
+
+def head_file(suite, name):
+    if suite != "head470" or name.startswith("baseline-") or name == "restored":
+        return None
+    if name.startswith("off-") or name in ("missing-N0", "missing-N1"):
+        return "neutral.pjl"
+    if name.startswith("missing-"):
+        return "no" + name.split("-")[1] + ".pjl"
+    return "probe.pjl" if name == "h-probe" else "real.pjl"
+
+
 def settings(request):
     """'q=2 paper=1' -> {'q': 2, 'paper': 1}; pOFF values are hex bytes."""
     out = {}
@@ -492,6 +531,10 @@ def build_manifest(root):
                "generator": generator_args(request) if request or suite != "review" else None,
                "files": {e: sha256(base + e) for e in (".prn", ".dm", ".txt")
                          if os.path.exists(base + e)}}
+        head = head_file(suite, name)
+        if head:
+            job["head"] = head
+            job["head_sha256"] = sha256(os.path.join(root, suite, head))
         if os.path.exists(base + ".txt"):
             with open(base + ".txt", encoding="utf-8") as f:
                 job["recorded"] = f.read().splitlines()

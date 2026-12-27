@@ -592,8 +592,7 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     if (s.warning[0])
       job_note(job, bj, "%s", s.warning);
     brj_head_t head;
-    bool have_head = s.exact && s.type->paper == BRJ_PAPER_PLAIN &&
-                     head_data(job, host, &head);
+    bool have_head = s.exact && !s.jpeg && head_data(job, host, &head);
     brj_hbp_cfg_t cfg = {
       .head = have_head ? &head : NULL,
       .host = host, .port = brj_raw_port,

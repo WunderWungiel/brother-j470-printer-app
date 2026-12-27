@@ -223,8 +223,10 @@ option (a third value, `auto`, [picks one for you](#let-the-driver-choose)):
 Native plain paper uses the colour tables and dot method of Brother's Windows
 driver at its default settings. At draft, normal and photographic quality that gives, dot for dot,
 what Windows prints from the same pixels, though a program may draw text and
-pictures differently there. It also corrects for your print head as the Windows
-driver does; that part has not been compared with a Windows print yet.
+pictures differently there. With print head data available, Normal uses
+both nozzle and droplet corrections, Draft uses only nozzle corrections and
+Photographic uses only droplet corrections. These were checked against
+Windows jobs printed to a file.
 Like on Windows, two-sided greyscale pages use
 colour ink as well as black. To imitate the colours of
 `printer` instead, set `brother-color-match=printer`. Native
@@ -520,7 +522,7 @@ the new name and start the service again.
 |---|---|
 | `~/.local/state/brother-j470/state.conf` | the printer and its print defaults |
 | `~/.local/state/brother-j470/buttons.conf` | scan button settings (readable only by you) |
-| `~/.local/state/brother-j470/head-*.pjl` | print head data read from the printer once a day, before a native plain-paper job |
+| `~/.local/state/brother-j470/head-*.pjl` | print head data read from the printer once a day, before a native job that uses Windows dot rendering |
 | `~/.cache/brother-j470/spool/` | temporary job files, deleted after each job |
 
 These paths follow `XDG_STATE_HOME` and `XDG_CACHE_HOME` if you set them.

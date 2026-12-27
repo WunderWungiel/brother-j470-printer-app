@@ -22,7 +22,7 @@ struct brj_dots_s {
   bool smooth;               // a row takes two page lines, mixed with the one above
   bool twice;                // two rows per page line, there and back
   int noise_max;
-  bool has_head;
+  bool correct_nozzles;
   int16_t sub[BRJ_NOZZLES][4][4];
   int droplet[4];            // K, C, M, Y, thousandths; 0 = as is
   unsigned noise_row, drift; // carried from page to page
@@ -44,18 +44,24 @@ brj_dots_t *brj_dots_new(const brj_hbp_settings_t *s, const brj_head_t *head) {
   p->smooth = s->mode == BRJ_MODE_NORMAL;
   p->twice = s->y_dpi > s->src_dpi;
   p->noise_max = p->twice ? 0x5FF : 0xFF;
-  // The correction rows of other paper are not known yet.
-  if (head && s->type->paper == BRJ_PAPER_PLAIN) {
+  // The photo kernel fills a separate set of nozzle weights but diffuses
+  // with the original levels. Only Normal and Draft use the adjusted ones.
+  if (head && (s->mode == BRJ_MODE_NORMAL || s->mode == BRJ_MODE_DRAFT)) {
     int16_t base[4][4];
     for (int c = 0; c < 4; c++)
       memcpy(base[c], set->level[c].sub, sizeof base[c]);
-    p->has_head = true;
-    brj_head_levels(head, s->mode == BRJ_MODE_PHOTO ? 2 : 0, s->levels,
+    p->correct_nozzles = true;
+    brj_head_levels(head, 0, s->levels,
                     (const int16_t(*)[4])base, p->sub);
+  }
+  if (head && s->mode != BRJ_MODE_DRAFT) {
     // No droplet factor may push a full ink curve past full scale. Brother's
     // Draft leaves the droplets alone.
-    for (int c = 0; c < 4 && s->mode != BRJ_MODE_DRAFT; c++) {
-      int cap = (int)(65535000u / (c ? set->cmy : set->k)[255]);
+    for (int c = 0; c < 4; c++) {
+      unsigned end = (c ? set->cmy : set->k)[255];
+      if (!end) // e.g. glossy paper has no black ink curve
+        continue;
+      int cap = (int)(65535000u / end);
       p->droplet[c] = head->droplet[c] < cap ? head->droplet[c] : cap;
     }
   }
@@ -174,7 +180,7 @@ static bool emit(brj_dots_t *p, work_t *w, unsigned l, unsigned r) {
   const int16_t(*sub)[4] = (const int16_t(*)[4])own;
   for (int c = 0; c < 4; c++)
     memcpy(own[c], p->ink.set->level[c].sub, sizeof own[c]);
-  if (p->has_head && w->out->nozzle)
+  if (p->correct_nozzles && w->out->nozzle)
     sub = (const int16_t(*)[4])p->sub[w->out->nozzle(w->out->ctx) % BRJ_NOZZLES];
   w->d.drift = p->drift;
   w->d.noise_row = p->noise_row;

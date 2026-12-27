@@ -359,17 +359,31 @@ TEST(photographic_rows) {
   free(up);
 }
 
+// The photo kernel applies droplet factors but diffuses with fixed dot weights.
+TEST(photo_ignores_nozzle_strength) {
+  brj_hbp_settings_t s = settings(true);
+  brj_hbp_set_mode(&s, BRJ_MODE_PHOTO);
+  static const uint8_t cyan[3] = {0, 255, 255};
+  brj_head_t head = {.droplet = {1000, 1000, 1000, 1000}};
+  memset(head.ratio, 128, sizeof head.ratio);
+  out_t a = run(&s, cyan, 1000, 1200, 1000, 1200, &head, false, NULL);
+  memset(head.nozzle[0][1], 160, BRJ_NOZZLES);
+  out_t b = run(&s, cyan, 1000, 1200, 1000, 1200, &head, false, NULL);
+  ASSERT_TRUE(a.ink[0] > 0);
+  ASSERT_EQ_INT(a.ink[0], b.ink[0]);
+}
+
 // Glossy paper and transparencies take no black ink: its curve is all zero.
-// The head correction is measured for plain paper only.
 TEST(head_data_on_other_paper) {
   static const char *const types[] = {"photographic-glossy", "photographic-high-gloss",
-                                      "transparency", "stationery-inkjet"};
+                                      "transparency", "stationery-inkjet",
+                                      "photographic-matte"};
   brj_head_t head;
   memset(&head, 0, sizeof head);
   for (int c = 0; c < 4; c++)
-    head.droplet[c] = 1500;
+    head.droplet[c] = 750;
   static const uint8_t grey[3] = {90, 90, 90};
-  for (int i = 0; i < 4; i++) {
+  for (size_t i = 0; i < sizeof types / sizeof types[0]; i++) {
     brj_hbp_request_t rq = {.color = true, .media_type = types[i],
                             .quality = IPP_QUALITY_NORMAL};
     brj_hbp_settings_t s;
@@ -377,9 +391,7 @@ TEST(head_data_on_other_paper) {
     ASSERT_TRUE(brj_hbp_resolve(brj_model_j470dw(), &rq, &s, err, sizeof err));
     out_t a = run(&s, grey, 1000, 1200, 1000, 1200, NULL, false, NULL);
     out_t b = run(&s, grey, 1000, 1200, 1000, 1200, &head, false, NULL);
-    for (int c = 0; c < 4; c++)
-      ASSERT_EQ_INT(a.ink[c], b.ink[c]);
-    ASSERT_TRUE(a.ink[0] > 0);
+    ASSERT_TRUE(b.ink[0] > 0 && b.ink[0] < a.ink[0]);
   }
 }
 

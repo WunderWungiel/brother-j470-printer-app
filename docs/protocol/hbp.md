@@ -842,10 +842,41 @@ hex string (last byte: 8-bit sum of the others) and a form feed.
   `(v × weight/128 + 1023) × ink/1023`, so a strong nozzle places fewer dots.
   Strength bytes above F7 mean 4 × byte − 744. Thresholds do not change.
   On two-sided pages, whose largest dot counts for 1536, an offset taken from
-  each table's 211th byte comes off `v` first (`brj_head_plain_levels`). Plain
-  normal quality uses the first correction entry.
-- Bordered passes print with nozzles 1–209; borderless pages and envelopes use
-  0–209.
+  each table's 211th byte comes off `v` first (`brj_head_levels`). Plain
+  Normal and Draft use correction entry 0. Bordered passes in those modes
+  use nozzles 1–209, borderless pages and envelopes use 0–209.
+
+The private `head470` suite contains 34 Windows file jobs. On the disposable
+M0 queue we read back the binary values after each change. Each
+`HEADPARAN0…2` holds 844 bytes (four 211-byte tables in KCMY order),
+`HEADPARAW` holds 128 ratio bytes then 765 correction bytes, and
+`HEADPARADC` holds the eight droplet bytes. The paired DEVMODEs differ
+only at 0x740 and the checksum. Removing all five values restored the
+original uncorrected output.
+
+| Mode | Effect of setting 0x740 to 0 with calibration present |
+|---|---|
+| Plain Normal | Only droplet correction remains |
+| Draft | Same output as the uncalibrated queue |
+| Plain Photographic and glossy Photographic | No change, both use only droplet correction |
+
+The photo kernel prepares adjusted weights in separate slots but subtracts
+the original weights during diffusion. The saved calibration changed the
+output from the uncalibrated baseline in all four modes. A synthetic change
+to black nozzle 96 changed only black dots on the Normal page.
+
+For incomplete queue controls we give `brj hbp -o head=FILE` a complete PJL
+file representing the effective Windows values. Missing N0 or N1 disables
+nozzle correction, missing N2 leaves that table zero, missing W selects
+built-in weights and missing DC drops droplet correction. These are queue
+experiments. The native service still rejects incomplete PJL replies and
+uses a valid cached copy if available. JPEG transfer and printer colour
+matching bypass these corrections.
+
+The private manifest records the input files and tool hashes. All 34 cases
+are compared byte for byte except for the Windows login field with
+`tools/rig/print/windows/cmp.c` (SHA-256
+`2c43be0d0ae0113c73ef58ff22a3b0f77646ca66f25d65127bb77ac0401fc1a1`).
 
 The first version had no limits and filled solids at 0.94–1.0 on every media. The
 first live page (plain A4 `cmyk-patches`) cockled under the cyan patch and

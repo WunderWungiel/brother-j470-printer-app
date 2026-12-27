@@ -800,6 +800,8 @@ XML
   submit "$TMP/page.pwg" "$TMP/glossy-duplex.test"
   grep -q "\[Job $JOB_ID\] two-sided printing needs plain paper; printing one-sided\." \
     "$TMP/service.log" || fail "the glossy duplex job logged no resolver warning"
+  grep -Fq "[Job $JOB_ID] Print head correction: from the printer." "$TMP/service.log" ||
+    fail "native glossy job did not use the saved head data"
   job_status "$JOB_ID"
   [[ $MESSAGE != *two-sided* && $MESSAGE != *Changes* ]] ||
     fail "a print-option notice displaced the delivery message: $MESSAGE"

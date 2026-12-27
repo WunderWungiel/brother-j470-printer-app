@@ -23,7 +23,7 @@ CAPS = os.environ.get("WINDOWS_CAPTURES") or os.path.join(
 BRJ, GENPWG, CMP = (os.environ.get(k) for k in ("BRJ", "GENPWG", "WINCMP"))
 RECAP = "recap470"
 SUITES = ("matrix", "review", "audit470", "verify470", "transfer470", RECAP,
-          "enhance470", "transfer471", "custom470")
+          "enhance470", "transfer471", "custom470", "head470")
 
 
 # ---- a tiny stream, for the comparator's own tests --------------------------
@@ -233,6 +233,40 @@ class TestInventory(unittest.TestCase):
                         size.reverse()
                     self.assertEqual([int(v) for v in args[2:6]], size + offset)
 
+    @unittest.skipUnless(present("head470"), "no head controls")
+    def test_head_controls(self):
+        def digest(name):
+            return cases.sha256(os.path.join(CAPS, "head470", name + ".prn"))
+
+        def devmode(name):
+            with open(os.path.join(CAPS, "head470", name + ".dm"), "rb") as f:
+                return f.read()
+
+        for mode in ("normal", "draft", "photo", "gloss"):
+            with self.subTest(mode=mode):
+                on = devmode("h-" + mode)
+                off = devmode("off-" + mode)
+                self.assertEqual(on, devmode("baseline-" + mode))
+                self.assertEqual((on[0x740], off[0x740]), (1, 0))
+                # Only the checksum and the nozzle switch may differ.
+                self.assertEqual(on[:0xe4] + on[0xe8:0x740] + on[0x741:],
+                                 off[:0xe4] + off[0xe8:0x740] + off[0x741:])
+                corrected = digest("h-" + mode)
+                self.assertNotEqual(corrected, digest("baseline-" + mode))
+                self.assertEqual(corrected == digest("off-" + mode), mode in ("photo", "gloss"))
+        self.assertEqual(digest("restored"), digest("baseline-normal"))
+        self.assertEqual(digest("off-draft"), digest("baseline-draft"))
+        for key in ("N0", "N1"):
+            self.assertEqual(digest("missing-" + key), digest("off-normal"))
+
+    @unittest.skipUnless(present("head470") and CMP, "no head controls or comparator")
+    def test_single_nozzle_changes_only_black(self):
+        # Only black nozzle 96 was strengthened in the probe.
+        folder = os.path.join(CAPS, "head470")
+        _, pages = compare(os.path.join(folder, "baseline-normal.prn"),
+                           os.path.join(folder, "h-probe.prn"))
+        self.assertEqual([k for k, ink in pages[0]["inks"].items() if ink["differ"]], ["K"])
+
     @unittest.skipUnless(present(RECAP), "no recaptured suite")
     def test_recaptured_jobs_equal_the_first_ones(self):
         for name, (request, _, _) in cases.RECAPTURED.items():
@@ -247,10 +281,12 @@ class GateError(Exception):
     """The encoder did not run with exactly the requested settings."""
 
 
-def encode(request, out):
+def encode(request, out, head=None):
     gen = subprocess.Popen([GENPWG, "/dev/stdout", *cases.generator_args(request)],
                            stdout=subprocess.PIPE)
     opts = [a for o in cases.encoder_options(request) for a in ("-o", o)]
+    if head:
+        opts.extend(["-o", "head=" + head])
     env = dict(os.environ, BRJ_HEAD_DATA="off")
     p = subprocess.run([BRJ, "hbp", "/dev/stdin", out, *opts], stdin=gen.stdout, env=env,
                        capture_output=True, text=True)
@@ -273,7 +309,8 @@ def measure(suite, name, request):
     win = os.path.join(CAPS, suite, name + ".prn")
     with tempfile.TemporaryDirectory(prefix="brj-win-") as tmp:
         ours = os.path.join(tmp, "o.hbp")
-        encode(request, ours)
+        head = cases.head_file(suite, name)
+        encode(request, ours, os.path.join(CAPS, suite, head) if head else None)
         job_, pages = compare(win, ours)
     if job_["ours_has_4y"]:
         raise AssertionError("our stream carries a 4Y field")
