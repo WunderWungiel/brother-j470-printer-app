@@ -6,7 +6,7 @@ Files: *
 Copyright: 2026 Wunder Wungiel
 License: GPL-3.0-or-later
 
-Files: libbrj/plain_tables.c
+Files: libbrj/ink_tables.c
 Copyright: Brother Industries, Ltd.
 License: Brother-data
  Numeric tables taken from Brother's MFC-J470DW printer driver. Brother's

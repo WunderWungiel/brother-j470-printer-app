@@ -58,7 +58,7 @@ TEST(parse_and_correct) {
   for (int c = 0; c < 4; c++)
     for (int k = 0; k < 4; k++)
       base[c][k] = (int16_t)(200 * (k + 1));
-  brj_head_plain_levels(&h, (const int16_t(*)[4])base, out);
+  brj_head_levels(&h, 0, 4, (const int16_t(*)[4])base, out);
   for (int k = 0; k < 4; k++) {
     ASSERT_EQ_INT(out[4][1][k], base[1][k]);
     ASSERT_EQ_INT(out[5][0][k], base[0][k]);

@@ -2,10 +2,10 @@
 """The plain paper kernel dot for dot against Brother's Linux filter captures.
 
 Renders each test page with Ghostscript as the filter's own script does, runs
-the kernel on it with $PLAINDOTS and compares every dot with the capture. The
+the kernel on it with $RAWDOTS and compares every dot with the capture. The
 filter's page area and bands are not the Windows driver's, which the program
-follows (test_windows_exact.py): $PLAINDOTS sets them up for this test alone.
-Skips without fixtures/private/hbp, gs or $PLAINDOTS.
+follows (test_windows_exact.py): $RAWDOTS sets them up for this test alone.
+Skips without fixtures/private/hbp, gs or $RAWDOTS.
 
 Pages of text are left out: Ghostscript versions draw glyph edges differently,
 so our input already differs from what Brother's filter was given.
@@ -23,7 +23,7 @@ import hbpdump  # noqa: E402
 
 CAPS = os.path.join(ROOT, "fixtures", "private", "hbp")
 GS = shutil.which("gs")
-PLAINDOTS = os.environ.get("PLAINDOTS")
+RAWDOTS = os.environ.get("RAWDOTS")
 
 # capture -> (page, colour or mono)
 CASES = {
@@ -62,9 +62,9 @@ def render(page):
 
 def ours(rgb, mode):
     """Like dots(), of the kernel's own output."""
-    raw, rb = run([PLAINDOTS, mode, str(W), str(H)], input=rgb), W // 2
+    raw, rb = run([RAWDOTS, mode, str(W), str(H)], input=rgb), W // 2
     if len(raw) != H // 2 * 4 * rb:
-        raise RuntimeError(f"plaindots wrote {len(raw)} bytes")
+        raise RuntimeError(f"rawdots wrote {len(raw)} bytes")
     out = {}
     for i in range(H // 2 * 4):
         row = raw[i * rb:(i + 1) * rb].rstrip(b"\0")
@@ -105,7 +105,7 @@ def compare(case):
 
 
 @unittest.skipUnless(os.path.isdir(CAPS), "fixtures/private/hbp absent")
-@unittest.skipUnless(PLAINDOTS, "PLAINDOTS unset (run through meson test)")
+@unittest.skipUnless(RAWDOTS, "RAWDOTS unset (run through meson test)")
 @unittest.skipUnless(GS, "gs (Ghostscript) not installed")
 class TestPlainExact(unittest.TestCase):
     def test_every_dot(self):

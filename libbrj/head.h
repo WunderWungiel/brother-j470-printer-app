@@ -40,7 +40,9 @@ void brj_head_asked(const char *host, time_t now, bool ok, bool canceled);
 bool brj_head_save(const char *path, const char *raw);
 bool brj_head_load(const char *path, brj_head_t *h);
 
-// Dot weights for plain paper. base and out: [K, C, M, Y][level-1].
-void brj_head_plain_levels(const brj_head_t *h, const int16_t (*base)[4],
-                           int16_t out[BRJ_NOZZLES][4][4]);
+// Dot weights per nozzle. row: the driver's entry for the paper and mode in
+// the printer's correction data; plain paper has 0 (Draft and Normal) and 2
+// (Photographic). sizes: 3 or 4. base and out: [K, C, M, Y][size-1].
+void brj_head_levels(const brj_head_t *h, unsigned row, unsigned sizes,
+                     const int16_t (*base)[4], int16_t out[BRJ_NOZZLES][4][4]);
 #endif

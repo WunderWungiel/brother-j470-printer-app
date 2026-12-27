@@ -5,7 +5,7 @@
 #include "hbp_passes.h"
 
 #include "hbp_compress.h"
-#include "plain_tables.h"
+#include "ink_tables.h"
 
 #include <stdlib.h>
 #include <string.h>

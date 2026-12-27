@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Windows-exact plain paper (libbrj/plain.c). Equality with the Windows
+// Pages to dots by Brother's method (libbrj/dots.c). Equality with the Windows
 // driver's own output is checked by tests/tools/test_windows_exact.py.
 #include "brj.h"
 #include "test.h"
@@ -72,7 +72,7 @@ typedef struct {
 } box_t;
 
 // A page of colour rgb in the boxes, white elsewhere.
-static out_t run_page(brj_plain_t *p, const brj_hbp_settings_t *s,
+static out_t run_page(brj_dots_t *p, const brj_hbp_settings_t *s,
                       const uint8_t rgb[3], const box_t *box, unsigned boxes,
                       bool turned, uint8_t *dots) {
   out_t o = {.s = s, .first = UINT32_MAX, .page = dots};
@@ -90,7 +90,7 @@ static out_t run_page(brj_plain_t *p, const brj_hbp_settings_t *s,
   brj_page_area(page, s->layout->left_px, s->layout->top_px, 600, s->src_width,
                 s->src_height);
   const brj_kernel_out_t out = {take, nozzle, &o};
-  if (!brj_plain_page(p, page, turned, &out))
+  if (!brj_dots_page(p, page, turned, &out))
     abort();
   brj_page_free(page);
   free(line);
@@ -100,33 +100,10 @@ static out_t run_page(brj_plain_t *p, const brj_hbp_settings_t *s,
 static out_t run(const brj_hbp_settings_t *s, const uint8_t rgb[3], unsigned y0,
                  unsigned y1, unsigned x0, unsigned x1, const brj_head_t *head,
                  bool turned, uint8_t *dots) {
-  brj_plain_t *p = brj_plain_new(s, head);
+  brj_dots_t *p = brj_dots_new(s, head);
   out_t o = run_page(p, s, rgb, &(box_t){y0, y1, x0, x1}, 1, turned, dots);
-  brj_plain_free(p);
+  brj_dots_free(p);
   return o;
-}
-
-TEST(colours) {
-  int16_t v[4];
-  brj_plain_rgb_to_cmyk(255, 255, 255, v);
-  for (int i = 0; i < 4; i++)
-    ASSERT_EQ_INT(v[i], 0);
-  brj_plain_rgb_to_cmyk(254, 254, 254, v); // Brother prints 254 as white
-  for (int i = 0; i < 4; i++)
-    ASSERT_EQ_INT(v[i], 0);
-  brj_plain_rgb_to_cmyk(0, 0, 0, v);
-  ASSERT_TRUE(v[3] > 850);
-  for (int r = 0; r < 256; r += 15)
-    for (int g = 0; g < 256; g += 15)
-      for (int b = 0; b < 256; b += 15) {
-        brj_plain_rgb_to_cmyk((uint8_t)r, (uint8_t)g, (uint8_t)b, v);
-        int sum = 0;
-        for (int i = 0; i < 4; i++) {
-          ASSERT_TRUE(v[i] >= 0 && v[i] <= 1023);
-          sum += v[i];
-        }
-        ASSERT_TRUE(sum <= 1148);
-      }
 }
 
 TEST(blank_page_has_no_ink) {
@@ -254,11 +231,11 @@ TEST(white_band_moves_no_state) {
   for (unsigned i = 0; i < 2; i++) {
     unsigned at = (unsigned)s.layout->top_px, low = at + (3 + 4 * i) * (unsigned)band;
     const box_t box[2] = {{at + 100, at + 200, 300, 900}, {low + 100, low + 200, 300, 900}};
-    brj_plain_t *p = brj_plain_new(&s, NULL);
+    brj_dots_t *p = brj_dots_new(&s, NULL);
     dots[i] = calloc(rows, rb);
     out_t o = run_page(p, &s, cyan, box, 2, false, dots[i]);
     ASSERT_EQ_INT(o.done, band); // two bands, two lines a row
-    brj_plain_free(p);
+    brj_dots_free(p);
   }
   ASSERT_TRUE(memcmp(dots[0] + 3 * band / 2 * rb, dots[1] + 7 * band / 2 * rb,
                      band / 2 * rb) == 0);
@@ -274,12 +251,12 @@ TEST(blank_page_changes_nothing) {
   size_t size = s.row_bytes * (s.layout->height_px / 2);
   uint8_t *dots[3];
   for (int i = 0; i < 3; i++) { // before it: nothing, a blank page, a full one
-    brj_plain_t *p = brj_plain_new(&s, NULL);
+    brj_dots_t *p = brj_dots_new(&s, NULL);
     if (i)
       run_page(p, &s, cyan, &box, i - 1, false, NULL);
     dots[i] = calloc(1, size);
     run_page(p, &s, cyan, &box, 1, false, dots[i]);
-    brj_plain_free(p);
+    brj_dots_free(p);
   }
   ASSERT_TRUE(memcmp(dots[0], dots[1], size) == 0);
   ASSERT_TRUE(memcmp(dots[0], dots[2], size) != 0);
@@ -299,9 +276,9 @@ TEST(draft_uses_less_ink) {
 
 TEST(bad_arguments) {
   brj_hbp_settings_t s = settings(true);
-  ASSERT_TRUE(brj_plain_new(NULL, NULL) == NULL);
+  ASSERT_TRUE(brj_dots_new(NULL, NULL) == NULL);
   s.mode = BRJ_MODE_FINE;
-  ASSERT_TRUE(brj_plain_new(&s, NULL) == NULL);
+  ASSERT_TRUE(brj_dots_new(&s, NULL) == NULL);
 }
 
 RUN_TESTS()

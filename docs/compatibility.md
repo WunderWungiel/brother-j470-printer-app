@@ -95,7 +95,7 @@ inkjet Normal equals inkjet Photo.
   the service's web pages.
 - Sibling models and packaging for other distributions.
 - Brother programs: none are shipped or loaded. The only Brother data is the
-  plain-paper tables in `libbrj/plain_tables.c`.
+  plain-paper tables in `libbrj/ink_tables.c`.
 
 Open live checks (borderless and envelope stock, mid-send cancel, panel
 copy contention, mail attachments) are tracked in the

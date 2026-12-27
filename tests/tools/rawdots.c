@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// plaindots color|mono WIDTH HEIGHT < RGB > DOTS
+// rawdots color|mono WIDTH HEIGHT < RGB > DOTS
 //
 // Runs the plain-paper kernel on a bare 600 dpi area the way Brother's Linux
 // filter does: any size, no paper around it, one band for the whole page.
 // Writes HEIGHT/2 rows of C, M, Y, K, WIDTH/2 bytes each. For
 // test_plain_exact.py.
 #include "brj.h"
-#include "plain.h"
+#include "dots.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,15 +40,15 @@ int main(int argc, char **argv) {
     return 2;
   brj_page_t *page = brj_page_new(s.src_width, s.src_height, 600, 3);
   uint8_t *line = malloc(3 * (size_t)s.src_width);
-  brj_plain_t *p = brj_plain_new(&s, NULL);
+  brj_dots_t *p = brj_dots_new(&s, NULL);
   if (!page || !line || !p)
     return 1;
   for (unsigned y = 0; y < s.src_height; y++)
     if (fread(line, 3, s.src_width, stdin) != s.src_width || !brj_page_line(page, line))
       return 1;
   const brj_kernel_out_t out = {.row = row};
-  bool ok = brj_plain_page(p, page, false, &out) && !fflush(stdout);
-  brj_plain_free(p);
+  bool ok = brj_dots_page(p, page, false, &out) && !fflush(stdout);
+  brj_dots_free(p);
   brj_page_free(page);
   free(line);
   return !ok;

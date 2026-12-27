@@ -8,7 +8,7 @@
 #include "color.h"
 #include "halftone.h"
 #include "hbp_writer.h"
-#include "plain.h"
+#include "dots.h"
 #include "net.h"
 #include "util.h"
 
@@ -37,7 +37,7 @@ struct brj_hbp_job_s {
   char spool_path[PATH_MAX];
   FILE *spool;
   brj_hbp_writer_t *w;
-  brj_plain_t *plain;  // s.exact; then color, ht, pk and rot stay unused
+  brj_dots_t *dots;   // s.exact; then color, ht, pk and rot stay unused
   brj_hbp_page_info_t *info; // of each page in the spool
   unsigned pages, info_cap;
 
@@ -96,7 +96,7 @@ static void destroy(brj_hbp_job_t *j) {
   if (!j)
     return;
   page_free(j);
-  brj_plain_free(j->plain);
+  brj_dots_free(j->dots);
   brj_hbp_writer_free(j->w);
   free(j->info);
   if (j->spool)
@@ -153,8 +153,8 @@ brj_hbp_job_t *brj_hbp_begin(const brj_hbp_cfg_t *cfg,
     close(fd);
   j->w = j->spool ? brj_hbp_writer_new(&j->s, spool_write, j) : NULL;
   if (s->exact)
-    j->plain = brj_plain_new(s, cfg->head);
-  if (!j->w || (s->exact && !j->plain)) {
+    j->dots = brj_dots_new(s, cfg->head);
+  if (!j->w || (s->exact && !j->dots)) {
     destroy(j);
     return NULL;
   }
@@ -348,7 +348,7 @@ bool brj_hbp_end_page(brj_hbp_job_t *j) {
     return false;
   errno = 0; // a failure without errno is an allocation or encoding one
   const brj_kernel_out_t out = {kernel_row, next_nozzle, j};
-  bool ok = j->page ? brj_plain_page(j->plain, j->page, j->turned, &out)
+  bool ok = j->page ? brj_dots_page(j->dots, j->page, j->turned, &out)
                     : brj_color_flush(j->color, emit_row, j) &&
                           (!j->turned || emit_rotated(j));
   ok = ok && finish_page(j);

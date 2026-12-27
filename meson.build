@@ -28,8 +28,9 @@ libbrj = static_library('brj',
   'libbrj/color.c',
   'libbrj/halftone.c',
   'libbrj/page.c',
-  'libbrj/plain.c',
-  'libbrj/plain_tables.c',
+  'libbrj/dots.c',
+  'libbrj/ink.c',
+  'libbrj/ink_tables.c',
   'libbrj/head.c',
   'libbrj/net.c',
   'libbrj/hbp_job.c',
@@ -74,7 +75,7 @@ brother_j470 = executable('brother-j470',
 
 test_inc = include_directories('tests')
 foreach t : ['model', 'status', 'raster_util', 'passthru', 'hbp_settings',
-           'color', 'halftone', 'plain', 'page', 'hbp_direction', 'head', 'scan_proto', 'scan_page', 'scan_out', 'escl_xml', 'skey',
+           'color', 'halftone', 'ink', 'dots', 'page', 'hbp_direction', 'head', 'scan_proto', 'scan_page', 'scan_out', 'escl_xml', 'skey',
            'util']
   test(t, executable('test_' + t, 'tests/test_' + t + '.c',
     include_directories: test_inc,
@@ -189,11 +190,11 @@ test('hbp-encoder', python3,
 
 # Every dot of plain pages against Brother's Linux filter captures, when they
 # are present.
-plaindots = executable('plaindots', 'tests/tools/plaindots.c', dependencies: libbrj_dep)
+rawdots = executable('rawdots', 'tests/tools/rawdots.c', dependencies: libbrj_dep)
 test('plain-exact', python3,
   args: ['-I', meson.project_source_root() / 'tests' / 'tools' / 'test_plain_exact.py'],
-  env: {'PLAINDOTS': plaindots.full_path()},
-  depends: plaindots,
+  env: {'RAWDOTS': rawdots.full_path()},
+  depends: rawdots,
   timeout: 300)
 
 # The pass engine alone, fed with the rows of the Windows captures.
