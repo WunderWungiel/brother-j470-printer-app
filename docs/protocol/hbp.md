@@ -575,15 +575,24 @@ From the decompiled Windows driver (`breni13a.dll`) and Linux filter. For
 plain paper both hold the same tables and the same algorithm.
 `libbrj/plain.c` implements it; `tests/tools/test_plain_exact.py` compares
 every dot with the Linux filter's captures: 0 differences on `base`, `k100`,
-`grey-ramp`, `rgb-ramp`, `photo-like`, `mono` and `k100-mono`. No print
-stream from Windows itself has been captured.
+`grey-ramp`, `rgb-ramp`, `photo-like`, `mono` and `k100-mono`.
+
+It was also compared with Windows' own code: a private harness maps
+`breni13a.dll`, lets it pick and load its tables, and calls its plain-paper
+kernel on the same pixels. Colour patches, random noise and gradients, in
+colour and grey, on A4, C5 and two-sided A4 with and without the 180° turn,
+each with and without one printer's head data: 0 differing dots. The harness
+does not cover what comes before the pixels (Windows draws text and scales
+images itself) or the stream written after them. No print stream from Windows
+has been captured.
 
 Input is the imageable area at 600×600 dpi; output is 600×300 dpi.
 
 1. **Colour.** 254 counts as 255. A 17³ RGB lattice gives C, M, Y, K
    (0–1023) by tetrahedral interpolation; the lattice is the driver's
    "Vivid", its default for plain paper. Mono uses
-   `255 − (30R + 59G + 11B)/100` and a curve of its own, K only.
+   `255 − (30R + 59G + 11B)/100` and a curve of its own, K only (two-sided
+   pages differ, see below).
 2. **Ink curves**, one for C, M and Y and one for K. If the sum passes 1148,
    C, M and Y are scaled down to fit.
 3. **Vertical smoothing.** Row *k* is (line 2k−1 + 2 × line 2k + line 2k+1)/4.
@@ -603,9 +612,22 @@ Details that change dots:
 - 808 of the 39 304 interpolation weights are one lower than the formula gives
   (rounding in Brother's generator); `brj_plain_weight_fix` keeps them.
 
-Draft and ink-save scale the ink after step 4. That is ours, not Brother's.
-Two-sided pages use the same method; Brother has separate tables for them,
-which are not decoded.
+Two cases have numbers of their own:
+
+- **Envelopes:** black uses the ink levels of C, M and Y.
+- **Two-sided pages**, front and back: tables from `BRPRI13AH.BCM`
+  (blocks `8811` colour, `8801` grey, `C811` curves), a total limit of 868,
+  dot sizes of 182, 227, 466 and 1536 ink (K: 173, 226, 448, 1536) and stronger
+  noise. **Greyscale pages are mixed from all four inks** and sent as colour
+  (`I 41`). A page turned by 180° is read bottom-up but dithered left to right;
+  the finished rows are then mirrored.
+
+Not Brother's behaviour:
+
+- Draft and ink-save scale the ink after step 4. Windows prints Draft with
+  another method and format (150 dpi, quality `10F`), which is not decoded.
+- Photographic quality on plain paper falls back to normal; Windows has a
+  mode for it (`500`).
 
 ### 7.8 Print head data
 
@@ -624,7 +646,9 @@ hex string (last byte: 8-bit sum of the others) and a form feed.
   ink curve's end would pass full scale.
 - **Nozzles:** the ink a dot stands for becomes
   `(v × weight/128 + 1023) × ink/1023`, so a strong nozzle places fewer dots.
-  Strength bytes above F7 mean 4 × byte − 744. Thresholds do not change. Plain
+  Strength bytes above F7 mean 4 × byte − 744. Thresholds do not change.
+  On two-sided pages, whose largest dot counts for 1536, an offset taken from
+  each table's 211th byte comes off `v` first (`brj_head_plain_levels`). Plain
   normal quality uses the first correction entry.
 - Bordered passes print with nozzles 1–209; borderless pages and envelopes use
   0–209.

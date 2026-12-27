@@ -287,12 +287,13 @@ TEST(settings_photo_on_plain) {
   ASSERT_TRUE(strstr(s.warning, "photographic") != NULL);
 }
 
-TEST(settings_high_unidirectional) {
+TEST(settings_high_is_normal) {
   brj_hbp_request_t rq = req(A4, "stationery");
   rq.quality = IPP_QUALITY_HIGH;
   brj_hbp_settings_t s;
   ASSERT_TRUE(resolve(&rq, &s));
-  ASSERT_TRUE(!s.bidir);
+  ASSERT_TRUE(s.bidir);
+  ASSERT_TRUE(s.ink_scale == 1.0f);
 }
 
 TEST(settings_high_hq_stays_bidir) {

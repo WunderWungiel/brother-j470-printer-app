@@ -33,7 +33,7 @@ bool brj_head_query(const char *host, int port, int timeout_ms, brj_head_t *h,
 bool brj_head_save(const char *path, const char *raw);
 bool brj_head_load(const char *path, brj_head_t *h);
 
-// Dot weights for plain normal quality. base and out: [K, C, M, Y][level-1].
+// Dot weights for plain paper. base and out: [K, C, M, Y][level-1].
 void brj_head_plain_levels(const brj_head_t *h, const int16_t (*base)[4],
                            int16_t out[BRJ_NOZZLES][4][4]);
 #endif

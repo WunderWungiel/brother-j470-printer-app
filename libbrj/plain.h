@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Plain paper exactly as Brother's Windows driver prints it: colour, ink
 // curves and dot placement (docs/protocol/hbp.md §7.7). Without head data the
-// dots equal those of Brother's Linux filter.
+// dots of one-sided sheets equal those of Brother's Linux filter.
 #ifndef BRJ_PLAIN_H
 #define BRJ_PLAIN_H
 

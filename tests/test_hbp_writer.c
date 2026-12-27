@@ -698,11 +698,10 @@ TEST(writer_bidir_off_no_D) {
   rq.media = A4;
   rq.media_type = "stationery";
   rq.color = true;
-  rq.quality = IPP_QUALITY_HIGH;
   brj_hbp_settings_t s;
   char err[256];
   ASSERT_TRUE(brj_hbp_resolve(brj_model_j470dw(), &rq, &s, err, sizeof err));
-  ASSERT_TRUE(!s.bidir);
+  s.bidir = false; // no job option asks for it yet
   page_spec_t p = {&s, 10, NULL, all_cmy};
   membuf_t m = {0};
   hbpd_job_t j;

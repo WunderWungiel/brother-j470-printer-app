@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Tests: tests/test_plain.c, and dot for dot against Brother's captures in
-// tests/tools/test_plain_exact.py.
+// tests/tools/test_plain_exact.py. docs/protocol/hbp.md §7.7 tells how it was
+// compared with the Windows driver's own code.
 //
 // Integer widths, truncations and evaluation order follow Brother's code:
 // changing any of them changes dots.
@@ -12,21 +13,49 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { INK_MAX = 1023, TOTAL_LIMIT = 1148, SEED_PAD = 64 };
+enum { INK_MAX = 1023, SEED_PAD = 64 };
 
-// K, C, M, Y; ink taken off the running value by dot sizes 1..4.
-static const int16_t base_levels[4][4] = {{195, 209, 465, INK_MAX},
-                                          {166, 235, 489, INK_MAX},
-                                          {166, 235, 489, INK_MAX},
-                                          {166, 235, 489, INK_MAX}};
-// Thresholds for dot sizes 1..4, before noise.
-static const int16_t thresholds[4][4] = {{0, 195, 209, 465},
-                                         {0, 166, 235, 489},
-                                         {0, 166, 235, 489},
-                                         {0, 166, 235, 489}};
+// What Brother's driver changes with the paper size and two-sided printing.
+// Planes are K, C, M, Y.
+typedef struct {
+  const uint16_t (*grid)[4]; // unused when only black prints
+  int curves;                // index into curve_cmy and curve_k
+  int limit;                 // most ink in all, 0..4092
+  // Ink taken off the running value by dot sizes 1..4. Before noise, a size's
+  // threshold is the level of the size below it.
+  int16_t levels[4][4];
+  int16_t blank[4];          // taken off where a pixel has no ink
+  int noise_shift;
+} variant_t;
 
-// Ink curves resampled to 1024 steps, and grey -> K. Built once.
-static uint16_t curve_cmy[1024], curve_k[1024];
+#define CMY_LEVELS {166, 235, 489, INK_MAX}
+#define DUPLEX_CMY_LEVELS {182, 227, 466, 1536}
+
+static const variant_t normal = {
+    brj_plain_grid, 0, 1148,
+    {{195, 209, 465, INK_MAX}, CMY_LEVELS, CMY_LEVELS, CMY_LEVELS},
+    {211, 211, 211, 211}, 3};
+static const variant_t envelope = {
+    brj_plain_grid, 0, 1148,
+    {CMY_LEVELS, CMY_LEVELS, CMY_LEVELS, CMY_LEVELS},
+    {211, 211, 211, 211}, 3};
+#define DUPLEX(grid)                                                       \
+  {grid, 1, 868,                                                           \
+   {{173, 226, 448, 1536}, DUPLEX_CMY_LEVELS, DUPLEX_CMY_LEVELS,           \
+    DUPLEX_CMY_LEVELS},                                                    \
+   {103, 109, 109, 109}, 2}
+static const variant_t duplex = DUPLEX(brj_plain_grid_duplex);
+static const variant_t duplex_grey = DUPLEX(brj_plain_grid_duplex_grey);
+
+static const variant_t *variant_for(const brj_hbp_settings_t *s) {
+  if (s->duplex != BRJ_DUPLEX_NONE)
+    return s->grey ? &duplex_grey : &duplex;
+  return s->size && s->size->envelope ? &envelope : &normal;
+}
+
+// Ink curves (one-sided, two-sided) resampled to 1024 steps, and grey -> K.
+// Built once.
+static uint16_t curve_cmy[2][1024], curve_k[2][1024];
 static int16_t curve_mono[256];
 static uint16_t weights[4913][9]; // sum, then one per corner; [b][g][r]
 static pthread_once_t tables_once = PTHREAD_ONCE_INIT;
@@ -44,8 +73,10 @@ static uint16_t resample(const uint16_t *t, int i) {
 // Corner k of a lattice cell: bit 2 = next r, bit 1 = next b, bit 0 = next g.
 static void build_tables(void) {
   for (int i = 0; i < 1024; i++) {
-    curve_cmy[i] = resample(brj_plain_curve_cmy, i);
-    curve_k[i] = resample(brj_plain_curve_k, i);
+    curve_cmy[0][i] = resample(brj_plain_curve_cmy, i);
+    curve_k[0][i] = resample(brj_plain_curve_k, i);
+    curve_cmy[1][i] = resample(brj_plain_curve_duplex_cmy, i);
+    curve_k[1][i] = resample(brj_plain_curve_duplex_k, i);
   }
   for (int i = 0; i < 256; i++)
     curve_mono[i] =
@@ -77,12 +108,19 @@ static void build_tables(void) {
   }
 }
 
-static void rgb_to_cmyk(int r, int g, int b, int16_t out[4]) {
+// Colour pages count 254 as white; greys made of four inks do not.
+static int white(int v) { return v == 254 ? 255 : v; }
+
+static int luminance(int r, int g, int b) {
+  return (59 * g + 11 * b + 30 * r) / 100;
+}
+
+static void rgb_to_cmyk(const variant_t *va, int r, int g, int b,
+                        int16_t out[4]) {
   static const int corner[8] = {0, 17, 1, 18, 289, 306, 290, 307};
-  r += r == 254, g += g == 254, b += b == 254;
   int t[4];
   if (r + g + b == 0 || r + g + b == 765) {
-    const uint16_t *e = brj_plain_grid[r ? 4912 : 0];
+    const uint16_t *e = va->grid[r ? 4912 : 0];
     for (int i = 0; i < 4; i++)
       t[i] = e[i];
   } else {
@@ -94,19 +132,19 @@ static void rgb_to_cmyk(int r, int g, int b, int16_t out[4]) {
       uint32_t a = 0;
       for (int k = 0; k < 8; k++)
         if (w[1 + k])
-          a += (uint32_t)brj_plain_grid[cell + corner[k]][i] * w[1 + k];
+          a += (uint32_t)va->grid[cell + corner[k]][i] * w[1 + k];
       t[i] = (int)(a / w[0]);
     }
   }
   int v[4];
   for (int i = 0; i < 4; i++) {
     int x = t[i] > INK_MAX ? INK_MAX : t[i];
-    v[i] = i < 3 ? curve_cmy[x] : curve_k[x];
+    v[i] = i < 3 ? curve_cmy[va->curves][x] : curve_k[va->curves][x];
   }
   int sum = v[0] + v[1] + v[2] + v[3];
-  if (sum > TOTAL_LIMIT) {
+  if (sum > va->limit) {
     // K never reaches the limit on its own, so C, M and Y absorb it all.
-    int f = (TOTAL_LIMIT - v[3]) * 256 / (sum - v[3]);
+    int f = (va->limit - v[3]) * 256 / (sum - v[3]);
     for (int i = 0; i < 3; i++)
       v[i] = v[i] * f >> 8;
   }
@@ -116,7 +154,7 @@ static void rgb_to_cmyk(int r, int g, int b, int16_t out[4]) {
 
 void brj_plain_rgb_to_cmyk(uint8_t r, uint8_t g, uint8_t b, int16_t out[4]) {
   pthread_once(&tables_once, build_tables);
-  rgb_to_cmyk(r, g, b, out);
+  rgb_to_cmyk(&normal, white(r), white(g), white(b), out);
 }
 
 // ---- page -----------------------------------------------------------------
@@ -128,6 +166,7 @@ typedef struct {
 
 struct brj_plain_s {
   brj_hbp_settings_t s;
+  const variant_t *va;
   unsigned in_w, in_h, in_dpi, ch, line;
   bool rotate, has_head;
   unsigned w, h, ink_w; // imageable area at 600 x 600 dpi
@@ -159,6 +198,7 @@ brj_plain_t *brj_plain_new(const brj_hbp_settings_t *s, unsigned in_width,
   if (!p)
     return NULL;
   p->s = *s;
+  p->va = variant_for(s);
   p->in_w = in_width, p->in_h = in_height, p->in_dpi = in_dpi;
   p->ch = in_channels;
   p->rotate = rotate;
@@ -173,9 +213,11 @@ brj_plain_t *brj_plain_new(const brj_hbp_settings_t *s, unsigned in_width,
   }
   if (head) {
     p->has_head = true;
-    brj_head_plain_levels(head, base_levels, p->levels);
+    brj_head_plain_levels(head, p->va->levels, p->levels);
     // No droplet factor may push a full ink curve past full scale.
-    unsigned top_k = brj_plain_curve_k[255], top_c = brj_plain_curve_cmy[255];
+    bool two = p->va->curves == 1;
+    unsigned top_k = (two ? brj_plain_curve_duplex_k : brj_plain_curve_k)[255],
+             top_c = (two ? brj_plain_curve_duplex_cmy : brj_plain_curve_cmy)[255];
     for (int c = 0; c < 4; c++) {
       int cap = (int)(65535000u / (c ? top_c : top_k));
       p->droplet[c] = head->droplet[c] < cap ? head->droplet[c] : cap;
@@ -204,7 +246,9 @@ bool brj_plain_line(brj_plain_t *p, const uint8_t *line) {
   return true;
 }
 
-// The input pixel under imageable pixel (x, y), or NULL for white.
+// The input pixel under imageable pixel (x, y), or NULL for white. A turned
+// page is read from its last line up, but still left to right: like Brother,
+// finish() mirrors the finished rows.
 static const span_t *span_at(const brj_plain_t *p, unsigned y) {
   if (p->rotate)
     y = p->h - 1 - y;
@@ -214,11 +258,7 @@ static const span_t *span_at(const brj_plain_t *p, unsigned y) {
 }
 
 static const uint8_t *pixel(const brj_plain_t *p, const span_t *s, unsigned x) {
-  if (!s)
-    return NULL;
-  if (p->rotate)
-    x = p->w - 1 - x;
-  if (x >= p->ink_w)
+  if (!s || x >= p->ink_w)
     return NULL;
   unsigned i = (p->s.layout->left_px + x) * p->in_dpi / 600;
   return i >= s->x0 && i - s->x0 < s->n ? s->px + (size_t)(i - s->x0) * p->ch
@@ -232,22 +272,25 @@ static bool is_white(const brj_plain_t *p, const uint8_t *px) {
 // Ink of the imageable pixels [l, r) of line y, 4 values each: C, M, Y, K.
 static void ink_line(const brj_plain_t *p, unsigned y, unsigned l, unsigned r,
                      int16_t *out) {
-  static const uint8_t white[3] = {255, 255, 255};
+  static const uint8_t blank[3] = {255, 255, 255};
   const span_t *s = span_at(p, y);
   uint32_t last = UINT32_MAX;
   int16_t ink[4] = {0};
   for (unsigned x = l; x < r; x++) {
     const uint8_t *px = pixel(p, s, x);
     if (!px)
-      px = white;
+      px = blank;
     int cr = px[0], cg = p->ch == 3 ? px[1] : cr, cb = p->ch == 3 ? px[2] : cr;
     uint32_t key = (uint32_t)(cr << 16 | cg << 8 | cb);
     if (key != last) {
       last = key;
-      if (p->s.color)
-        rgb_to_cmyk(cr, cg, cb, ink);
+      int lum = luminance(cr, cg, cb);
+      if (!p->s.color)
+        ink[3] = curve_mono[255 - lum];
+      else if (p->s.grey)
+        rgb_to_cmyk(p->va, lum, lum, lum, ink);
       else
-        ink[3] = curve_mono[255 - (59 * cg + 11 * cb + 30 * cr) / 100];
+        rgb_to_cmyk(p->va, white(cr), white(cg), white(cb), ink);
     }
     memcpy(out + 4 * (size_t)x, ink, sizeof ink);
   }
@@ -274,14 +317,16 @@ typedef struct {
 } diffusion_t;
 
 // One device row of plane c over [l, r). Returns true if any dot was placed.
-static bool diffuse(diffusion_t *d, int c, const int16_t *ink, int out_plane,
-                    const int16_t sub[4], unsigned l, unsigned r, uint8_t *out) {
+static bool diffuse(diffusion_t *d, const variant_t *va, int c, const int16_t *ink,
+                    int out_plane, const int16_t sub[4], unsigned l, unsigned r,
+                    uint8_t *out) {
   static const int above1[3] = {1, -2, 1}, above2[3] = {2, -1, -1};
   static const int start[3] = {6, 8, 7};
   const int pb = above1[d->phase], pa = above2[d->phase];
   const bool back = d->row & 1;
   const int dir = back ? -1 : 1, s3 = 3 * dir;
-  const int16_t *th = thresholds[c];
+  const int16_t *lv = va->levels[c];
+  const int th[4] = {0, lv[0], lv[1], lv[2]};
   bool any = false;
   for (unsigned n = 0; n < r - l; n++) {
     unsigned x = back ? r - 1 - n : l + n;
@@ -297,7 +342,7 @@ static bool diffuse(diffusion_t *d, int c, const int16_t *ink, int out_plane,
     if (noise(c, d->row, x) < 0x50)
       nz = (nz >> 5) + 2;
     else {
-      nz = (nz >> 3) + 0x82;
+      nz = (nz >> va->noise_shift) + 0x82;
       if (nz < 2)
         nz = 2;
     }
@@ -305,7 +350,7 @@ static bool diffuse(diffusion_t *d, int c, const int16_t *ink, int out_plane,
 
     if (val == 0) {
       if (++t >= nz)
-        t -= 211;
+        t -= va->blank[c];
     } else {
       int q = 4;
       while (q > 0 && t < th[q - 1] + nz)
@@ -321,6 +366,15 @@ static bool diffuse(diffusion_t *d, int c, const int16_t *ink, int out_plane,
     *e = (int16_t)t;
   }
   return any;
+}
+
+// Mirrors a row of n bytes, two pixels each.
+static void mirror(uint8_t *row, size_t n) {
+  for (size_t i = 0; i < (n + 1) / 2; i++) {
+    uint8_t a = row[i], b = row[n - 1 - i];
+    row[i] = (uint8_t)(b >> 4 | b << 4);
+    row[n - 1 - i] = (uint8_t)(a >> 4 | a << 4);
+  }
 }
 
 // Extent of the page's ink across, [*l, *r).
@@ -385,7 +439,7 @@ bool brj_plain_finish(brj_plain_t *p, brj_plain_emit_fn emit,
       ink[i] = (int16_t)v;
     }
 
-    const int16_t(*sub)[4] = base_levels;
+    const int16_t(*sub)[4] = p->va->levels;
     if (p->has_head && nozzle)
       sub = (const int16_t(*)[4])p->levels[nozzle(ctx) % BRJ_NOZZLES];
     memset(out, 0, 4 * rb);
@@ -393,8 +447,11 @@ bool brj_plain_finish(brj_plain_t *p, brj_plain_emit_fn emit,
     for (int c = p->s.color ? 3 : 0; c >= 0; c--) { // table order K, C, M, Y
       int plane = (c + 3) & 3;                       // stream order C, M, Y, K
       uint8_t *o = out + (size_t)plane * rb;
-      if (diffuse(&d, c, ink, plane, sub[c], l, r, o))
-        planes[p->s.color ? plane : 0] = o;
+      if (!diffuse(&d, p->va, c, ink, plane, sub[c], l, r, o))
+        continue;
+      if (p->rotate)
+        mirror(o, rb);
+      planes[p->s.color ? plane : 0] = o;
     }
     d.phase = (d.phase + 1) % 3;
     d.row++;

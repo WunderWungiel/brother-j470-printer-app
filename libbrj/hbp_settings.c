@@ -133,7 +133,12 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
   // 10-12.
   s->use_k = s->mode == BRJ_HBP_PLAIN;
   s->exact = s->use_k && !rq->printer_colors;
-  s->bidir = !(rq->quality == IPP_QUALITY_HIGH && s->mode == BRJ_HBP_PLAIN);
+  if (s->exact && s->duplex != BRJ_DUPLEX_NONE && !s->color) {
+    // Brother's driver mixes two-sided greys from all four inks (§7.7).
+    s->color = s->grey = true;
+    s->I = 0x41;
+  }
+  s->bidir = true; // also for high quality, which Windows prints like normal
   s->ink_scale = 1.0f;
   if (rq->quality == IPP_QUALITY_DRAFT)
     s->ink_scale *= 0.8f;

@@ -129,7 +129,7 @@ def request_for(case):
     if "duplex" in opts:
         out.append("sides=" + SIDES[opts["duplex"]])
     if opts.get("bidir") == "OFF":
-        out.append("print-quality=high")
+        return None                                   # no job option asks for it
     return out
 
 

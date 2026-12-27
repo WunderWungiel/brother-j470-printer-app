@@ -9,13 +9,19 @@
 #define W 4960u
 #define H 7016u
 
-static brj_hbp_settings_t settings(bool color) {
-  brj_hbp_request_t rq = {.color = color, .quality = IPP_QUALITY_NORMAL};
+static brj_hbp_settings_t settings_for(bool color, const char *media,
+                                       const char *sides) {
+  brj_hbp_request_t rq = {.color = color, .quality = IPP_QUALITY_NORMAL,
+                          .media = media, .sides = sides};
   brj_hbp_settings_t s;
   char err[256];
   if (!brj_hbp_resolve(brj_model_j470dw(), &rq, &s, err, sizeof err))
     abort();
   return s;
+}
+
+static brj_hbp_settings_t settings(bool color) {
+  return settings_for(color, NULL, NULL);
 }
 
 typedef struct {
@@ -159,6 +165,65 @@ TEST(head_data_changes_ink) {
   out_t c = run(&s, cyan, 1000, 1800, 1000, 1800, &h, false, NULL);
   double less = (double)c.ink[0] / (double)a.ink[0];
   ASSERT_TRUE(less > 0.90 && less < 0.97);
+}
+
+// Two-sided pages have tables of their own, with a lower ink limit.
+TEST(two_sided_uses_less_ink) {
+  brj_hbp_settings_t one = settings(true);
+  brj_hbp_settings_t two = settings_for(true, NULL, "two-sided-short-edge");
+  static const uint8_t black[3] = {0, 0, 0};
+  out_t a = run(&one, black, 1000, 1400, 1000, 1400, NULL, false, NULL);
+  out_t b = run(&two, black, 1000, 1400, 1000, 1400, NULL, false, NULL);
+  ASSERT_TRUE(b.ink[3] > 0 && b.ink[3] < a.ink[3]);
+}
+
+// Brother mixes two-sided greys from all four inks.
+TEST(two_sided_grey_is_composite) {
+  brj_hbp_settings_t s = settings_for(false, NULL, "two-sided-long-edge");
+  ASSERT_TRUE(s.color && s.grey);
+  ASSERT_EQ_INT(s.I, 0x41);
+  static const uint8_t grey[3] = {128, 128, 128};
+  out_t o = run(&s, grey, 1000, 1400, 1000, 1400, NULL, false, NULL);
+  for (int i = 0; i < 4; i++)
+    ASSERT_TRUE(o.ink[i] > 0);
+}
+
+// Envelopes have black levels of their own: the same black, other dots.
+TEST(envelope_black_levels) {
+  brj_hbp_settings_t s = settings_for(false, "iso_c5_162x229mm", NULL);
+  static const uint8_t grey[3] = {128, 128, 128};
+  size_t size = (size_t)s.width_px / 2 * (s.layout->height_px / 2);
+  uint8_t *env = calloc(1, size), *plain = calloc(1, size);
+  run(&s, grey, 1000, 1400, 1000, 1400, NULL, false, env);
+  brj_media_size_t sheet = *s.size;
+  sheet.envelope = false;
+  s.size = &sheet;
+  run(&s, grey, 1000, 1400, 1000, 1400, NULL, false, plain);
+  ASSERT_TRUE(memcmp(env, plain, size) != 0);
+  free(env);
+  free(plain);
+}
+
+// Brother dithers a turned page left to right and mirrors the finished rows,
+// so the ink sits mirrored but the row's dots are those of the unturned page.
+TEST(turned_page_mirrors_finished_rows) {
+  brj_hbp_settings_t s = settings(true);
+  static const uint8_t cyan[3] = {0, 255, 255};
+  size_t rb = s.width_px / 2;
+  unsigned rows = s.layout->height_px / 2, t = s.layout->top_px;
+  uint8_t *a = calloc(rows, rb), *b = calloc(rows, rb);
+  // Ink symmetric top to bottom: only the columns can tell the two apart.
+  run(&s, cyan, t, t + s.layout->height_px, 300, 900, NULL, false, a);
+  run(&s, cyan, t, t + s.layout->height_px, 300, 900, NULL, true, b);
+  bool same = true;
+  for (size_t y = 0; y < rows; y++)
+    for (size_t i = 0; i < rb; i++) {
+      uint8_t v = b[y * rb + rb - 1 - i];
+      same = same && a[y * rb + i] == (uint8_t)(v >> 4 | v << 4);
+    }
+  ASSERT_TRUE(same);
+  free(a);
+  free(b);
 }
 
 TEST(draft_uses_less_ink) {

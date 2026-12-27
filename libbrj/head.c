@@ -195,14 +195,28 @@ void brj_head_plain_levels(const brj_head_t *h, const int16_t (*base)[4],
   static const int level[4] = {2, 1, 0, 3};
   const uint8_t *e = h->correction;
   const uint8_t *w = h->ratio[e[0] > 7 ? 7 : e[0]];
-  for (int c = 0; c < 4; c++)
+  for (int c = 0; c < 4; c++) {
+    const uint8_t *nz[4];
+    int off[4] = {0};
     for (int k = 0; k < 4; k++) {
       uint8_t t = e[1 + 4 * c + k];
-      const uint8_t *nz = h->nozzle[t > 2 ? 2 : t][c];
+      nz[k] = h->nozzle[t > 2 ? 2 : t][c];
+    }
+    // A largest dot worth more than full ink already allows for strong
+    // nozzles; the part it covers, up to the row's own mark, comes off again.
+    int ratio = w[4 * c + 3] < 64 ? 64 : w[4 * c + 3];
+    int spare = (base[c][3] - 1023) * 128 / ratio;
+    if (base[c][3] >= 0x600 && spare > 0) {
+      int over = nz[3][BRJ_NOZZLES] > spare ? nz[3][BRJ_NOZZLES] - spare : 0;
+      for (int k = 0; k < 4; k++)
+        off[k] = nz[k][BRJ_NOZZLES] - over;
+    }
+    for (int k = 0; k < 4; k++)
       for (int n = 0; n < BRJ_NOZZLES; n++) {
-        int v = nz[n] > 0xF7 ? nz[n] * 4 - 0x2E8 : nz[n];
+        int v = nz[k][n] > 0xF7 ? nz[k][n] * 4 - 0x2E8 : nz[k][n];
+        v -= off[k];
         out[n][c][level[k]] = (int16_t)(
             (v * w[4 * c + k] / 128 + 1023) * base[c][level[k]] / 1023);
       }
-    }
+  }
 }

@@ -66,12 +66,12 @@ inkjet Normal equals inkjet Photo.
 
 | Windows feature | Here |
 |---|---|
-| Quality Draft, Normal, High | Native: draft scales ink × 0.8, high prints one direction on plain paper. Printer path: `draft` prints `normal`. |
+| Quality Draft, Normal, High | Native: draft scales ink × 0.8 (the Windows Draft is a separate 150 dpi method); high equals normal on plain paper, as on Windows. Printer path: `draft` prints `normal`. |
 | Quality Photographic | `brother-quality=photographic` is accepted for compatibility and has no separate effect: the Linux filter's photo settings produce the same stream. Photo media select the HQ mode. |
 | Print dialog | Size, borderless, media type, Draft/Normal/High, colour/grey and two-sided appear in Linux print dialogs. The rendering path, ink-save and resolution do not, because CUPS drops vendor options; set them as defaults of a queue, or let `brother-rendering=auto` pick the path (user guide: [second queue](usage.md#a-second-queue-for-the-other-way), [auto](usage.md#let-the-driver-choose)). |
 | 300 / 600 dpi | Both accepted as input. Native prints 600×300 (plain) or 1200×2400 (HQ media); the printer path sends 300 dpi. |
 | Six media types plus custom media | Seven `media-type` values (plain, heavyweight plain, inkjet, matte, glossy, high-gloss, transparency), each with Brother's captured mode and ink limit on the native path. No custom media types; sizes are the fixed measured list. |
-| Natural / Vivid / VividText colour | Native plain paper prints as the Windows default (Normal quality, VividText), with the same tables and dot placement ([hbp.md §7.7](protocol/hbp.md#77-plain-paper-exactly-as-brothers-driver)); `brother-color-match=printer` imitates the printer's own rendering instead. Natural is not offered. HQ media use the uncalibrated conversion. |
+| Natural / Vivid / VividText colour | Native plain paper prints as the Windows default (Normal quality, VividText), with the same tables and dot placement, envelopes and two-sided pages included ([hbp.md §7.7](protocol/hbp.md#77-plain-paper-exactly-as-brothers-driver)); `brother-color-match=printer` imitates the printer's own rendering instead. Natural is not offered. HQ media use the uncalibrated conversion. |
 | Print head correction | Native plain paper uses the nozzle and droplet data the printer reports, as Windows does ([hbp.md §7.8](protocol/hbp.md#78-print-head-data)). |
 | Ink Save (outline style) | `brother-ink-save` scales native ink × 0.7; it is not the Windows outline effect. Ignored on the printer path. |
 | Duplex, long and short edge | Plain paper on A4, Letter, Executive or A5, not borderless. Verified on paper: native both edges, printer path long edge. |
