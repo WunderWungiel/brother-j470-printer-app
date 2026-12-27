@@ -221,11 +221,11 @@ option (a third value, `auto`, [picks one for you](#let-the-driver-choose)):
 | Two-sided | yes | plain paper, on A4, Letter, Executive or A5 |
 
 Native plain paper uses the colour tables and dot method of Brother's Windows
-driver at its default settings. At normal quality that gives, dot for dot,
+driver at its default settings. At draft and normal quality that gives, dot for dot,
 what Windows prints from the same pixels, though a program may draw text and
 pictures differently there. It also corrects for your print head as the Windows
-driver does; that part has not been compared with a Windows print yet. Draft
-and ink-save are this driver's own. Like on Windows, two-sided greyscale pages use
+driver does; that part has not been compared with a Windows print yet.
+Ink-save is this driver's own. Like on Windows, two-sided greyscale pages use
 colour ink as well as black. To imitate the colours of
 `printer` instead, set `brother-color-match=printer`. Native
 photo-paper colour is not calibrated yet. For photos, stay with `printer`.
@@ -311,7 +311,7 @@ How quality and media combine:
 
 | Media | `draft` | `normal` | `high` |
 |---|---|---|---|
-| plain and heavyweight plain | 600×300 dpi, 20% less ink | 600×300 dpi | the same as `normal`, as on Windows |
+| plain and heavyweight plain | 600×300 dpi from a 300 dpi page, 3 dot sizes instead of 4 | 600×300 dpi | the same as `normal`, as on Windows |
 | inkjet, matte, glossy, high-gloss, transparency | 1200×2400 dpi, 20% less ink | 1200×2400 dpi | 1200×2400 dpi |
 
 ### When a request can't be met

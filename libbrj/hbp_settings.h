@@ -50,7 +50,8 @@ typedef struct brj_hbp_settings_s {
   unsigned x_dpi, y_dpi, bits, levels; // levels = highest dot size
   unsigned width_px;                   // dots per row, without padding
   size_t row_bytes;
-  float ink_scale;                   // 1.0; draft x0.8; ink-save x0.7
+  float ink_scale;                   // 1.0; less for ink-save, and for draft
+                                     // where the mode isn't BRJ_MODE_DRAFT
   char warning[256];                 // "" unless the request was downgraded
 } brj_hbp_settings_t;
 

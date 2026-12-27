@@ -79,8 +79,6 @@ MEDIA = {
 PHOTO = " p181=01 p22c=03 p239=03"      # what the dialog sets on photo papers
 PHOTO3 = " p181=03 p22c=03 p239=03"
 
-HALFTONE = "halftone, geometry and header are still the Linux filter's"
-DRAFT = "Draft has a kernel of its own"
 FINE = "Photographic and photo papers have a kernel of their own"
 JPEG = "speed-mode JPEG stream"
 
@@ -95,12 +93,12 @@ CASES = {
         "plain-normal-c5": ("q=2 paper=28", "except-4Y", ""),
         "plain-normal-text": ("q=2 mode=text", "observational", "GDI text"),
         "plain-normal-scale": ("q=2 mode=scale", "observational", "GDI scaling"),
-        "plain-draft-c": ("q=1 res=300", "todo", DRAFT),
-        "plain-draft-g": ("q=1 res=300 color=1", "todo", DRAFT),
-        "plain-draft-long-c": ("q=1 res=300 duplex=2 pages=2", "todo", DRAFT),
-        "plain-draft-short-c": ("q=1 res=300 duplex=3 pages=2", "todo", DRAFT),
-        "plain-draft-long-g": ("q=1 res=300 duplex=2 pages=2 color=1", "todo", DRAFT),
-        "plain-draft-c5": ("q=1 res=300 paper=28", "todo", DRAFT),
+        "plain-draft-c": ("q=1 res=300", "except-4Y", ""),
+        "plain-draft-g": ("q=1 res=300 color=1", "except-4Y", ""),
+        "plain-draft-long-c": ("q=1 res=300 duplex=2 pages=2", "except-4Y", ""),
+        "plain-draft-short-c": ("q=1 res=300 duplex=3 pages=2", "except-4Y", ""),
+        "plain-draft-long-g": ("q=1 res=300 duplex=2 pages=2 color=1", "except-4Y", ""),
+        "plain-draft-c5": ("q=1 res=300 paper=28", "except-4Y", ""),
         "plain-draft-text": ("q=1 res=300 mode=text", "observational", "GDI text"),
         "plain-draft-scale": ("q=1 res=300 mode=scale", "observational", "GDI scaling"),
         "plain-photo-c": ("q=4 p181=00", "unsupported", FINE),
@@ -212,7 +210,7 @@ CASES = {
         "two": ("q=2 p56=02 pages=2", "except-4Y", ""),
     },
     "verify470": {
-        "draft0": ("q=1 res=300", "todo", DRAFT),
+        "draft0": ("q=1 res=300", "except-4Y", ""),
         "photo00": ("q=4 p181=00", "unsupported", FINE),
         "photo3": ("q=4 p181=03", "unsupported", FINE),
         "photo3d": ("q=4 p181=03 p23a=01", "unsupported", FINE),
@@ -257,9 +255,9 @@ RECAPTURED = {
     "x-inkq3": ("media=0x105 q=3" + PHOTO3, "unsupported", FINE),
     "x-trq2": ("media=0x2 q=2" + PHOTO, "unsupported", FINE),
     "x-trq3": ("media=0x2 q=3" + PHOTO, "todo", FINE),
-    "y-draft3": ("q=1 res=300 pages=3", "todo", DRAFT),
-    "y-draftc": ("q=1 res=300", "todo", DRAFT),
-    "y-draftland": ("q=1 res=300 p4c=02", "todo", DRAFT),
+    "y-draft3": ("q=1 res=300 pages=3", "except-4Y", ""),
+    "y-draftc": ("q=1 res=300", "except-4Y", ""),
+    "y-draftland": ("q=1 res=300 p4c=02", "except-4Y", ""),
     "y-inksavebl": ("q=2 paper=274 p6cc=01", "todo", "ink save is ours, not Brother's"),
     "y-inksaveg": ("q=2 p6cc=01 color=1", "todo", "ink save is ours, not Brother's"),
     "y-land2": ("q=2 p4c=02 duplex=2 pages=2", "except-4Y", ""),

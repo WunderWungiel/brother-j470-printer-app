@@ -66,7 +66,7 @@ void brj_hbp_set_mode(brj_hbp_settings_t *s, brj_mode_t mode) {
   // Both directions, except where Brother's dialog sets one by default:
   // photo paper, transparencies and Photographic. Envelopes always.
   bool plain = mode == BRJ_MODE_DRAFT || mode == BRJ_MODE_NORMAL;
-  s->D = plain && !(envelope && mode == BRJ_MODE_NORMAL) ? 0x00 : 0xFF;
+  s->D = plain && !envelope ? 0x00 : 0xFF;
   s->direction_rule = mode == BRJ_MODE_NORMAL && s->color && !envelope;
 }
 
@@ -164,11 +164,14 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
   if (s->exact && s->duplex != BRJ_DUPLEX_NONE && !s->color)
     // Brother's driver mixes two-sided greys from all four inks (§7.7).
     s->color = s->grey = true;
-  brj_hbp_set_mode(s, s->use_k ? BRJ_MODE_NORMAL : BRJ_MODE_FINE);
+  bool draft = rq->quality == IPP_QUALITY_DRAFT;
+  brj_hbp_set_mode(s, !s->use_k          ? BRJ_MODE_FINE
+                      : s->exact && draft ? BRJ_MODE_DRAFT
+                                          : BRJ_MODE_NORMAL);
 
-  // 8. Draft and ink-save, where Brother's own way is not ported yet.
+  // 8. Less ink where Brother's own way is not ported.
   s->ink_scale = 1.0f;
-  if (rq->quality == IPP_QUALITY_DRAFT)
+  if (draft && s->mode != BRJ_MODE_DRAFT)
     s->ink_scale *= 0.8f;
   if (rq->ink_save)
     s->ink_scale *= 0.7f;

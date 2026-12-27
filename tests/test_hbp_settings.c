@@ -352,13 +352,34 @@ TEST(settings_area_origin) {
   ASSERT_EQ_INT(y, -31);
 }
 
+TEST(settings_draft) {
+  static const brj_hbp_request_t draft = {.media = A4, .color = true,
+                                          .quality = IPP_QUALITY_DRAFT};
+  brj_hbp_settings_t s;
+  brj_hbp_request_t rq = draft;
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.mode, BRJ_MODE_DRAFT); // plain paper: 300 dpi, full ink
+  ASSERT_TRUE(s.ink_scale == 1.0f);
+  rq.sides = "two-sided-long-edge";
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.mode, BRJ_MODE_DRAFT);
+  rq = draft;
+  rq.media = "iso_c5_162x229mm";
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.D, 0xFF); // envelopes print one way
+  rq = draft;
+  rq.printer_colors = true; // this path has Normal only, with less ink
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.mode, BRJ_MODE_NORMAL);
+  ASSERT_TRUE(fabsf(s.ink_scale - 0.8f) < 1e-6f);
+}
+
 TEST(settings_ink_scale) {
   brj_hbp_request_t rq = req(A4, "stationery");
-  rq.quality = IPP_QUALITY_DRAFT;
   rq.ink_save = true;
   brj_hbp_settings_t s;
   ASSERT_TRUE(resolve(&rq, &s));
-  ASSERT_TRUE(fabsf(s.ink_scale - 0.56f) < 1e-6f);
+  ASSERT_TRUE(fabsf(s.ink_scale - 0.7f) < 1e-6f);
 
   brj_hbp_request_t rq2 = req(A4, "stationery");
   ASSERT_TRUE(resolve(&rq2, &s));

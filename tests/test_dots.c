@@ -36,6 +36,8 @@ typedef struct {
 // Ink of dot sizes 0..4: colour's (black's smallest two differ a little).
 static const unsigned dot_ink[16] = {0, 166, 235, 489, 1023};
 
+static const unsigned draft_ink[4] = {0, 322, 499, 1023};
+
 static bool take(void *ctx, const uint8_t *const *planes,
                  const brj_ink_row_t *ink) {
   out_t *o = ctx;
@@ -46,7 +48,9 @@ static bool take(void *ctx, const uint8_t *const *planes,
     if (planes[i]) {
       any = true;
       for (size_t b = 0; b < rb; b++)
-        o->ink[i] += dot_ink[planes[i][b] >> 4] + dot_ink[planes[i][b] & 15];
+        for (int at = 0; at < 8; at += (int)o->s->bits)
+          o->ink[i] += (o->s->bits == 2 ? draft_ink : dot_ink)
+              [planes[i][b] >> at & ((1 << o->s->bits) - 1)];
     }
   if (o->page && planes[0])
     memcpy(o->page + o->rows * rb, planes[0], rb);
@@ -87,7 +91,8 @@ static out_t run_page(brj_dots_t *p, const brj_hbp_settings_t *s,
     if (!brj_page_line(page, line))
       abort();
   }
-  brj_page_area(page, s->layout->left_px, s->layout->top_px, 600, s->src_width,
+  int x = s->layout->left_px, y = s->layout->top_px, dpi = (int)s->src_dpi;
+  brj_page_area(page, x * dpi / 600, y * dpi / 600, s->src_dpi, s->src_width,
                 s->src_height);
   const brj_kernel_out_t out = {take, nozzle, &o};
   if (!brj_dots_page(p, page, turned, &out))
@@ -95,6 +100,15 @@ static out_t run_page(brj_dots_t *p, const brj_hbp_settings_t *s,
   brj_page_free(page);
   free(line);
   return o;
+}
+
+static brj_hbp_settings_t draft_settings(bool color, const char *sides) {
+  brj_hbp_request_t rq = {.color = color, .quality = IPP_QUALITY_DRAFT, .sides = sides};
+  brj_hbp_settings_t s;
+  char err[256];
+  if (!brj_hbp_resolve(brj_model_j470dw(), &rq, &s, err, sizeof err))
+    abort();
+  return s;
 }
 
 static out_t run(const brj_hbp_settings_t *s, const uint8_t rgb[3], unsigned y0,
@@ -264,7 +278,7 @@ TEST(blank_page_changes_nothing) {
     free(dots[i]);
 }
 
-TEST(draft_uses_less_ink) {
+TEST(ink_save_uses_less_ink) {
   brj_hbp_settings_t s = settings(true);
   static const uint8_t red[3] = {255, 0, 0};
   out_t a = run(&s, red, 1000, 1400, 1000, 1400, NULL, false, NULL);
@@ -272,6 +286,56 @@ TEST(draft_uses_less_ink) {
   out_t b = run(&s, red, 1000, 1400, 1000, 1400, NULL, false, NULL);
   double r = (double)b.ink[1] / (double)a.ink[1];
   ASSERT_TRUE(r > 0.75 && r < 0.85);
+}
+
+// Draft: a 300 dpi page, one row per line, two dots across per pixel.
+TEST(draft_rows) {
+  brj_hbp_settings_t s = draft_settings(true, NULL);
+  static const uint8_t blue[3] = {0, 0, 255};
+  size_t size = (size_t)s.src_height * s.row_bytes;
+  uint8_t *up = calloc(1, size), *turned = calloc(1, size);
+  out_t o = run(&s, blue, 1200, 1400, 1000, 1400, NULL, false, up);
+  ASSERT_EQ_INT(o.rows, s.src_height);
+  unsigned top = (1200 - s.layout->top_px) / 2;
+  ASSERT_EQ_INT(o.first, top);
+  ASSERT_EQ_INT(o.last, top + 99);
+  unsigned left = (1000 - s.layout->left_px) / 2;
+  size_t outside = 0;
+  for (unsigned x = 0; x < s.width_px; x++) {
+    unsigned dot = up[(top + 50) * s.row_bytes + x / 4] >> (6 - 2 * (x & 3)) & 3;
+    outside += dot && (x < 2 * left || x >= 2 * (left + 200));
+  }
+  ASSERT_EQ_INT(outside, 0);
+  // A turned page: the same place from the other end of padded rows.
+  o = run(&s, blue, 1200, 1400, 1000, 1400, NULL, true, turned);
+  ASSERT_EQ_INT(o.last, s.src_height - 1 - top);
+  const uint8_t *row = turned + (s.src_height - 1 - top - 50) * s.row_bytes;
+  size_t in = 0;
+  outside = 0;
+  unsigned width = (unsigned)s.row_bytes * 4;
+  for (unsigned x = 0; x < width; x++) {
+    unsigned dot = row[x / 4] >> (6 - 2 * (x & 3)) & 3, at = width - 1 - x;
+    bool inside = at >= 2 * left && at < 2 * (left + 200);
+    in += dot && inside;
+    outside += dot && !inside;
+  }
+  ASSERT_TRUE(in > 20);
+  ASSERT_EQ_INT(outside, 0);
+  free(up);
+  free(turned);
+}
+
+TEST(draft_ignores_droplets) {
+  brj_hbp_settings_t s = draft_settings(true, NULL);
+  static const uint8_t cyan[3] = {0, 255, 255};
+  brj_head_t head;
+  memset(&head, 0, sizeof head);
+  for (int c = 0; c < 4; c++)
+    head.droplet[c] = 1500;
+  out_t a = run(&s, cyan, 1000, 1400, 1000, 1400, NULL, false, NULL);
+  out_t b = run(&s, cyan, 1000, 1400, 1000, 1400, &head, false, NULL);
+  ASSERT_TRUE(a.ink[0] > 0);
+  ASSERT_TRUE(a.ink[0] == b.ink[0]);
 }
 
 TEST(bad_arguments) {

@@ -681,7 +681,7 @@ the limit depends only on the media.
 
 From the decompiled Windows driver (`breni13a.dll`) and Linux filter. For
 plain paper both hold the same tables and the same algorithm.
-`libbrj/plain.c` implements it; `tests/tools/test_plain_exact.py` runs the
+`libbrj/dots.c` and `libbrj/ink.c` implement it; `tests/tools/test_plain_exact.py` runs the
 kernel alone on the filter's page area and compares every dot with its captures: 0 differences on `base`, `k100`,
 `grey-ramp`, `rgb-ramp`, `photo-like`, `mono` and `k100-mono`.
 
@@ -693,12 +693,13 @@ each with and without one printer's head data: 0 differing dots. The harness
 handed both sides the page as one piece, which Windows does not do, so it
 proves the kernel but not the page.
 
-Whole pages follow §7.0. Every captured plain-paper job at Normal quality
-that prints graphics comes out byte for byte the same, but for the login name
+Whole pages follow §7.0. Every captured plain-paper job at Draft or
+Normal quality that prints graphics comes out byte for byte the same, but for the login name
 (`tests/tools/test_windows_exact.py`; `cases.py` lists each job and what is
 not covered).
 
-Input is the imageable area at 600×600 dpi; output is 600×300 dpi.
+At Normal quality the input is the imageable area at 600×600 dpi and the output
+is 600×300 dpi.
 
 1. **Colour.** 254 counts as 255. A 17³ RGB lattice gives C, M, Y, K
    (0–1023) by tetrahedral interpolation; the lattice is the driver's
@@ -723,7 +724,7 @@ Details that change dots:
 - The Linux filter takes the page's full width as the right ink edge. The
   Windows driver trims it, and so does `libbrj`.
 - 808 of the 39 304 interpolation weights are one lower than the formula gives
-  (rounding in Brother's generator); `brj_plain_weight_fix` keeps them.
+  (rounding in Brother's generator); `brj_ink_weight_fix` keeps them.
 
 Two cases have numbers of their own:
 
@@ -735,10 +736,17 @@ Two cases have numbers of their own:
   (`I 41`). A page turned by 180° is read bottom-up but dithered left to right;
   the finished rows are then mirrored.
 
+**Draft** (`205`) works on a 300 dpi page. Each pixel gives two dots across, in
+one row; there is no vertical smoothing and no droplet factor. Dots have three
+sizes, in 2 bits: 322, 499 and 1023 ink (K: 431, 458, 1023). The error diffusion
+is the same. One-sided pages have a lattice and curves of their own and a limit
+of 3072, two-sided ones blocks `8810`, `8800`, `C810` and `E810` and a limit of
+1512. A program on Windows draws the page at 300 dpi itself; `libbrj` averages
+600 dpi input two by two.
+
 Not Brother's behaviour:
 
-- Draft and ink-save scale the ink after step 4. Windows prints Draft
-  from a 300 dpi page with another kernel and 2-bit dots (quality `205`).
+- Ink-save scales the ink after step 4.
 - Photographic quality on plain paper falls back to normal; Windows has a
   mode for it (`500`).
 
