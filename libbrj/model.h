@@ -10,13 +10,14 @@
 // One (size, border) row of docs/protocol/hbp.md §7.0. Pixels are 1/600 inch.
 typedef struct brj_hbp_layout_s {
   bool valid;
-  uint8_t size_code;            // header 's'
+  uint8_t size_code;            // header 's'; 0xFF: custom, by its width
   int16_t S[4];                 // header 'S', upright page
   unsigned width_px, height_px; // printable area
   int left_px, top_px;          // its corner on the paper; borderless: outside
   // Borderless: the enlarged page Brother's Windows driver has programs draw
   // on, BRJ_BLEED larger than the paper both ways.
   unsigned page_w, page_h;
+  uint16_t custom_width;        // of custom paper, in 1/90 inch, after 's'
 } brj_hbp_layout_t;
 enum { BRJ_BLEED = 212 };
 
@@ -77,6 +78,16 @@ const brj_model_t *brj_model_j470dw(void);
 // NULL if the model has no size with this PWG name.
 const brj_media_size_t *brj_model_find_size(const brj_model_t *m,
                                             const char *pwg_name);
+
+// Custom paper: any other size within the limits of Brother's dialog, given by
+// a PWG name with its dimensions. envelope: prints like the envelopes above.
+// false: not such a name, or too small or too large.
+bool brj_model_custom_size(const char *pwg_name, bool envelope,
+                           brj_media_size_t *out);
+enum { // hundredths of mm
+  BRJ_CUSTOM_MIN_WIDTH = 8890, BRJ_CUSTOM_MIN_LENGTH = 12700,
+  BRJ_CUSTOM_MAX_WIDTH = 21590, BRJ_CUSTOM_MAX_LENGTH = 35560
+};
 
 // NULL if the model has no media type with this PWG keyword.
 const brj_media_type_t *brj_model_find_type(const brj_model_t *m,

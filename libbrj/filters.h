@@ -26,4 +26,11 @@ brj_page_t *brj_filter_enhance(const brj_page_t *in, unsigned dpi, unsigned widt
                                unsigned height, unsigned band, const brj_enhance_t *e,
                                bool grey);
 
+// The filters the settings ask for, on the page's area. *out: the changed page,
+// for the caller to free, or NULL if there is nothing to do. false: out of
+// memory.
+struct brj_hbp_settings_s;
+bool brj_filter_page(const struct brj_hbp_settings_s *s, const brj_page_t *in,
+                     brj_page_t **out);
+
 #endif

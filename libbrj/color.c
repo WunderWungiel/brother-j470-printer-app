@@ -189,7 +189,7 @@ void brj_color_free(brj_color_t *c) {
 brj_color_t *brj_color_new(const brj_hbp_settings_t *s, unsigned in_width,
                            unsigned in_height, unsigned in_dpi,
                            unsigned in_channels) {
-  if (!s || !s->layout || in_width == 0 || in_height == 0 || in_dpi == 0 ||
+  if (!s || !s->layout.valid || in_width == 0 || in_height == 0 || in_dpi == 0 ||
       (in_channels != 1 && in_channels != 3) || 1200 % in_dpi != 0 ||
       in_dpi > s->x_dpi || 1200 % s->x_dpi != 0 || 2400 % s->y_dpi != 0 ||
       (s->y_dpi % in_dpi != 0 && in_dpi % s->y_dpi != 0))
@@ -201,8 +201,8 @@ brj_color_t *brj_color_new(const brj_hbp_settings_t *s, unsigned in_width,
   c->in_w = in_width, c->in_h = in_height, c->in_dpi = in_dpi;
   c->ch = in_channels;
   c->np = s->color ? 4 : 1;
-  c->dev_rows = (unsigned)((unsigned long)s->layout->height_px * s->y_dpi / 600);
-  brj_hbp_area_origin(s->layout, in_width * (600 / in_dpi), in_height * (600 / in_dpi),
+  c->dev_rows = (unsigned)((unsigned long)s->layout.height_px * s->y_dpi / 600);
+  brj_hbp_area_origin(&s->layout, in_width * (600 / in_dpi), in_height * (600 / in_dpi),
                       600, &c->left, &c->top);
   c->n = in_dpi > s->y_dpi ? in_dpi / s->y_dpi : 1;
 

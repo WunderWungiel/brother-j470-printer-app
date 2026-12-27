@@ -43,7 +43,7 @@ TEST(settings_a4_plain_color) {
   ASSERT_EQ_INT(s.row_bytes, 2412); // padded to 4824 dots
   ASSERT_EQ_INT(s.band_lines, 344);
   ASSERT_TRUE(s.direction_rule);
-  ASSERT_TRUE(s.layout == &s.size->hbp);
+  ASSERT_EQ_INT(s.layout.width_px, s.size.hbp.width_px);
   ASSERT_TRUE(s.color);
   ASSERT_TRUE(s.use_k);
   ASSERT_EQ_INT(s.D, 0x00);
@@ -116,7 +116,7 @@ TEST(settings_borderless_4x6_glossy) {
   ASSERT_EQ_INT(s.P[0], 0x80);
   ASSERT_EQ_INT(s.P[1], 0);
   ASSERT_EQ_INT(s.P[2], 0xCA);
-  ASSERT_TRUE(s.layout == &s.size->hbp_borderless);
+  ASSERT_EQ_INT(s.layout.width_px, s.size.hbp_borderless.width_px);
   ASSERT_EQ_INT(s.width_px, 2 * 2520);
   ASSERT_EQ_STR(s.warning, "");
 }
@@ -138,7 +138,7 @@ TEST(settings_borderless_unsupported_size) {
   brj_hbp_settings_t s;
   ASSERT_TRUE(resolve(&rq, &s));
   ASSERT_TRUE(!s.borderless);
-  ASSERT_TRUE(s.layout == &s.size->hbp);
+  ASSERT_EQ_INT(s.layout.width_px, s.size.hbp.width_px);
   ASSERT_TRUE(strstr(s.warning, "borderless") != NULL);
 }
 
@@ -533,8 +533,92 @@ TEST(settings_null_size_is_a4) {
   brj_hbp_request_t rq = req(NULL, NULL);
   brj_hbp_settings_t s;
   ASSERT_TRUE(resolve(&rq, &s));
-  ASSERT_EQ_STR(s.size->pwg_name, A4);
+  ASSERT_EQ_STR(s.size.pwg_name, A4);
   ASSERT_EQ_STR(s.type->pwg, "stationery");
+}
+
+// The papers and qualities Brother's driver sends as JPEG, captures transfer470
+// and transfer471. All others print as dots without a word.
+TEST(settings_speed_transfer) {
+  static const struct {
+    const char *media, *type, *sides;
+    ipp_quality_t quality;
+    bool photographic, mono, jpeg;
+  } t[] = {
+      {A4, "stationery", NULL, IPP_QUALITY_NORMAL, true, false, true},
+      {A4, "stationery", NULL, IPP_QUALITY_NORMAL, true, true, false},
+      {A4, "stationery", NULL, IPP_QUALITY_NORMAL, false, false, false},
+      {A4, "stationery", NULL, IPP_QUALITY_DRAFT, false, false, false},
+      {A4, "stationery", "two-sided-long-edge", IPP_QUALITY_NORMAL, true, false, false},
+      {"iso_dl_110x220mm", "stationery", NULL, IPP_QUALITY_NORMAL, true, false, false},
+      {A4, "stationery-inkjet", NULL, IPP_QUALITY_NORMAL, false, false, true},
+      {A4, "photographic-matte", NULL, IPP_QUALITY_NORMAL, false, false, true},
+      {A4, "photographic-glossy", NULL, IPP_QUALITY_DRAFT, false, false, true},
+      {A4, "photographic-glossy", NULL, IPP_QUALITY_NORMAL, false, true, true},
+      {A4, "photographic-glossy", NULL, IPP_QUALITY_HIGH, false, false, false},
+      {A4, "transparency", NULL, IPP_QUALITY_NORMAL, false, false, false}};
+  for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+    brj_hbp_request_t rq = req(t[i].media, t[i].type);
+    rq.sides = t[i].sides, rq.quality = t[i].quality;
+    rq.photographic = t[i].photographic, rq.color = !t[i].mono;
+    brj_hbp_settings_t s;
+    ASSERT_TRUE(resolve(&rq, &s));
+    ASSERT_TRUE(!s.jpeg);
+    rq.speed_transfer = true;
+    ASSERT_TRUE(resolve(&rq, &s));
+    ASSERT_EQ_INT(s.jpeg, t[i].jpeg);
+    ASSERT_EQ_STR(s.warning, "");
+  }
+}
+
+// Captures custom470/k-duplex and k-thick2, and the printer's own limits.
+TEST(settings_custom_size) {
+  brj_hbp_request_t rq = req("custom_150x210mm_150x210mm", "stationery");
+  brj_hbp_settings_t s;
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.layout.size_code, 0xFF);
+  ASSERT_EQ_INT(s.layout.custom_width, 531);
+  ASSERT_EQ_INT(s.src_width, 3404);
+  ASSERT_EQ_INT(s.src_height, 4820);
+  ASSERT_EQ_INT(s.layout.S[1], 72);
+  ASSERT_EQ_INT(s.layout.left_px, 68);
+  rq.sides = "two-sided-long-edge";
+  rq.borderless = true;
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.duplex, BRJ_DUPLEX_NONE);
+  ASSERT_TRUE(!s.borderless);
+  ASSERT_TRUE(strstr(s.warning, "two-sided") && strstr(s.warning, "borderless"));
+}
+
+TEST(settings_custom_envelope) {
+  brj_hbp_request_t rq = req("custom_t_100x150mm", "envelope");
+  brj_hbp_settings_t s;
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.thickness, 4);
+  ASSERT_EQ_INT(s.D, 0xFF);
+  ASSERT_EQ_INT(s.src_height, 2508);
+  ASSERT_EQ_INT(s.layout.S[0], 516);
+  ASSERT_EQ_INT(s.layout.S[1], 516);
+  ASSERT_EQ_INT(s.layout.top_px, 516);
+  // On a sheet that is no envelope the type means nothing.
+  rq.media = A4;
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.thickness, 0);
+  ASSERT_TRUE(strstr(s.warning, "envelope") != NULL);
+}
+
+TEST(settings_custom_limits) {
+  static const struct { const char *media; bool ok; } t[] = {
+      {"custom_t_88.9x127mm", true},   {"custom_t_215.9x355.6mm", true},
+      {"custom_t_3.5x5in", true},      {"custom_t_88.8x127mm", false},
+      {"custom_t_88.9x126.9mm", false}, {"custom_t_216x355mm", false},
+      {"custom_t_215x355.7mm", false}, {"iso_a3_297x420mm", false},
+      {"custom_x", false},           {"custom_t_100x-150mm", false}};
+  for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+    brj_hbp_request_t rq = req(t[i].media, "stationery");
+    brj_hbp_settings_t s;
+    ASSERT_EQ_INT(resolve(&rq, &s), t[i].ok);
+  }
 }
 
 TEST(settings_unknown_type) {

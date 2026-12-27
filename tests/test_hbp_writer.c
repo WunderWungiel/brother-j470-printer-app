@@ -105,7 +105,7 @@ static bool run_job(const brj_hbp_settings_t *s, const spec_t *p, int side,
   brj_hbp_writer_t *w = brj_hbp_writer_new(s, mem_write, m);
   if (!w)
     return false;
-  bool ok = brj_hbp_write_prologue(mem_write, m) &&
+  bool ok = brj_hbp_write_prologue(mem_write, m, false) &&
             brj_hbp_writer_page_begin(w, side, turned) &&
             (!p || write_rows(w, s, p)) && brj_hbp_writer_page_end(w, info) &&
             mem_write(m, "\f", 1) && brj_hbp_write_epilogue(mem_write, m);
@@ -204,8 +204,8 @@ TEST(turned_page_margins) {
     hbpd_job_t j;
     ASSERT_TRUE(run_job(&s, NULL, 2, true, &m, NULL, &j));
     const hbpd_header_t *h = &j.pages[0].h;
-    ASSERT_EQ_INT(h->S[0], s.layout->S[1]);
-    ASSERT_EQ_INT(h->S[1], s.layout->S[0]);
+    ASSERT_EQ_INT(h->S[0], s.layout.S[1]);
+    ASSERT_EQ_INT(h->S[1], s.layout.S[0]);
     ASSERT_EQ_INT(h->S[2], draft ? 56 : 64);
     ASSERT_EQ_INT(h->S[3], 72);
     ASSERT_EQ_INT(h->dup_side, 2);
@@ -293,7 +293,7 @@ TEST(write_failure_propagates) {
   membuf_t m = {.fail_after = 20000};
   brj_hbp_writer_t *w = brj_hbp_writer_new(&s, mem_write, &m);
   spec_t p = {.from = 0, .to = 3438, .rows = 3438, .ink = -1};
-  ASSERT_TRUE(brj_hbp_write_prologue(mem_write, &m));
+  ASSERT_TRUE(brj_hbp_write_prologue(mem_write, &m, false));
   bool ok = brj_hbp_writer_page_begin(w, 0, false) && write_rows(w, &s, &p) &&
             brj_hbp_writer_page_end(w, NULL);
   ASSERT_TRUE(!ok);

@@ -421,7 +421,8 @@ TEST(hbp_job_duplex_short) {
   duplex_job("two-sided-short-edge", &p, &ok);
   ASSERT_TRUE(ok);
   ASSERT_EQ_INT(p.num_pages, 4);
-  const brj_hbp_layout_t *lay = settings(NULL).layout;
+  const brj_hbp_settings_t own = settings(NULL);
+  const brj_hbp_layout_t *lay = &own.layout;
   for (size_t i = 0; i < 4; i++) {
     const hbpd_header_t *h = &p.pages[i].h;
     ASSERT_TRUE(h->has_duplex);

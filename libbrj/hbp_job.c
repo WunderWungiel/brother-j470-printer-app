@@ -7,6 +7,7 @@
 #include "hbp_job.h"
 #include "color.h"
 #include "halftone.h"
+#include "hbp_jpeg.h"
 #include "hbp_writer.h"
 #include "dots.h"
 #include "net.h"
@@ -152,9 +153,9 @@ brj_hbp_job_t *brj_hbp_begin(const brj_hbp_cfg_t *cfg,
   if (!j->spool)
     close(fd);
   j->w = j->spool ? brj_hbp_writer_new(&j->s, spool_write, j) : NULL;
-  if (s->exact)
+  if (s->exact && !s->jpeg)
     j->dots = brj_dots_new(s, cfg->head);
-  if (!j->w || (s->exact && !j->dots)) {
+  if (!j->w || (s->exact && !s->jpeg && !j->dots)) {
     destroy(j);
     return NULL;
   }
@@ -208,7 +209,7 @@ bool brj_hbp_start_page(brj_hbp_job_t *j, const cups_page_header2_t *hdr,
   if (ok && j->page) {
     int x, y;
     unsigned scale = 600 / dpi;
-    brj_hbp_area_origin(s->layout, hdr->cupsWidth * scale, hdr->cupsHeight * scale,
+    brj_hbp_area_origin(&s->layout, hdr->cupsWidth * scale, hdr->cupsHeight * scale,
                         600, &x, &y);
     brj_page_area(j->page, x * (int)s->src_dpi / 600, y * (int)s->src_dpi / 600,
                   s->src_dpi, s->src_width, s->src_height);
@@ -232,7 +233,7 @@ bool brj_hbp_start_page(brj_hbp_job_t *j, const cups_page_header2_t *hdr,
   }
   memset(j->white, 0xFF, hdr->cupsBytesPerLine);
   j->in_page = true;
-  if (!brj_hbp_writer_page_begin(j->w, side, j->turned)) {
+  if (!s->jpeg && !brj_hbp_writer_page_begin(j->w, side, j->turned)) {
     page_free(j);
     set_err(j, "cannot write page %u to the spool file", page_number);
     return false;
@@ -337,7 +338,12 @@ static bool finish_page(brj_hbp_job_t *j) {
     j->info = q;
     j->info_cap = cap;
   }
-  if (!brj_hbp_writer_page_end(j->w, &j->info[j->pages]))
+  brj_hbp_page_info_t *info = &j->info[j->pages];
+  if (j->s.jpeg) {
+    *info = (brj_hbp_page_info_t){0};
+    if (!brj_hbp_jpeg_page(&j->s, j->page, spool_write, j, &info->len))
+      return false;
+  } else if (!brj_hbp_writer_page_end(j->w, info))
     return false;
   j->pages++;
   return true;
@@ -348,7 +354,8 @@ bool brj_hbp_end_page(brj_hbp_job_t *j) {
     return false;
   errno = 0; // a failure without errno is an allocation or encoding one
   const brj_kernel_out_t out = {kernel_row, next_nozzle, j};
-  bool ok = j->page ? brj_dots_page(j->dots, j->page, j->turned, &out)
+  bool ok = j->s.jpeg ? true
+            : j->page ? brj_dots_page(j->dots, j->page, j->turned, &out)
                     : brj_color_flush(j->color, emit_row, j) &&
                           (!j->turned || emit_rotated(j));
   ok = ok && finish_page(j);
@@ -485,7 +492,8 @@ static send_result_t send_part(brj_hbp_job_t *j, sink_t *k, uint8_t *chunk,
 
 // How pages end depends on what follows them (hbp.md §4.3).
 static send_result_t send_pages(brj_hbp_job_t *j, sink_t *k, uint8_t *chunk) {
-  const bool simplex = j->s.duplex == BRJ_DUPLEX_NONE;
+  // JPEG pages carry their own end; they are never two-sided.
+  const bool simplex = j->s.duplex == BRJ_DUPLEX_NONE, jpeg = j->s.jpeg;
   const unsigned total = j->pages * (unsigned)j->copies;
   for (unsigned i = 0; i < total; i++) {
     unsigned page = page_at(j, i);
@@ -494,16 +502,16 @@ static send_result_t send_pages(brj_hbp_job_t *j, sink_t *k, uint8_t *chunk) {
     for (unsigned p = 0; p < page; p++)
       off += (off_t)j->info[p].len;
     bool more = i + 1 < total;
-    size_t head = simplex && more ? info->release : info->len;
+    size_t head = simplex && more && !jpeg ? info->release : info->len;
     send_result_t r = send_part(j, k, chunk, off, head);
-    if (r == SEND_OK && simplex && more) {
+    if (r == SEND_OK && simplex && more && !jpeg) {
       if (!sink_write(k, "t", 1))
         return write_failed(k);
       r = send_part(j, k, chunk, off + (off_t)head, info->len - head);
     }
     if (r != SEND_OK)
       return r;
-    if ((more || !simplex || j->copies == 1) && !sink_write(k, "\f", 1))
+    if (!jpeg && (more || !simplex || j->copies == 1) && !sink_write(k, "\f", 1))
       return write_failed(k);
   }
   return SEND_OK;
@@ -515,7 +523,7 @@ static send_result_t send_job(brj_hbp_job_t *j, sink_t *k) {
     k->err = ENOMEM;
     return SEND_SPOOL;
   }
-  send_result_t r = brj_hbp_write_prologue(sink_write, k) ? send_pages(j, k, chunk)
+  send_result_t r = brj_hbp_write_prologue(sink_write, k, j->s.jpeg) ? send_pages(j, k, chunk)
                                                           : write_failed(k);
   if (r == SEND_OK && !brj_hbp_write_epilogue(sink_write, k))
     r = write_failed(k);

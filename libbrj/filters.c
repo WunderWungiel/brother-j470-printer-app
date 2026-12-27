@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "filters.h"
 
+#include "hbp_settings.h"
 #include "ink_tables.h"
 
 #include <math.h>
@@ -341,4 +342,25 @@ brj_page_t *brj_filter_enhance(const brj_page_t *in, unsigned dpi, unsigned widt
     return NULL;
   }
   return page;
+}
+
+// ---- both ------------------------------------------------------------------
+
+bool brj_filter_page(const brj_hbp_settings_t *s, const brj_page_t *in,
+                     brj_page_t **out) {
+  const unsigned dpi = s->src_dpi, w = s->src_width, h = s->src_height;
+  brj_page_t *enhanced = NULL;
+  *out = NULL;
+  if (s->enhance) {
+    enhanced = *out = brj_filter_enhance(in, dpi, w, h, s->band_lines, &s->enhancement,
+                                         !s->color || s->grey);
+    if (!enhanced)
+      return false;
+    in = enhanced;
+  }
+  if (s->ink_save) {
+    *out = brj_filter_ink_save(in, dpi, w, h);
+    brj_page_free(enhanced);
+  }
+  return *out || !(s->enhance || s->ink_save);
 }

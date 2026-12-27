@@ -20,9 +20,11 @@ const brj_ink_set_t *brj_ink_set_for(const brj_hbp_settings_t *s) {
   if (paper == BRJ_PAPER_PLAIN) {
     if (s->mode > BRJ_MODE_PHOTO)
       return NULL;
+    // Brother's driver knows an envelope's ink by its size: custom ones get
+    // plain paper's.
     int kind = s->duplex_mode == 2 && !s->slow_drying              ? 3
                : s->duplex != BRJ_DUPLEX_NONE || s->slow_drying ? 2
-                                                    : s->size && s->size->envelope;
+                                                    : s->size.envelope && !s->layout.custom_width;
     return &brj_ink_plain[s->mode - BRJ_MODE_DRAFT][kind][colors];
   }
   if (s->mode < BRJ_MODE_SMALL)

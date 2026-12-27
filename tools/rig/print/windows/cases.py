@@ -70,6 +70,25 @@ PAPERS = {
     281: _bleed("na_index-5x8_5x8in", (3212, 5012), 3120, 4920),
 }
 
+
+
+def custom_paper(s):
+    """Custom paper of w x l tenths of a millimetre, hbp.md §7.0. Windows takes
+    the nearest size it allows; brj refuses the others."""
+    s = {**s, "w": min(max(s["w"], 889), 2159), "l": min(max(s["l"], 1270), 3556)}
+    def px(um):
+        return int(um * 150 / 25400 + 0.05) * 4
+    w, h = s["w"] * 100, s["l"] * 100
+    top = 21963 if s.get("p14a") == 2 else 2963
+    return _paper(f"custom_win_{s['w'] / 10:g}x{s['l'] / 10:g}mm", (px(w), px(h)),
+                  px(w - 2964) - px(2963), px(h - top - 1) - px(top), px(2963), px(top))
+
+
+def paper_of(s):
+    code = s.get("paper", 9)
+    return custom_paper(s) if code == 256 else PAPERS.get(code)
+
+
 MEDIA = {
     0x001: "stationery",
     0x002: "transparency",
@@ -81,8 +100,6 @@ MEDIA = {
 
 PHOTO = " p181=01 p22c=03 p239=03"      # what the dialog sets on photo papers
 PHOTO3 = " p181=03 p22c=03 p239=03"
-
-JPEG = "speed-mode JPEG stream"
 
 # suite -> {name: (request, status, reason)}. Request keys: see matrix.cs.
 CASES = {
@@ -123,7 +140,7 @@ CASES = {
         "plain-opt-xferq": ("p80c=01", "except-4Y", ""),
         "plain-opt-xfers": ("p80c=02", "except-4Y", ""),
         "plain-opt-oneway": ("p181=00", "except-4Y", ""),
-        "plain-opt-pattern": ("p178=01", "unsupported", "pattern correction"),
+        "plain-opt-pattern": ("p178=01", "except-4Y", ""),
         "plain-opt-density": ("p238=01 p32a=01", "except-4Y", ""),
         "plain-opt-dither": ("p23a=01", "unsupported", "dither"),
         "plain-opt-ditherg": ("p23a=01 color=1", "unsupported", "dither"),
@@ -167,7 +184,7 @@ CASES = {
         "size-com10": ("paper=20", "except-4Y", ""),
         "size-dl": ("paper=27", "except-4Y", ""),
         "size-monarch": ("paper=37", "except-4Y", ""),
-        "size-custom100x150": ("paper=256 w=1000 l=1500", "unsupported", "custom paper"),
+        "size-custom100x150": ("paper=256 w=1000 l=1500", "except-4Y", ""),
         "bl-a4": ("paper=274", "except-4Y", ""),
         "bl-photo46": ("paper=280", "except-4Y", ""),
         "bl-a6": ("paper=276", "except-4Y", ""),
@@ -192,12 +209,12 @@ CASES = {
     },
     "audit470": {
         "base": ("q=2", "except-4Y", ""),
-        "c1": ("paper=256 w=1000 l=1500", "unsupported", "custom paper"),
-        "c2": ("paper=256 w=1100 l=1500", "unsupported", "custom paper"),
-        "c3": ("paper=256 w=1000 l=1600", "unsupported", "custom paper"),
-        "c4": ("paper=256 w=1053 l=1571", "unsupported", "custom paper"),
-        "c5": ("paper=256 w=1001 l=1500", "unsupported", "custom paper"),
-        "c6": ("paper=256 w=1002 l=1500", "unsupported", "custom paper"),
+        "c1": ("paper=256 w=1000 l=1500", "except-4Y", ""),
+        "c2": ("paper=256 w=1100 l=1500", "except-4Y", ""),
+        "c3": ("paper=256 w=1000 l=1600", "except-4Y", ""),
+        "c4": ("paper=256 w=1053 l=1571", "except-4Y", ""),
+        "c5": ("paper=256 w=1001 l=1500", "except-4Y", ""),
+        "c6": ("paper=256 w=1002 l=1500", "except-4Y", ""),
         "coll": ("q=2 p56=02 pages=3 duplex=2 p64=01", "except-4Y", ""),
         "draft": ("q=1 res=300 p23a=01", "unsupported", "dither"),
         "four": ("q=2 p56=02 pages=4 duplex=3", "except-4Y", ""),
@@ -220,13 +237,13 @@ CASES = {
         "letter": ("q=2 paper=1 pages=2 duplex=2", "except-4Y", ""),
         "gloss0": ("media=0x107 q=3" + PHOTO + " p80c=00", "except-4Y", ""),
         "gloss1": ("media=0x107 q=3" + PHOTO + " p80c=01", "except-4Y", ""),
-        "gloss2": ("media=0x107 q=3" + PHOTO + " p80c=02", "unsupported", JPEG),
+        "gloss2": ("media=0x107 q=3" + PHOTO + " p80c=02", "except-4Y", ""),
         "ink0": ("media=0x105 q=4" + PHOTO + " p80c=00", "except-4Y", ""),
         "ink1": ("media=0x105 q=4" + PHOTO + " p80c=01", "except-4Y", ""),
-        "ink2": ("media=0x105 q=4" + PHOTO + " p80c=02", "unsupported", JPEG),
+        "ink2": ("media=0x105 q=4" + PHOTO + " p80c=02", "except-4Y", ""),
         "photo0": ("q=4 p181=00 p80c=00", "except-4Y", ""),
         "photo1": ("q=4 p181=00 p80c=01", "except-4Y", ""),
-        "photo2": ("q=4 p181=00 p80c=02", "unsupported", JPEG),
+        "photo2": ("q=4 p181=00 p80c=02", "except-4Y", ""),
     },
 }
 
@@ -315,6 +332,49 @@ CASES["enhance470"] = {
     "e-mix": ("p238=01 p31e=0a p31f=00 p320=f8 p321=ff p322=07 p323=00 p32a=01 p32b=00 p32c=01 p32d=00 mode=xd8e0f4",
         "except-4Y", ""),
 }
+# Speed transfer (JPEG) with every other choice, and pattern correction on
+# fine lines, where it changes nothing either.
+CASES["transfer471"] = {
+    "l-off": ("q=2 mode=lines", "except-4Y", ""),
+    "l-on": ("q=2 p178=01 mode=lines", "except-4Y", ""),
+    "l-draft-on": ("q=1 res=300 p178=01 mode=lines", "except-4Y", ""),
+    "l-draft-off": ("q=1 res=300 mode=lines", "except-4Y", ""),
+    "l-photo-on": ("q=4 p178=01 mode=lines", "except-4Y", ""),
+    "l-photo-off": ("q=4 mode=lines", "except-4Y", ""),
+    "l-grey-on": ("q=2 p178=01 color=1 mode=lines", "except-4Y", ""),
+    "j-pages2": ("q=4 p181=00 p80c=02 pages=2", "except-4Y", ""),
+    "j-copies2": ("q=4 p181=00 p80c=02 pages=2 p56=02", "except-4Y", ""),
+    "j-grey": ("q=4 p181=00 p80c=02 color=1", "except-4Y", ""),
+    "j-bl": ("q=4 p181=00 p80c=02 paper=274", "except-4Y", ""),
+    "j-lines": ("q=4 p181=00 p80c=02 mode=lines", "except-4Y", ""),
+    "j-duplex": ("q=4 p181=00 p80c=02 duplex=2 pages=2", "except-4Y", ""),
+    "j-blank2": ("q=4 p181=00 p80c=02 mode=blank2 pages=3", "except-4Y", ""),
+    "j-land": ("q=4 p181=00 p80c=02 p4c=02", "except-4Y", ""),
+    "j-save": ("q=4 p181=00 p80c=02 p6cc=01", "except-4Y", ""),
+    "j-glossbest": ("media=0x107 q=4 p181=01 p22c=03 p239=03 p80c=02", "except-4Y", ""),
+    "j-glossfast": ("media=0x107 q=2 p181=01 p22c=03 p239=03 p80c=02", "except-4Y", ""),
+    "j-glossbl46": ("media=0x107 q=3 paper=280 p181=01 p22c=03 p239=03 p80c=02", "except-4Y", ""),
+    "j-glossgrey": ("media=0x107 q=3 p181=01 p22c=03 p239=03 p80c=02 color=1", "except-4Y", ""),
+    "j-ink2": ("media=0x105 q=2 p181=01 p22c=03 p239=03 p80c=02", "except-4Y", ""),
+    "j-matte": ("media=0x114 q=3 p181=01 p22c=03 p239=03 p80c=02", "except-4Y", ""),
+    "j-trans": ("media=0x2 q=3 p181=01 p22c=03 p239=03 p80c=02", "except-4Y", ""),
+}
+# Custom paper: limits, turned, thickness, other qualities and papers.
+CASES["custom470"] = {
+    "k-min": ("q=2 paper=256 w=889 l=1270", "except-4Y", ""),
+    "k-max": ("q=2 paper=256 w=2159 l=3556", "except-4Y", ""),
+    "k-over": ("q=2 paper=256 w=2170 l=3570", "except-4Y", ""),
+    "k-under": ("q=2 paper=256 w=700 l=1000", "except-4Y", ""),
+    "k-land": ("q=2 paper=256 w=1000 l=1500 p4c=02", "except-4Y", ""),
+    "k-thick1": ("q=2 paper=256 w=1000 l=1500 p14a=01", "except-4Y", ""),
+    "k-thick2": ("q=2 paper=256 w=1000 l=1500 p14a=02", "except-4Y", ""),
+    "k-draft": ("q=1 res=300 paper=256 w=1053 l=1571", "except-4Y", ""),
+    "k-gloss": ("paper=256 w=1000 l=1500 media=0x107 q=3 p181=01 p22c=03 p239=03",
+        "except-4Y", ""),
+    "k-duplex": ("q=2 paper=256 w=1500 l=2100 duplex=2 pages=2", "dots",
+        "asked for two sides, prints one: no t between the pages"),
+    "k-wide": ("q=2 paper=256 w=2100 l=1300", "except-4Y", ""),
+}
 
 
 def settings(request):
@@ -332,7 +392,7 @@ def settings(request):
 def generator_args(request):
     """genpwg arguments that draw the page Windows was given, or None."""
     s = settings(request)
-    paper = PAPERS.get(s.get("paper", 9))
+    paper = paper_of(s)
     if not paper or s.get("mode") in ("text", "scale"):
         return None
     div = 600 // s.get("res", 600)
@@ -346,8 +406,8 @@ def encoder_options(request):
     s = settings(request)
     media = s.get("media", 1)
     plain = media == 1
-    paper = PAPERS.get(s.get("paper", 9))
-    o = {"media": paper.media if paper else f"custom_{s.get('w', 0)}x{s.get('l', 0)}",
+    paper = paper_of(s)
+    o = {"media": paper.media if paper else "unknown",
          "media-type": MEDIA[media]}
     if paper and paper.borderless:
         o["borderless"] = "true"
@@ -362,9 +422,11 @@ def encoder_options(request):
     else:
         # Codes below 3 are Fast. Inkjet paper and transparencies have one mode.
         o["print-quality"] = {1: "draft", 2: "draft", 3: "normal", 4: "high"}[q]
+    if s.get("p14a"):
+        o["media-type"] = {1: "stationery-heavyweight", 2: "envelope"}[s["p14a"]]
     if s.get("color") == 1:
         o["print-color-mode"] = "monochrome"
-    if "duplex" in s and s["duplex"] > 1:
+    if s.get("duplex", 1) > 1 and s.get("paper") != 256:  # Windows drops it there
         o["sides"] = {2: "two-sided-long-edge", 3: "two-sided-short-edge"}[s["duplex"]]
     if s.get("p56", 1) > 1:
         o["copies"] = str(s["p56"])
@@ -384,14 +446,13 @@ def encoder_options(request):
         bit = 1 if plain else 2
         both = bool(s["p181"] & bit)
         if not plain:
-            if q != 2 or media not in (0x107, 0x10F):  # Fast always prints both ways
+            # The driver itself turns both ways on for glossy Fast and matte Normal.
+            if not (q == 2 and media in (0x107, 0x10F) or q == 3 and media == 0x114):
                 o["brother-bidirectional"] = "on" if both else "off"
         elif both != (q != 4):
             o["brother-bidirectional"] = "on" if both else "off"
     elif plain and q == 4:
         o["brother-bidirectional"] = "on"
-    if s.get("p178"):
-        o["brother-pattern-correction"] = "on"
     if s.get("p238"):
         o["brother-color-enhancement"] = "on"
         for name, byte in ENHANCEMENT.items():

@@ -12,7 +12,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-bool brj_hbp_write_prologue(brj_write_fn fn, void *ctx); // NUL×4608, ESC|, ESC@
+// NUL×4608, ESC|, ESC@. jpeg: the ESC| of JPEG jobs (hbp_jpeg.h).
+bool brj_hbp_write_prologue(brj_write_fn fn, void *ctx, bool jpeg);
 bool brj_hbp_write_epilogue(brj_write_fn fn, void *ctx); // ESC@
 
 typedef struct brj_hbp_writer_s brj_hbp_writer_t;

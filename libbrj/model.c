@@ -3,8 +3,8 @@
 //
 // Every value comes from the device's own IPP Get-Printer-Attributes
 // response, saved in tests/data/j470dw-printer-attrs.txt:
-//   - sizes: media-supported (fixed sizes; the custom_min/max range is
-//     not represented here), plus Legal, which only native HBP can print;
+//   - sizes: media-supported, plus Legal, which only native HBP can print;
+//     its custom_min/max range is BRJ_CUSTOM_*, the same as Brother's dialog;
 //   - borderless: the size has a media-col-database entry with 0 margins;
 //   - media_types: media-type-supported, extended with the
 //     Brother media the HBP encoder can select;
@@ -15,16 +15,18 @@
 // and §7.0 (values measured from captures of Brother's Windows driver).
 #include "model.h"
 
+#include <cups/cups.h>
+#include <cups/pwg.h>
 #include <string.h>
 
 // HBP layouts of Brother's Windows driver, hbp.md §7.0: {valid, s, S, width,
-// height, left, top, enlarged page}.
+// height, left, top, enlarged page, custom width}.
 #define AREA(s, w, h, s1, s3)                                              \
-  {true, s, {68, s1, 68, s3}, w, h, 68, 68, 0, 0}
+  {true, s, {68, s1, 68, s3}, w, h, 68, 68, 0, 0, 0}
 #define ENVELOPE(s, w, h, s3)                                              \
-  {true, s, {516, 520, 68, s3}, w, h, 68, 516, 0, 0}
+  {true, s, {516, 520, 68, s3}, w, h, 68, 516, 0, 0, 0}
 #define BLEED(s, w, h, s2, s3, pw, ph)                                     \
-  {true, s, {-62, -58, s2, s3}, w, h, s2, -62, pw, ph}
+  {true, s, {-62, -58, s2, s3}, w, h, s2, -62, pw, ph, 0}
 #define NONE {0}
 
 // Two-sided printing, either edge, only on A4, Letter, Executive and A5, and
@@ -65,6 +67,7 @@ static const brj_media_size_t j470dw_sizes[] = {
 static const brj_media_type_t j470dw_media_types[] = {
     {"stationery", 0, 0, BRJ_PAPER_PLAIN, true, true},
     {"stationery-heavyweight", 0, 2, BRJ_PAPER_PLAIN, true, false},
+    {"envelope", 0, 4, BRJ_PAPER_PLAIN, false, false},
     {"stationery-inkjet", 1, 0, BRJ_PAPER_INKJET, true, false},
     {"photographic-matte", 1, 0, BRJ_PAPER_MATTE, true, false},
     {"photographic-glossy", 6, 0, BRJ_PAPER_GLOSSY, true, false},
@@ -114,6 +117,34 @@ const brj_media_size_t *brj_model_find_size(const brj_model_t *m,
     if (strcmp(m->sizes[i].pwg_name, pwg_name) == 0)
       return &m->sizes[i];
   return NULL;
+}
+
+// Micrometres to 1/600 inch the way Brother's driver does it: whole pixels at
+// 150 dpi, times four (hbp.md §7.0).
+static int pixels(int um) {
+  return (int)(um * 150.0 / 25400 + 0.05) * 4;
+}
+
+bool brj_model_custom_size(const char *pwg_name, bool envelope,
+                           brj_media_size_t *out) {
+  const pwg_media_t *p = pwg_name ? pwgMediaForPWG(pwg_name) : NULL;
+  if (!p || p->width < BRJ_CUSTOM_MIN_WIDTH || p->width > BRJ_CUSTOM_MAX_WIDTH ||
+      p->length < BRJ_CUSTOM_MIN_LENGTH || p->length > BRJ_CUSTOM_MAX_LENGTH)
+    return false;
+  // Brother's unit is 0.1 mm.
+  const int w = (p->width + 5) / 10, h = (p->length + 5) / 10;
+  const int um_w = w * 100, um_h = h * 100;
+  const int side = 2963, top = envelope ? 21963 : side;
+  const int right = pixels(um_w - side - 1), bottom = pixels(um_h - top - 1);
+  *out = (brj_media_size_t){
+      .pwg_name = "custom", .width = p->width, .length = p->length, .envelope = envelope,
+      .hbp = {.valid = true, .size_code = 0xFF, .custom_width = (uint16_t)(w * 90 / 254),
+              .S = {(int16_t)pixels(top), (int16_t)(pixels(um_h) - bottom),
+                    (int16_t)pixels(side), (int16_t)(pixels(um_w) - right)},
+              .width_px = (unsigned)(right - pixels(side)),
+              .height_px = (unsigned)(bottom - pixels(top)),
+              .left_px = pixels(side), .top_px = pixels(top)}};
+  return true;
 }
 
 const brj_media_type_t *brj_model_find_type(const brj_model_t *m,

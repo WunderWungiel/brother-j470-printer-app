@@ -46,7 +46,7 @@ TEST(res_300_600) {
   ASSERT_EQ_INT(m->resolutions[1], 600);
 }
 
-TEST(types_count) { ASSERT_EQ_INT(brj_model_j470dw()->num_media_types, 7); }
+TEST(types_count) { ASSERT_EQ_INT(brj_model_j470dw()->num_media_types, 8); }
 
 TEST(find_type_bp71) {
   const brj_media_type_t *t =

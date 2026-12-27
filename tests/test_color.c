@@ -246,9 +246,9 @@ TEST(resample_300_plain) {
     ASSERT_TRUE(brj_color_line(c, line, collect, &r));
   ASSERT_TRUE(brj_color_flush(c, collect, &r));
   // Lines 0..33 lie above the imageable area (top_px 68 at 600 dpi).
-  ASSERT_EQ_INT(r.rows, 200 - s.layout->top_px / 2);
+  ASSERT_EQ_INT(r.rows, 200 - s.layout.top_px / 2);
   for (unsigned i = 0; i < s.width_px; i++) {
-    unsigned src = (s.layout->left_px + i) / 2;
+    unsigned src = (s.layout.left_px + i) / 2;
     ASSERT_EQ_INT(row_at(&r, 5)[i], src & 0x7F);
   }
   // Each input pixel twice across.
@@ -316,7 +316,7 @@ TEST(resample_crop_oversize) {
   for (unsigned y = 0; y < h; y++)
     ASSERT_TRUE(brj_color_line(c, line, collect, &r));
   ASSERT_TRUE(brj_color_flush(c, collect, &r));
-  ASSERT_TRUE(r.rows <= s.layout->height_px * s.y_dpi / 600);
+  ASSERT_TRUE(r.rows <= s.layout.height_px * s.y_dpi / 600);
   ASSERT_TRUE(r.rows > 0);
   brj_color_free(c);
   free(line);

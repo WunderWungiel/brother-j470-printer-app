@@ -245,7 +245,7 @@ that many bytes. Concatenating the 2,687 payloads gives one 2,087,155-byte
 baseline 4820×6876 JPEG (4:2:2). All three JPEGs match byte for byte.
 The single-page jobs end in `47 00 00 ff 1b 40`. See the
 [transfer controls](../superpowers/plans/2026-12-27-windows-parity.md#transfer-mode-controls)
-for settings and scope.
+for settings and scope. §4.5 describes the format.
 
 **Windows comparison (2026-12-27).** Across 174 dot-stream jobs (245 pages),
 604,129 of 4,759,714 `G` payloads expand to all zeros. These occur in 49 jobs,
@@ -293,6 +293,31 @@ before tuning halftones.
 This applies to the HBP path only. The device's own IPP path declares
 `pwg-raster-document-sheet-back=Rotated`, which the pass-through path handles
 separately.
+
+### 4.5 JPEG pages (Windows, speed transfer)
+
+`libbrj/hbp_jpeg.c` writes these; every captured speed job comes out byte for
+byte the same, but for `4Y`.
+
+- **When.** One-sided pages only, not on envelopes. Plain paper: only
+  Photographic quality in colour. Inkjet, matte and glossy papers: any
+  quality but Best. Never transparencies. The rest prints as dots.
+- **Job.** `1B 7C 02 00 0C` stands where dot jobs have `1B 7C 01 00 0C`.
+- **Page header.** `R 03 03` on plain paper, `R 03 04` on other, `q 02 02`,
+  `p` with width and height (u16), `I` `31` (grey `30`), `D`, `N 04`,
+  `N 05`, `T 01`, `s`, `S`, `h` `02` on plain paper and `00` on other, `y 00`,
+  `Y` and `X` of zero.
+- **Data.** Blocks of `G`, a u16 length, `00` and the bytes. `G 00 00 FF`
+  ends a page. No form feed and no `t` between pages.
+- **JPEG.** Baseline, 4:2:2, the usual tables at quality 75, comment
+  `Compressed by Brother Ind.,Ltd.`. Colour is taken from every second pixel,
+  not averaged. The quantiser cuts off instead of rounding. A block leaves
+  the 1024-byte buffer when fewer than 256 bytes are free before an 8×8 block.
+  Right of the page the last pixel of the line repeats, below it the block's
+  last sample.
+
+The colours are the page's own: colour enhancement and ink save are applied,
+the ink tables are not.
 
 ## 5. What PWG → HBP needs
 
@@ -434,6 +459,15 @@ pass prints one way only (`FF`), else either way (`00`):
 
 Ink counts after vertical smoothing and before any head correction.
 `libbrj/hbp_direction.c` keeps Brother's oddities in counting rows and columns.
+
+**Custom paper.** Width `W` and length `H` go in tenths of a millimetre, from
+88.9×127 mm to 215.9×355.6 mm; the driver moves others to the nearest limit.
+In micrometres, with `F(x) = 4·floor(x·150/25400 + 0.05)` in 1/600 in, the
+printable area runs from `F(2963)` to `F(W − 2964)` and `F(H − 2964)`. `s` is
+`ff` and followed by a u16 `floor(W·90/254)`, `W` again in tenths of a
+millimetre. An envelope (`N 04` = 4) has `F(21963)` and `F(H − 21964)` at top
+and bottom and its passes, but plain paper's ink. Thick paper and envelopes
+print one way. Two-sided printing is dropped.
 
 **Page ends.** A one-sided page that another one follows carries a `t`, once
 the paper has passed `((h/600)·300 − 630)·80`. Every page ends with a form

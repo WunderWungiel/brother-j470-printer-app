@@ -9,7 +9,9 @@ bool brj_auto_native(const brj_model_t *m, const brj_hbp_request_t *rq,
   const brj_media_size_t *size =
       brj_model_find_size(m, rq->media ? rq->media : "iso_a4_210x297mm");
   const char *type = rq->media_type ? rq->media_type : "stationery";
-  if (!brj_model_find_type(m, type))
+  // Envelopes go by their size, unless that is a custom one.
+  bool envelope = size ? size->envelope : strcmp(type, "envelope") == 0;
+  if (!brj_model_find_type(m, type) || strcmp(type, "envelope") == 0)
     type = "stationery";
 
   if (size && size->native_only)
@@ -18,7 +20,7 @@ bool brj_auto_native(const brj_model_t *m, const brj_hbp_request_t *rq,
   if (rq->ink_save)
     return *reason = "ink-save", true;
   // Not checked on paper natively yet.
-  if (size && size->envelope)
+  if (envelope)
     return *reason = "envelope", false;
   // Native photo printing is not checked on paper yet.
   if (strcmp(type, "photographic-glossy") == 0)
@@ -26,9 +28,12 @@ bool brj_auto_native(const brj_model_t *m, const brj_hbp_request_t *rq,
   // The printer would use another type (brj_passthru_media_type).
   if (strcmp(type, brj_passthru_media_type(type)) != 0)
     return *reason = "media type only native has", true;
+  // Not checked on paper natively yet.
+  if (!size)
+    return *reason = "custom paper size", false;
   // Not checked on paper natively yet. Sizes that can't print borderless get
   // borders either way.
-  if (rq->borderless && size && size->borderless)
+  if (rq->borderless && size->borderless)
     return *reason = "borderless", false;
   // The printer prints draft as normal.
   if (rq->quality == IPP_QUALITY_DRAFT)

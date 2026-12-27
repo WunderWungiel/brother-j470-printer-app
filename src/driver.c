@@ -160,6 +160,10 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
   d->num_media = 0;
   for (size_t i = 0; i < m->num_sizes && d->num_media < PAPPL_MAX_MEDIA; i++)
     d->media[d->num_media++] = m->sizes[i].pwg_name;
+  if (d->num_media + 2 <= PAPPL_MAX_MEDIA) { // BRJ_CUSTOM_*
+    d->media[d->num_media++] = "custom_min_88.9x127mm";
+    d->media[d->num_media++] = "custom_max_215.9x355.6mm";
+  }
   d->num_type = 0;
   for (size_t i = 0; i < m->num_media_types && d->num_type < PAPPL_MAX_TYPE; i++)
     d->type[d->num_type++] = m->media_types[i].pwg;
@@ -192,6 +196,8 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
     // Plain paper: less ink for paper that dries slowly, or on two sides.
     { "brother-slow-drying", "off", { "off", "on" } },
     { "brother-two-sided-mode", "normal", { "normal", "1", "2" } },
+    // speed: photo pages as JPEG, where Brother's driver can do it.
+    { "brother-transfer", "quality", { "quality", "speed" } },
     // Native: on uses the numbers below (brj_enhance_values).
     { "brother-color-enhancement", "off", { "off", "on" } },
     // Native plain paper: like Brother's Windows driver, or like the printer.
@@ -405,6 +411,8 @@ static void warn_passthru_ignored(pappl_job_t *job, brj_job_t *bj,
     strcat(ignored, ", two-sided mode");
   if (vendor_is(o, pattrs, "brother-color-enhancement", "on"))
     strcat(ignored, ", colour enhancement");
+  if (vendor_is(o, pattrs, "brother-transfer", "speed"))
+    strcat(ignored, ", speed transfer");
   if (!vendor_is(o, pattrs, "brother-bidirectional", "auto"))
     strcat(ignored, ", bidirectional printing");
   if (ignored[0])
@@ -523,6 +531,7 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     .quality = o->print_quality,
     .photographic = vendor_is(o, pattrs, "brother-quality", "photographic"),
     .ink_save = vendor_is(o, pattrs, "brother-ink-save", "on"),
+    .speed_transfer = vendor_is(o, pattrs, "brother-transfer", "speed"),
     .bidirectional = vendor_is(o, pattrs, "brother-bidirectional", "on")    ? BRJ_BIDI_ON
                      : vendor_is(o, pattrs, "brother-bidirectional", "off") ? BRJ_BIDI_OFF
                                                                             : BRJ_BIDI_AUTO,
@@ -612,9 +621,9 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
       job_free(bj);
       return false;
     }
-    papplLogJob(job, PAPPL_LOGLEVEL_INFO, "Native HBP to %s:%d (%s, %ux%u).",
+    papplLogJob(job, PAPPL_LOGLEVEL_INFO, "Native HBP to %s:%d (%s, %ux%u%s).",
                 host, brj_raw_port, s.type->pwg,
-                s.x_dpi, s.y_dpi);
+                s.x_dpi, s.y_dpi, s.jpeg ? ", as JPEG" : "");
     const brj_enhance_t *e = &s.enhancement;
     if (s.enhance)
       papplLogJob(job, PAPPL_LOGLEVEL_INFO,

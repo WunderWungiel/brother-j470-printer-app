@@ -263,7 +263,7 @@ cat >"$TMP/vendor.test" <<'TEST'
   ATTR charset attributes-charset utf-8
   ATTR language attributes-natural-language en
   ATTR uri printer-uri $uri
-  ATTR keyword requested-attributes brother-color-match-supported,brother-color-match-default,brother-quality-supported,brother-quality-default,brother-ink-save-supported,brother-ink-save-default,brother-bidirectional-supported,brother-bidirectional-default,brother-color-mode-supported,brother-slow-drying-supported,brother-two-sided-mode-supported,brother-color-enhancement-supported,brother-density-supported,brother-brightness-supported,brother-brightness-default,brother-rendering-supported,brother-rendering-default
+  ATTR keyword requested-attributes media-supported,brother-color-match-supported,brother-color-match-default,brother-quality-supported,brother-quality-default,brother-ink-save-supported,brother-ink-save-default,brother-bidirectional-supported,brother-bidirectional-default,brother-color-mode-supported,brother-slow-drying-supported,brother-two-sided-mode-supported,brother-transfer-supported,brother-color-enhancement-supported,brother-density-supported,brother-brightness-supported,brother-brightness-default,brother-rendering-supported,brother-rendering-default
   STATUS successful-ok
 }
 TEST
@@ -277,6 +277,7 @@ grep -q 'brother-quality-supported (1setOf keyword) = standard,photographic$' <<
   grep -q 'brother-slow-drying-supported (1setOf keyword) = off,on$' <<<"$VATTRS" &&
   grep -q 'brother-two-sided-mode-supported (1setOf keyword) = normal,1,2$' <<<"$VATTRS" &&
   grep -q 'brother-bidirectional-default (keyword) = auto$' <<<"$VATTRS" &&
+  grep -q 'brother-transfer-supported (1setOf keyword) = quality,speed$' <<<"$VATTRS" &&
   grep -q 'brother-color-enhancement-supported (1setOf keyword) = off,on$' <<<"$VATTRS" &&
   grep -q 'brother-density-supported (rangeOfInteger) = -2-2$' <<<"$VATTRS" &&
   grep -q 'brother-brightness-supported (rangeOfInteger) = -20-20$' <<<"$VATTRS" &&
@@ -578,6 +579,35 @@ job_status "$JOB_ID"
 [[ $MESSAGE == *'na_legal_8.5x14in'* ]] || fail "Legal job message is '$MESSAGE'"
 rm "$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)"
 
+# A custom size goes to the native encoder with its width. PAPPL reports one
+# that is too large and prints on the default paper.
+VATTRS=$(ipptool -tv "$URI" "$TMP/vendor.test")
+grep -q 'media-supported .*custom_min_88.9x127mm' <<<"$VATTRS" &&
+  grep -q 'media-supported .*custom_max_215.9x355.6mm' <<<"$VATTRS" ||
+  fail "custom sizes are not offered: $VATTRS"
+# CUPS sends custom sizes as dimensions; PAPPL takes no custom media keyword.
+custom_job() { # custom_job OUT WIDTH LENGTH, hundredths of a millimetre
+  job_test "$1" 'ATTR keyword brother-rendering native' \
+    "ATTR collection media-col { MEMBER collection media-size { MEMBER integer x-dimension $2 MEMBER integer y-dimension $3 } }"
+}
+RAWS=$(num_raw)
+custom_job "$TMP/custom.test" 10000 15000
+submit "$TMP/page.pwg" "$TMP/custom.test"
+wait_for 20 has_raw $((RAWS + 1)) || fail "a custom size did not print natively"
+newest=$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)
+LC_ALL=C grep -aqP 's\xff\x62\x01S' "$newest" || fail "the custom width is not in the job"
+rm "$newest"
+"$BRJ" hbp "$TMP/page.pwg" "$TMP/custom-big.hbp" -o media=custom_t_300x400mm 2>/dev/null &&
+  fail "brj hbp took a size the printer can't"
+custom_job "$TMP/custom-big.test" 30000 40000
+BIG=$(ipptool -tv -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" "$TMP/custom-big.test") ||
+  fail "a job with a size too large failed: $BIG"
+[[ $BIG == *'Ignoring unsupported media-col'* ]] || fail "a size too large was not reported: $BIG"
+wait_for 20 has_raw $((RAWS + 1)) || fail "a job with a size too large did not print"
+newest=$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)
+LC_ALL=C grep -aqP 'T\x01s\x01S' "$newest" || fail "a size too large did not print on A4"
+rm "$newest"
+
 # PAPPL hands over each copy of a picture as a page of its own. Two-sided,
 # they must still be two sheets with the picture in front.
 python3 -I - "$TMP/dot.png" <<'PY'
@@ -611,6 +641,16 @@ rm "$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the enhanced job"
 grep -Fq 'Colour enhancement: density 1, white-balance 0, brightness -7, contrast 0, red -3, green 0, blue 0.' \
   "$TMP/service.log" || fail "the job did not use its colour enhancement values"
+
+# Speed transfer sends photo pages as JPEG.
+job_test "$TMP/speed.test" 'ATTR keyword brother-transfer speed' "$GLOSSY"
+ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI/Second" "$TMP/speed.test" ||
+  fail "a job with speed transfer was refused"
+wait_for 20 has_raw $((RAWS + 1)) || fail "the speed job did not reach the fake 9100"
+wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the speed job"
+newest=$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)
+grep -aq JFIF "$newest" || fail "speed transfer did not send a JPEG"
+rm "$newest"
 
 # 6e. A state.conf written by the earliest, pass-through-only service works
 # unchanged: it keeps pass-through (the default), and switches to native on request.

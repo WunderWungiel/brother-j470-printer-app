@@ -46,6 +46,15 @@ TEST(inkjet_goes_to_the_printer_unless_draft) {
   ASSERT_TRUE(DRAFT(.media = A4, .media_type = "stationery-inkjet"));
 }
 
+// Not checked on paper natively yet.
+TEST(custom_sizes_go_to_the_printer) {
+  ASSERT_TRUE(!NATIVE(.media = "custom_t_100x150mm", .media_type = "stationery"));
+  ASSERT_TRUE(!DRAFT(.media = "custom_t_100x150mm", .media_type = "envelope"));
+  ASSERT_TRUE(NATIVE(.media = "custom_t_100x150mm", .media_type = "stationery-heavyweight"));
+  ASSERT_TRUE(NATIVE(.media = "custom_t_100x150mm", .ink_save = true));
+  ASSERT_TRUE(NATIVE(.media = A4, .media_type = "envelope"));
+}
+
 TEST(plain_draft_is_native) {
   ASSERT_TRUE(DRAFT(.media = A4, .media_type = "stationery"));
 }

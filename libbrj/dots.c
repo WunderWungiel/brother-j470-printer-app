@@ -31,7 +31,7 @@ struct brj_dots_s {
 void brj_dots_free(brj_dots_t *p) { free(p); }
 
 brj_dots_t *brj_dots_new(const brj_hbp_settings_t *s, const brj_head_t *head) {
-  const brj_ink_set_t *set = s && s->layout && s->band_lines ? brj_ink_set_for(s) : NULL;
+  const brj_ink_set_t *set = s && s->layout.valid && s->band_lines ? brj_ink_set_for(s) : NULL;
   if (!set)
     return NULL;
   brj_dots_t *p = calloc(1, sizeof *p);
@@ -257,18 +257,10 @@ bool brj_dots_page(brj_dots_t *p, const brj_page_t *page, bool turned,
   int16_t(*ink)[4] = calloc(4 * n, sizeof *ink);
   int16_t *err = calloc(4 * elen, sizeof *err);
   uint8_t *bytes = malloc(3 * n + 4 * p->s.row_bytes);
-  bool ok = ink && err && bytes;
-  brj_page_t *enhanced = NULL, *saved = NULL;
-  if (ok && p->s.enhance) {
-    page = enhanced = brj_filter_enhance(page, p->s.src_dpi, p->s.src_width, p->s.src_height,
-                                         p->s.band_lines, &p->s.enhancement,
-                                         !p->s.color || p->s.grey);
-    ok = enhanced != NULL;
-  }
-  if (ok && p->s.ink_save) {
-    page = saved = brj_filter_ink_save(page, p->s.src_dpi, p->s.src_width, p->s.src_height);
-    ok = saved != NULL;
-  }
+  brj_page_t *changed = NULL;
+  bool ok = ink && err && bytes && brj_filter_page(&p->s, page, &changed);
+  if (changed)
+    page = changed;
   if (ok) {
     work_t w = {.page = page, .turned = turned, .out = out,
                 .rgb = bytes, .dots = bytes + 3 * n,
@@ -279,8 +271,7 @@ bool brj_dots_page(brj_dots_t *p, const brj_page_t *page, bool turned,
       w.d.err[1][i] = brj_ink_seed[i & 255];
     ok = bands(p, &w);
   }
-  brj_page_free(enhanced);
-  brj_page_free(saved);
+  brj_page_free(changed);
   free(ink);
   free(err);
   free(bytes);

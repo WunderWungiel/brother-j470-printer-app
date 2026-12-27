@@ -47,7 +47,7 @@ void brj_hbp_set_mode(brj_hbp_settings_t *s, brj_mode_t mode) {
       [BRJ_MODE_FINE] = {{3, 4}, {0, 1, 0, 0x53}, 600, 1200, 1200, 2, 3},
       [BRJ_MODE_BEST] = {{3, 6}, {0, 1, 0, 0x53}, 600, 1200, 1200, 2, 3},
   };
-  bool envelope = s->size && s->size->envelope, photo = photo_media(s);
+  bool envelope = s->size.envelope, photo = photo_media(s);
   s->mode = mode;
   memcpy(s->R, modes[mode].R, sizeof s->R);
   if (mode == BRJ_MODE_FINE && photo)
@@ -59,8 +59,8 @@ void brj_hbp_set_mode(brj_hbp_settings_t *s, brj_mode_t mode) {
   s->I = (uint8_t)(s->bits << 4 | (s->bits == 2 ? 0x10 : 0) | (s->color ? 1 : 0));
   s->src_dpi = modes[mode].src_dpi;
   s->x_dpi = modes[mode].x_dpi, s->y_dpi = modes[mode].y_dpi;
-  s->src_width = s->layout->width_px * s->src_dpi / 600;
-  s->src_height = s->layout->height_px * s->src_dpi / 600;
+  s->src_width = s->layout.width_px * s->src_dpi / 600;
+  s->src_height = s->layout.height_px * s->src_dpi / 600;
   s->band_lines = brj_band_height(s->src_height);
   unsigned dots = s->x_dpi / s->src_dpi;
   s->width_px = s->src_width * dots;
@@ -106,7 +106,7 @@ static brj_mode_t choose_mode(const brj_hbp_settings_t *s,
       return BRJ_MODE_FINE;
     if (rq->quality == IPP_QUALITY_HIGH)
       return BRJ_MODE_BEST;
-    return draft && s->size->photo_sheet ? BRJ_MODE_SMALL : BRJ_MODE_FINE;
+    return draft && s->size.photo_sheet ? BRJ_MODE_SMALL : BRJ_MODE_FINE;
   default:
     return BRJ_MODE_FINE;
   }
@@ -166,12 +166,15 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
 
   // 1. Size.
   const char *media = rq->media ? rq->media : "iso_a4_210x297mm";
-  s->size = brj_model_find_size(m, media);
-  if (!s->size) {
+  const brj_media_size_t *known = brj_model_find_size(m, media);
+  bool envelope = rq->media_type && strcmp(rq->media_type, "envelope") == 0;
+  if (known)
+    s->size = *known;
+  else if (!brj_model_custom_size(media, envelope, &s->size)) {
     set_err(err, errlen, "unsupported media size %s", media);
     return false;
   }
-  if (!s->size->hbp.valid) {
+  if (!s->size.hbp.valid) {
     set_err(err, errlen, "no HBP layout measured for %s", media);
     return false;
   }
@@ -183,8 +186,12 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
       warn(s, "unknown media type %s; printing as plain paper.", rq->media_type);
     s->type = brj_model_find_type(m, "stationery");
   }
+  if (envelope && !s->size.envelope) {
+    warn(s, "%s is no envelope; printing as plain paper.", s->size.pwg_name);
+    s->type = brj_model_find_type(m, "stationery");
+  }
   // Brother's dialog offers plain paper only for envelopes.
-  if (s->type->paper != BRJ_PAPER_PLAIN && s->size->envelope) {
+  if (s->type->paper != BRJ_PAPER_PLAIN && s->size.envelope) {
     warn(s, "%s is not supported on an envelope; printing as plain paper.",
          s->type->pwg);
     s->type = brj_model_find_type(m, "stationery");
@@ -198,14 +205,14 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
 
   // 4. Borderless.
   if (rq->borderless) {
-    if (!s->size->borderless || !s->size->hbp_borderless.valid)
-      warn(s, "%s can't print borderless; printing with borders.", s->size->pwg_name);
+    if (!s->size.borderless || !s->size.hbp_borderless.valid)
+      warn(s, "%s can't print borderless; printing with borders.", s->size.pwg_name);
     else if (!s->type->borderless_ok)
       warn(s, "%s can't print borderless; printing with borders.", s->type->pwg);
     else
       s->borderless = true;
   }
-  s->layout = s->borderless ? &s->size->hbp_borderless : &s->size->hbp;
+  s->layout = s->borderless ? s->size.hbp_borderless : s->size.hbp;
 
   // 5. Duplex.
   bool long_edge = rq->sides && strcmp(rq->sides, "two-sided-long-edge") == 0;
@@ -213,17 +220,17 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
   if (long_edge || short_edge) {
     if (!s->type->duplex_ok)
       warn(s, "two-sided printing needs plain paper; printing one-sided.");
-    else if (s->size->envelope)
+    else if (s->size.envelope)
       warn(s, "two-sided printing is not possible on envelopes; printing one-sided.");
-    else if (!s->size->duplex_ok || s->borderless)
+    else if (!s->size.duplex_ok || s->borderless)
       warn(s, "two-sided printing is not possible on %s%s; printing one-sided.",
-           s->size->pwg_name, s->borderless ? " borderless" : "");
+           s->size.pwg_name, s->borderless ? " borderless" : "");
     else
       s->duplex = long_edge ? BRJ_DUPLEX_LONG : BRJ_DUPLEX_SHORT;
   }
 
   // 6. Thickness and media code.
-  s->thickness = s->size->envelope ? 4 : s->type->thickness;
+  s->thickness = s->size.envelope ? 4 : s->type->thickness;
   s->hbp_media = s->type->hbp_media;
 
   // 7. Mode. Photo and inkjet paper have no black ink: mono is composite CMY.
@@ -247,8 +254,10 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
   if (rq->bidirectional == BRJ_BIDI_OFF)
     s->D = 0xFF;
   else if ((rq->bidirectional == BRJ_BIDI_ON || fast_choice(s, rq)) &&
-           !s->size->envelope && s->mode != BRJ_MODE_BEST)
+           !s->size.envelope && s->mode != BRJ_MODE_BEST)
     s->D = 0x00;
+  if (!known && s->thickness) // Brother's driver allows no other
+    s->D = 0xFF;
   s->direction_rule = s->direction_rule && s->D == 0x00;
 
   // 8. Less ink where Brother's own way is not ported.
@@ -264,5 +273,12 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
     s->band_lines = s->src_height;
   if (rq->ink_save && !s->exact)
     s->ink_scale *= 0.7f;
+
+  // 9. JPEG instead of dots: the papers and qualities Brother's driver does it
+  // for. It is a choice of speed, so nothing is said about the others.
+  s->jpeg = rq->speed_transfer && s->exact && s->duplex == BRJ_DUPLEX_NONE &&
+            !s->size.envelope && s->type->paper != BRJ_PAPER_TRANSPARENCY &&
+            s->mode != BRJ_MODE_BEST &&
+            (!plain || (s->mode == BRJ_MODE_PHOTO && s->color));
   return true;
 }

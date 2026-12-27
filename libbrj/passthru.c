@@ -254,6 +254,7 @@ const char *brj_passthru_media_type(const char *type) {
   static const char *const map[][2] = {
       {"stationery", "stationery"},
       {"stationery-heavyweight", "stationery"},
+      {"envelope", "stationery"},
       {"stationery-inkjet", "stationery-inkjet"},
       {"photographic-matte", "stationery-inkjet"}, // Brother's BP60 = Inkjet
       {"photographic-glossy", "photographic-glossy"},

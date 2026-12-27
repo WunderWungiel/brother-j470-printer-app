@@ -53,9 +53,10 @@ static bool put(void *ctx, const void *buf, size_t len) {
 static const uint8_t esc_bar[] = {0x1B, 0x7C, 0x01, 0x00, 0x0C};
 static const uint8_t esc_at[] = {0x1B, 0x40};
 
-bool brj_hbp_write_prologue(brj_write_fn fn, void *ctx) {
-  static const uint8_t z[4608];
-  return fn && fn(ctx, z, sizeof z) && fn(ctx, esc_bar, sizeof esc_bar) &&
+bool brj_hbp_write_prologue(brj_write_fn fn, void *ctx, bool jpeg) {
+  static const uint8_t z[4608], esc_bar_jpeg[] = {0x1B, 0x7C, 0x02, 0x00, 0x0C};
+  return fn && fn(ctx, z, sizeof z) &&
+         fn(ctx, jpeg ? esc_bar_jpeg : esc_bar, sizeof esc_bar) &&
          fn(ctx, esc_at, sizeof esc_at);
 }
 
@@ -74,7 +75,7 @@ static void release(void *ctx) {
 
 brj_hbp_writer_t *brj_hbp_writer_new(const brj_hbp_settings_t *s,
                                      brj_write_fn fn, void *ctx) {
-  if (!s || !fn || !s->layout || !s->layout->valid || !s->passes ||
+  if (!s || !fn || !s->layout.valid || !s->passes ||
       !s->band_lines)
     return NULL;
   brj_hbp_writer_t *w = calloc(1, sizeof *w);
@@ -120,10 +121,10 @@ bool brj_hbp_writer_page_begin(brj_hbp_writer_t *w, int side, bool turned) {
     brj_direction_init(w->dir, s->src_width,
                        s->duplex != BRJ_DUPLEX_NONE || s->slow_drying);
   int16_t S[4];
-  memcpy(S, s->layout->S, sizeof S);
+  memcpy(S, s->layout.S, sizeof S);
   if (turned) {
-    S[0] = s->layout->S[1];
-    S[1] = s->layout->S[0];
+    S[0] = s->layout.S[1];
+    S[1] = s->layout.S[0];
     // The padding that fills the last byte is on the left now.
     S[2] = (int16_t)(S[2] - (int)((8 - s->src_width % 8) % 8 * 600 / s->src_dpi));
   }
@@ -137,7 +138,11 @@ bool brj_hbp_writer_page_begin(brj_hbp_writer_t *w, int side, bool turned) {
   h[n++] = 'N', h[n++] = 5, h[n++] = s->hbp_media;
   h[n++] = 'P', h[n++] = s->P[0], h[n++] = s->P[1], h[n++] = s->P[2];
   h[n++] = 'T', h[n++] = 0x01;
-  h[n++] = 's', h[n++] = s->layout->size_code;
+  h[n++] = 's', h[n++] = s->layout.size_code;
+  if (s->layout.custom_width) {
+    h[n++] = (uint8_t)s->layout.custom_width;
+    h[n++] = (uint8_t)(s->layout.custom_width >> 8);
+  }
   h[n++] = 'S';
   for (int i = 0; i < 4; i++) {
     uint16_t v = (uint16_t)S[i];

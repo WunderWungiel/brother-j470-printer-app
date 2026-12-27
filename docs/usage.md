@@ -225,7 +225,7 @@ driver at its default settings. At draft, normal and photographic quality that g
 what Windows prints from the same pixels, though a program may draw text and
 pictures differently there. It also corrects for your print head as the Windows
 driver does; that part has not been compared with a Windows print yet.
-Ink-save is this driver's own. Like on Windows, two-sided greyscale pages use
+Like on Windows, two-sided greyscale pages use
 colour ink as well as black. To imitate the colours of
 `printer` instead, set `brother-color-match=printer`. Native
 photo, inkjet and transparency printing follow the Windows driver in the same
@@ -253,6 +253,7 @@ from the settings a print dialog sends. The first matching row decides:
 | envelope | `printer` | native envelopes are not yet checked on paper |
 | glossy photo paper | `printer` | native photo printing is not yet checked on paper |
 | heavyweight, matte, high-gloss or transparency | `native` | `printer` uses another media type |
+| a custom paper size | `printer` | native custom sizes are not yet checked on paper |
 | borderless on plain or inkjet paper, if the size allows it | `printer` | native borderless is not yet checked on paper |
 | draft quality | `native` | `printer` prints it as normal |
 | inkjet paper | `printer` | native inkjet printing is not yet checked on paper |
@@ -302,7 +303,8 @@ These options take effect on `native` jobs:
 | Option | Values | Effect |
 |---|---|---|
 | `print-quality` | `draft`, `normal`, `high` | see the next table |
-| `media-type` | `stationery`, `stationery-heavyweight`, `stationery-inkjet`, `photographic-matte`, `photographic-glossy`, `photographic-high-gloss`, `transparency` | print mode and colours, as in Brother's driver |
+| `media-type` | `stationery`, `stationery-heavyweight`, `stationery-inkjet`, `photographic-matte`, `photographic-glossy`, `photographic-high-gloss`, `transparency`, `envelope` | print mode and colours, as in Brother's driver; `envelope` is for envelopes of a custom size |
+| paper size | the listed sizes, or a custom one | custom: 88.9×127 mm to 215.9×355.6 mm, the limits of Brother's dialog. By IPP give the dimensions in `media-col`; a custom name in `media` is ignored. Any other size is reported as unsupported and the job prints on the default paper |
 | `printer-resolution` | 300, 600 dpi | 600 dpi gives sharper text |
 | `brother-ink-save` | `off`, `on` | solid areas fade and lines and edges stay, as in Brother's Windows driver; with `brother-color-match=printer`, 30% less ink instead |
 | `brother-color-match` | `windows`, `printer` | plain paper: colour tables of Brother's Windows driver, or of the printer's own rendering |
@@ -311,6 +313,7 @@ These options take effect on `native` jobs:
 | `brother-slow-drying` | `on`, `off` | for plain paper that dries slowly: the ink of two-sided pages |
 | `brother-two-sided-mode` | `normal`, `1`, `2` | two-sided plain paper: `1` tells the printer so, `2` also uses still less ink |
 | `brother-bidirectional` | `auto`, `on`, `off` | whether the head prints both ways (faster); `auto` does as the Windows dialog for the paper and quality |
+| `brother-transfer` | `quality`, `speed` | `speed` sends photo and inkjet pages, and plain ones at `brother-quality=photographic`, as JPEG: smaller and a little less exact. Not for `high` on glossy paper, transparencies or two-sided pages, which print as with `quality` |
 | `brother-color-enhancement` | `off`, `on` | the Windows dialog's Colour Enhancement, with the numbers below |
 | `brother-density`, `brother-white-balance` | -2 to 2 | colour strength; tint of near-white areas |
 | `brother-brightness`, `brother-contrast`, `brother-red`, `brother-green`, `brother-blue` | -20 to 20 | as named |
@@ -342,21 +345,21 @@ On the `native` path:
 
 | Request | Prints as |
 |---|---|
-| borderless on Executive, A5, an envelope or transparency | with borders |
+| borderless on Executive, A5, a custom size, an envelope or transparency | with borders |
 | two-sided on anything but plain A4, Letter, Executive or A5, or with borderless | one-sided |
-| a photo or inkjet media type on an envelope, or an unknown media type | plain paper |
+| a photo or inkjet media type on an envelope, `envelope` on a listed size that is none, or an unknown media type | plain paper |
 
 On the `printer` path:
 
 | Request | Prints as |
 |---|---|
-| `stationery-heavyweight` | `stationery` |
+| `stationery-heavyweight`, `envelope` | `stationery` |
 | `photographic-matte`, `transparency` | `stationery-inkjet` |
 | `photographic-high-gloss` | `photographic-glossy` |
 | borderless on a size not listed above | with borders |
 | `draft` quality | `normal` |
 | 600 dpi | 300 dpi |
-| `brother-ink-save`, `brother-quality`, `brother-bidirectional`, `brother-color-mode`, `brother-slow-drying`, `brother-two-sided-mode`, `brother-color-enhancement` | ignored |
+| `brother-ink-save`, `brother-quality`, `brother-bidirectional`, `brother-color-mode`, `brother-slow-drying`, `brother-two-sided-mode`, `brother-transfer`, `brother-color-enhancement` | ignored |
 
 ## Scanning
 

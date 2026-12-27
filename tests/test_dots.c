@@ -91,7 +91,7 @@ static out_t run_page(brj_dots_t *p, const brj_hbp_settings_t *s,
     if (!brj_page_line(page, line))
       abort();
   }
-  int x = s->layout->left_px, y = s->layout->top_px, dpi = (int)s->src_dpi;
+  int x = s->layout.left_px, y = s->layout.top_px, dpi = (int)s->src_dpi;
   brj_page_area(page, x * dpi / 600, y * dpi / 600, s->src_dpi, s->src_width,
                 s->src_height);
   const brj_kernel_out_t out = {take, nozzle, &o};
@@ -124,7 +124,7 @@ TEST(blank_page_has_no_ink) {
   brj_hbp_settings_t s = settings(true);
   static const uint8_t white[3] = {255, 255, 255};
   out_t o = run(&s, white, 0, 0, 0, 0, NULL, false, NULL);
-  ASSERT_EQ_INT(o.rows, s.layout->height_px / 2);
+  ASSERT_EQ_INT(o.rows, s.layout.height_px / 2);
   ASSERT_EQ_INT(o.first, UINT32_MAX);
 }
 
@@ -132,11 +132,11 @@ TEST(ink_stays_in_place) {
   brj_hbp_settings_t s = settings(true);
   static const uint8_t cyan[3] = {0, 255, 255};
   size_t rb = s.row_bytes;
-  uint8_t *page = calloc(s.layout->height_px / 2, rb);
-  unsigned top = (unsigned)s.layout->top_px, left = (unsigned)s.layout->left_px;
+  uint8_t *page = calloc(s.layout.height_px / 2, rb);
+  unsigned top = (unsigned)s.layout.top_px, left = (unsigned)s.layout.left_px;
   out_t o = run(&s, cyan, top + 1000, top + 1400, left + 200, left + 600, NULL,
                 false, page);
-  ASSERT_EQ_INT(o.rows, s.layout->height_px / 2);
+  ASSERT_EQ_INT(o.rows, s.layout.height_px / 2);
   ASSERT_TRUE(o.first >= 500 && o.first <= 501);
   ASSERT_TRUE(o.last >= 699 && o.last <= 700); // smoothing reaches one row on
   for (unsigned y = 0; y < o.rows; y++)
@@ -147,7 +147,7 @@ TEST(ink_stays_in_place) {
   free(page);
 
   o = run(&s, cyan, top + 1000, top + 1400, left + 200, left + 600, NULL, true, NULL);
-  unsigned h = s.layout->height_px / 2;
+  unsigned h = s.layout.height_px / 2;
   ASSERT_TRUE(o.first >= h - 700 && o.first <= h - 699);
 }
 
@@ -202,12 +202,10 @@ TEST(two_sided_grey_is_composite) {
 TEST(envelope_black_levels) {
   brj_hbp_settings_t s = settings_for(false, "iso_c5_162x229mm", NULL);
   static const uint8_t grey[3] = {128, 128, 128};
-  size_t size = s.row_bytes * (s.layout->height_px / 2);
+  size_t size = s.row_bytes * (s.layout.height_px / 2);
   uint8_t *env = calloc(1, size), *plain = calloc(1, size);
   run(&s, grey, 1000, 1400, 1000, 1400, NULL, false, env);
-  brj_media_size_t sheet = *s.size;
-  sheet.envelope = false;
-  s.size = &sheet;
+  s.size.envelope = false;
   run(&s, grey, 1000, 1400, 1000, 1400, NULL, false, plain);
   ASSERT_TRUE(memcmp(env, plain, size) != 0);
   free(env);
@@ -220,11 +218,11 @@ TEST(turned_page_mirrors_finished_rows) {
   brj_hbp_settings_t s = settings(true);
   static const uint8_t cyan[3] = {0, 255, 255};
   size_t rb = s.row_bytes;
-  unsigned rows = s.layout->height_px / 2, t = (unsigned)s.layout->top_px;
+  unsigned rows = s.layout.height_px / 2, t = (unsigned)s.layout.top_px;
   uint8_t *a = calloc(rows, rb), *b = calloc(rows, rb);
   // Ink symmetric top to bottom: only the columns can tell the two apart.
-  run(&s, cyan, t, t + s.layout->height_px, 300, 900, NULL, false, a);
-  run(&s, cyan, t, t + s.layout->height_px, 300, 900, NULL, true, b);
+  run(&s, cyan, t, t + s.layout.height_px, 300, 900, NULL, false, a);
+  run(&s, cyan, t, t + s.layout.height_px, 300, 900, NULL, true, b);
   bool same = true;
   for (size_t y = 0; y < rows; y++)
     for (size_t i = 0; i < rb; i++) {
@@ -240,10 +238,10 @@ TEST(turned_page_mirrors_finished_rows) {
 TEST(white_band_moves_no_state) {
   brj_hbp_settings_t s = settings(true);
   static const uint8_t cyan[3] = {0, 255, 255};
-  size_t rb = s.row_bytes, rows = s.layout->height_px / 2, band = s.band_lines;
+  size_t rb = s.row_bytes, rows = s.layout.height_px / 2, band = s.band_lines;
   uint8_t *dots[2];
   for (unsigned i = 0; i < 2; i++) {
-    unsigned at = (unsigned)s.layout->top_px, low = at + (3 + 4 * i) * (unsigned)band;
+    unsigned at = (unsigned)s.layout.top_px, low = at + (3 + 4 * i) * (unsigned)band;
     const box_t box[2] = {{at + 100, at + 200, 300, 900}, {low + 100, low + 200, 300, 900}};
     brj_dots_t *p = brj_dots_new(&s, NULL);
     dots[i] = calloc(rows, rb);
@@ -262,7 +260,7 @@ TEST(blank_page_changes_nothing) {
   brj_hbp_settings_t s = settings(true);
   static const uint8_t cyan[3] = {0, 255, 255};
   const box_t box = {1000, 1100, 300, 900};
-  size_t size = s.row_bytes * (s.layout->height_px / 2);
+  size_t size = s.row_bytes * (s.layout.height_px / 2);
   uint8_t *dots[3];
   for (int i = 0; i < 3; i++) { // before it: nothing, a blank page, a full one
     brj_dots_t *p = brj_dots_new(&s, NULL);
@@ -294,10 +292,10 @@ TEST(draft_rows) {
   uint8_t *up = calloc(1, size), *turned = calloc(1, size);
   out_t o = run(&s, blue, 1200, 1400, 1000, 1400, NULL, false, up);
   ASSERT_EQ_INT(o.rows, s.src_height);
-  unsigned top = (1200 - s.layout->top_px) / 2;
+  unsigned top = (1200 - s.layout.top_px) / 2;
   ASSERT_EQ_INT(o.first, top);
   ASSERT_EQ_INT(o.last, top + 99);
-  unsigned left = (1000 - s.layout->left_px) / 2;
+  unsigned left = (1000 - s.layout.left_px) / 2;
   size_t outside = 0;
   for (unsigned x = 0; x < s.width_px; x++) {
     unsigned dot = up[(top + 50) * s.row_bytes + x / 4] >> (6 - 2 * (x & 3)) & 3;
@@ -345,7 +343,7 @@ TEST(photographic_rows) {
   uint8_t *up = calloc(1, size);
   out_t o = run(&s, blue, 1200, 1400, 1000, 1400, NULL, false, up);
   ASSERT_EQ_INT(o.rows, 2 * s.src_height);
-  unsigned top = 2 * (1200 - s.layout->top_px), left = 2 * (1000 - s.layout->left_px);
+  unsigned top = 2 * (1200 - s.layout.top_px), left = 2 * (1000 - s.layout.left_px);
   ASSERT_TRUE(o.first >= top && o.first < top + 4);
   ASSERT_TRUE(o.last < top + 400 && o.last >= top + 396);
   size_t in = 0, outside = 0;
