@@ -23,7 +23,7 @@ CAPS = os.environ.get("WINDOWS_CAPTURES") or os.path.join(
 BRJ, GENPWG, CMP = (os.environ.get(k) for k in ("BRJ", "GENPWG", "WINCMP"))
 RECAP = "recap470"
 SUITES = ("matrix", "review", "audit470", "verify470", "transfer470", RECAP,
-          "enhance470", "transfer471", "custom470", "head470")
+          "enhance470", "transfer471", "custom470", "head470", "gdi470")
 
 
 # ---- a tiny stream, for the comparator's own tests --------------------------
@@ -213,6 +213,8 @@ class TestInventory(unittest.TestCase):
     def test_every_capture_has_a_case(self):
         for suite in filter(present, SUITES):
             files = {f[:-4] for f in os.listdir(os.path.join(CAPS, suite)) if f.endswith(".prn")}
+            if suite == "gdi470":
+                continue
             again = set(cases.RECAPTURED) if suite == RECAP else set()
             self.assertEqual(files, set(cases.CASES[suite]) | again, suite)
 
@@ -282,16 +284,19 @@ class GateError(Exception):
 
 
 def encode(request, out, head=None):
-    gen = subprocess.Popen([GENPWG, "/dev/stdout", *cases.generator_args(request)],
-                           stdout=subprocess.PIPE)
+    page = cases.gdi_page(request)
+    source = os.path.join(CAPS, "gdi470", page) if page else "/dev/stdin"
+    gen = None if page else subprocess.Popen(
+        [GENPWG, "/dev/stdout", *cases.generator_args(request)], stdout=subprocess.PIPE)
     opts = [a for o in cases.encoder_options(request) for a in ("-o", o)]
     if head:
         opts.extend(["-o", "head=" + head])
     env = dict(os.environ, BRJ_HEAD_DATA="off")
-    p = subprocess.run([BRJ, "hbp", "/dev/stdin", out, *opts], stdin=gen.stdout, env=env,
-                       capture_output=True, text=True)
-    gen.stdout.close()
-    gen.wait()
+    p = subprocess.run([BRJ, "hbp", source, out, *opts], stdin=gen.stdout if gen else None,
+                       env=env, capture_output=True, text=True)
+    if gen:
+        gen.stdout.close()
+        gen.wait()
     if p.returncode or p.stderr:
         raise GateError(p.stderr.strip() or f"exit {p.returncode}")
 
@@ -340,7 +345,8 @@ def check(case):
     """None, or why the case does not have the status it is listed with."""
     suite, name, request, status, _ = case
     try:
-        if status == "observational" or cases.generator_args(request) is None:
+        if status == "observational" or (cases.generator_args(request) is None and
+                                         not cases.gdi_page(request)):
             win = os.path.join(CAPS, suite, name + ".prn")
             compare(win, win)          # it must still parse
             return None
@@ -364,6 +370,8 @@ class TestCaptures(unittest.TestCase):
         only = os.environ.get("WINDOWS_CASES")       # comma-separated, for development
         todo = [c for c in cases.all_cases()
                 if present(c[0]) and (not only or c[1] in only.split(","))]
+        if not present("gdi470"):
+            todo = [case for case in todo if not cases.gdi_page(case[2])]
         with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as ex:
             for case, problem in zip(todo, ex.map(check, todo)):
                 with self.subTest(case=f"{case[0]}/{case[1]}"):

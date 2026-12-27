@@ -110,33 +110,33 @@ CASES = {
         "plain-normal-short-c": ("q=2 duplex=3 pages=2", "except-4Y", ""),
         "plain-normal-long-g": ("q=2 duplex=2 pages=2 color=1", "except-4Y", ""),
         "plain-normal-c5": ("q=2 paper=28", "except-4Y", ""),
-        "plain-normal-text": ("q=2 mode=text", "observational", "GDI text"),
-        "plain-normal-scale": ("q=2 mode=scale", "observational", "GDI scaling"),
+        "plain-normal-text": ("q=2 mode=text", "except-4Y", "GDI text"),
+        "plain-normal-scale": ("q=2 mode=scale", "except-4Y", "GDI scaling"),
         "plain-draft-c": ("q=1 res=300", "except-4Y", ""),
         "plain-draft-g": ("q=1 res=300 color=1", "except-4Y", ""),
         "plain-draft-long-c": ("q=1 res=300 duplex=2 pages=2", "except-4Y", ""),
         "plain-draft-short-c": ("q=1 res=300 duplex=3 pages=2", "except-4Y", ""),
         "plain-draft-long-g": ("q=1 res=300 duplex=2 pages=2 color=1", "except-4Y", ""),
         "plain-draft-c5": ("q=1 res=300 paper=28", "except-4Y", ""),
-        "plain-draft-text": ("q=1 res=300 mode=text", "observational", "GDI text"),
-        "plain-draft-scale": ("q=1 res=300 mode=scale", "observational", "GDI scaling"),
+        "plain-draft-text": ("q=1 res=300 mode=text", "except-4Y", "GDI text"),
+        "plain-draft-scale": ("q=1 res=300 mode=scale", "except-4Y", "GDI scaling"),
         "plain-photo-c": ("q=4 p181=00", "except-4Y", ""),
         "plain-photo-g": ("q=4 p181=00 color=1", "except-4Y", ""),
         "plain-photo-long-c": ("q=4 p181=00 duplex=2 pages=2", "except-4Y", ""),
         "plain-photo-short-c": ("q=4 p181=00 duplex=3 pages=2", "except-4Y", ""),
         "plain-photo-long-g": ("q=4 p181=00 duplex=2 pages=2 color=1", "except-4Y", ""),
         "plain-photo-c5": ("q=4 p181=00 paper=28", "except-4Y", ""),
-        "plain-photo-text": ("q=4 p181=00 mode=text", "observational", "GDI text"),
-        "plain-photo-scale": ("q=4 p181=00 mode=scale", "observational", "GDI scaling"),
+        "plain-photo-text": ("q=4 p181=00 mode=text", "except-4Y", "GDI text"),
+        "plain-photo-scale": ("q=4 p181=00 mode=scale", "except-4Y", "GDI scaling"),
         "plain-c5-g": ("paper=28 color=1", "except-4Y", ""),
-        "plain-text-g": ("mode=text color=1", "observational", "GDI text"),
+        "plain-text-g": ("mode=text color=1", "except-4Y", "GDI text"),
         "plain-opt-natural": ("p22c=03 p239=03", "except-4Y", ""),
         "plain-opt-nomatch": ("p22c=00", "except-4Y", ""),
         "plain-opt-slowdry": ("p15e=01", "except-4Y", ""),
         "plain-opt-slowdryg": ("p15e=01 color=1", "except-4Y", ""),
         "plain-opt-inksave": ("p6cc=01", "except-4Y", ""),
-        "plain-opt-inksavetext": ("p6cc=01 mode=text", "observational", "GDI text"),
-        "plain-opt-inksavescale": ("p6cc=01 mode=scale", "observational", "GDI scaling"),
+        "plain-opt-inksavetext": ("p6cc=01 mode=text", "except-4Y", "GDI text"),
+        "plain-opt-inksavescale": ("p6cc=01 mode=scale", "except-4Y", "GDI scaling"),
         "plain-opt-xferq": ("p80c=01", "except-4Y", ""),
         "plain-opt-xfers": ("p80c=02", "except-4Y", ""),
         "plain-opt-oneway": ("p181=00", "except-4Y", ""),
@@ -428,6 +428,14 @@ def settings(request):
     return out
 
 
+def gdi_page(request):
+    """Private PWG reconstruction of the GDI drawing, before encoding."""
+    s = settings(request)
+    if s.get("mode") in ("text", "scale"):
+        return f"{s['mode']}{s.get('res', 600)}.pwg"
+    return None
+
+
 def generator_args(request):
     """genpwg arguments that draw the page Windows was given, or None."""
     s = settings(request)
@@ -531,6 +539,10 @@ def build_manifest(root):
                "generator": generator_args(request) if request or suite != "review" else None,
                "files": {e: sha256(base + e) for e in (".prn", ".dm", ".txt")
                          if os.path.exists(base + e)}}
+        page = gdi_page(request)
+        if page and os.path.exists(os.path.join(root, "gdi470", page)):
+            job["raster"] = page
+            job["raster_sha256"] = sha256(os.path.join(root, "gdi470", page))
         head = head_file(suite, name)
         if head:
             job["head"] = head
