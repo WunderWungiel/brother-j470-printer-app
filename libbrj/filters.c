@@ -319,14 +319,15 @@ static void enhance_line(const levels_t *l, const brj_enhance_t *e, uint8_t *rgb
 
 brj_page_t *brj_filter_enhance(const brj_page_t *in, unsigned dpi, unsigned width,
                                unsigned height, unsigned band, const brj_enhance_t *e,
-                               bool grey) {
+                               bool grey, bool landscape) {
   brj_page_t *page = brj_page_new(width, height, dpi, 3);
   uint8_t *rgb = malloc(3 * (size_t)width);
   levels_t *l = calloc(1, sizeof *l);
   bool ok = page && rgb && l && band;
   for (unsigned y = 0; ok && y < height; y += band) {
-    brj_page_rgb(in, y, 0, 1, rgb);
-    count_band(l, rgb, (int)(width * (height - y < band ? height - y : band)), grey);
+    unsigned lines = height - y < band ? height - y : band;
+    brj_page_rgb(in, landscape ? y + lines - 1 : y, 0, 1, rgb);
+    count_band(l, rgb, (int)(width * lines), grey);
   }
   if (ok)
     make_levels(l, e, grey);
@@ -353,7 +354,7 @@ bool brj_filter_page(const brj_hbp_settings_t *s, const brj_page_t *in,
   *out = NULL;
   if (s->enhance) {
     enhanced = *out = brj_filter_enhance(in, dpi, w, h, s->band_lines, &s->enhancement,
-                                         !s->color || s->grey);
+                                         !s->color || s->grey, s->landscape);
     if (!enhanced)
       return false;
     in = enhanced;

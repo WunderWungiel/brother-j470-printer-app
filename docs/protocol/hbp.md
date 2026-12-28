@@ -465,14 +465,21 @@ Ink counts after vertical smoothing and before any head correction.
 In micrometres, with `F(x) = 4·floor(x·150/25400 + 0.05)` in 1/600 in, the
 printable area runs from `F(2963)` to `F(W − 2964)` and `F(H − 2964)`. `s` is
 `ff` and followed by a u16 `floor(W·90/254)`, `W` again in tenths of a
-millimetre. An envelope (`N 04` = 4) has `F(21963)` and `F(H − 21964)` at top
-and bottom and its passes, but plain paper's ink. Thick paper and envelopes
-print one way. Two-sided printing is dropped.
+millimetre. An envelope (`N 04` = 4) has `F(21963)` and `F(H − 21925)` at top
+and bottom (measured: 21922 to 21929) and its passes, but plain paper's ink.
+Thick paper and envelopes print one way. Two-sided printing is dropped. Thick
+paper exists in custom sizes only: on a listed size the driver sends `N 04` = 0
+and prints as on regular paper, two-sided too.
 
-**Page ends.** A one-sided page that another one follows carries a `t`, once
-the paper has passed `((h/600)·300 − 630)·80`. Every page ends with a form
-feed, but not the last page of a one-sided job with several copies. A
-two-sided job with an odd number of pages gets a blank back.
+**What the driver overrides.** Borderless Draft on plain paper is Normal.
+Inkjet and matte Normal, and glossy Fast, print both ways whatever the dialog
+says.
+
+**Page ends.** A page that another one follows carries a `t`, once the paper
+has passed `((h/600)·300 − 630)·80`, but only on bordered A4 and Letter,
+one-sided, at Draft or Normal and not as JPEG. Every page ends with a form
+feed, except the last page of a job with several copies when it could carry a
+`t` and that place is its very end, after the last feed. A two-sided job with an odd number of pages gets a blank back.
 
 **Copies.** The driver repeats whole pages in the stream: 1 1 2 2, or sheet by
 sheet when two-sided; collated, the whole document over and over.
@@ -817,7 +824,8 @@ pixel by pixel. The driver has mistakes that show in the dots, and matching it
 means keeping them:
 
 - The statistics count the first pixel of each band once for every pixel of the
-  band. No other pixel counts.
+  band. No other pixel counts. The driver counts before it turns a landscape
+  page, so there it is the first pixel of the band's last line.
 - The sum behind the mean is 32 bits wide and wraps on most pages.
 - The search for the dark and light points reads the near-white counts instead
   of the main ones.

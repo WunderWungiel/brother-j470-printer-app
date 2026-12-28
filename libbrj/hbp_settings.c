@@ -98,7 +98,7 @@ static brj_mode_t choose_mode(const brj_hbp_settings_t *s,
   case BRJ_PAPER_PLAIN:
     return !s->exact          ? BRJ_MODE_NORMAL
            : rq->photographic ? BRJ_MODE_PHOTO
-           : draft            ? BRJ_MODE_DRAFT
+           : draft && !s->borderless ? BRJ_MODE_DRAFT // Windows has no other
                               : BRJ_MODE_NORMAL;
   case BRJ_PAPER_GLOSSY:
   case BRJ_PAPER_HIGH_GLOSS:
@@ -126,6 +126,13 @@ static bool fast_choice(const brj_hbp_settings_t *s, const brj_hbp_request_t *rq
   default:
     return false;
   }
+}
+
+// Where Brother's driver prints both ways whatever the dialog says.
+static bool always_both_ways(const brj_hbp_settings_t *s, const brj_hbp_request_t *rq) {
+  bool fast = rq->quality == IPP_QUALITY_DRAFT;
+  bool glossy = s->type->paper == BRJ_PAPER_GLOSSY || s->type->paper == BRJ_PAPER_HIGH_GLOSS;
+  return fast_choice(s, rq) && fast == glossy;
 }
 
 const brj_enhance_value_t brj_enhance_values[BRJ_ENHANCE_VALUES] = {
@@ -190,6 +197,9 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
     warn(s, "%s is no envelope; printing as plain paper.", s->size.pwg_name);
     s->type = brj_model_find_type(m, "stationery");
   }
+  // Brother's driver knows thick paper only in custom sizes.
+  if (known && s->type->paper == BRJ_PAPER_PLAIN && !s->size.envelope)
+    s->type = brj_model_find_type(m, "stationery");
   // Brother's dialog offers plain paper only for envelopes.
   if (s->type->paper != BRJ_PAPER_PLAIN && s->size.envelope) {
     warn(s, "%s is not supported on an envelope; printing as plain paper.",
@@ -251,7 +261,7 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
     s->color = s->grey = true;
   bool draft = rq->quality == IPP_QUALITY_DRAFT;
   brj_hbp_set_mode(s, choose_mode(s, rq));
-  if (rq->bidirectional == BRJ_BIDI_OFF)
+  if (rq->bidirectional == BRJ_BIDI_OFF && !always_both_ways(s, rq))
     s->D = 0xFF;
   else if ((rq->bidirectional == BRJ_BIDI_ON || fast_choice(s, rq)) &&
            !s->size.envelope && s->mode != BRJ_MODE_BEST)
@@ -272,6 +282,7 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
     warn(s, "dither needs brother-color-match=windows; ignored.");
   s->enhance = rq->enhance && s->exact;
   s->enhancement = rq->enhancement;
+  s->landscape = rq->landscape;
   if (rq->enhance && !s->exact)
     warn(s, "colour enhancement needs brother-color-match=windows; ignored.");
   s->ink_save = rq->ink_save && s->exact;

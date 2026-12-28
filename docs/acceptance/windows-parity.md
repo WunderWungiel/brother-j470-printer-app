@@ -35,17 +35,17 @@ geometry, back rotation, dot placement and calibration.
 
 ## Capture coverage
 
-The private manifest contains 305 cases. For the same encoder inputs,
-299 matched the full Windows stream after removing only the Windows
+The private manifest contains 382 cases. For the same encoder inputs,
+376 matched the full Windows stream after removing only the Windows
 `4Y` login field. We omit it deliberately to keep the account name off
 the wire. The following six cases account for the remainder.
 
 | Cases | Limit |
 |---|---|
-| `custom470/k-duplex` | Dots and pass positions match. Windows omits the inter-page t when the requested duplex mode is dropped. |
 | `matrix/size-a3`, `matrix/size-ledger` | Windows scales onto A4. The native encoder rejects the larger sizes. |
 | `enhance470/e-bright-far` | Beyond the supported brightness range. |
 | `review/x-bp60q1` | Observed 300 dpi matte input unavailable from the dialog. |
+| `review/x-glq1` | Dots match. Glossy Fast at a quality code the dialog never uses prints one way; the dialog's own prints both ways. |
 | `review/x-heavy` | Original settings unavailable. |
 
 The case inventory and requests are in
@@ -54,7 +54,8 @@ the comparator, generators, recordings and applicable calibration and GDI
 inputs. These are individual cases, not a proof of every combination.
 The 35 dither requests include diffusion overrides and head controls.
 
-Other limits include CUPS page fitting, text rasterization, landscape
+Other limits include CUPS page fitting (off with
+`print-scaling-default=none`), greyscale made by CUPS, text rasterization, landscape
 rotation, application-side layout and poster printing, and custom media
 outside supported dimensions. Automatic JPEG selection on a Windows
 network port depends on drawing operations that a raster cannot convey.
@@ -62,8 +63,10 @@ Improve Pattern Printing has no separate control here. Physical borderless
 placement remains open. The native path centres a paper-sized input at its
 original scale. Whether to enlarge and crop it instead is an owner decision.
 The 16-pass borderless closing table has 65 known entry differences with
-no effect on the captures. A URF job relying on its copies attribute alone
-can print only once. CUPS normally repeats the pages.
+no effect on the captures. CUPS repeats the pages for copies; the service
+prints a repeated page dot for dot like the first one, in the order CUPS sends. An
+ordinary document with two identical pages gets this too, where Windows would
+give the second one its own dot noise.
 
 Keep `brother-rendering=printer` pending physical acceptance and the
 owner's decision. In particular, recheck native live text, duplex rotation

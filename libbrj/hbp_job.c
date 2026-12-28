@@ -25,6 +25,14 @@
 
 #define CHUNK 65536
 
+// A page of the job: its section of the spool file, or that of an earlier page.
+typedef struct {
+  brj_hbp_page_info_t part;
+  off_t off;
+  uint64_t hash; // of its raster; 0: not to be reused
+  bool copy;     // repeats an earlier page
+} job_page_t;
+
 struct brj_hbp_job_s {
   char *host;
   int port, max_attempts, retry_delay_ms, connect_timeout_ms, io_timeout_ms;
@@ -39,11 +47,15 @@ struct brj_hbp_job_s {
   FILE *spool;
   brj_hbp_writer_t *w;
   brj_dots_t *dots;   // s.exact; then color, ht, pk and rot stay unused
-  brj_hbp_page_info_t *info; // of each page in the spool
-  unsigned pages, info_cap;
+  job_page_t *page_list;
+  unsigned pages, pages_cap;
+  off_t spooled, page_start; // bytes written; where the page's section starts
+  bool reuse_pages;
 
   // Current page.
-  bool in_page, turned;
+  bool in_page, turned, inked;
+  int side;            // 0: one-sided, 1: front, 2: back
+  uint64_t hash;
   cups_page_header2_t hdr;
   unsigned channels, next_y;
   brj_page_t *page;    // s.exact: the whole page
@@ -99,7 +111,7 @@ static void destroy(brj_hbp_job_t *j) {
   page_free(j);
   brj_dots_free(j->dots);
   brj_hbp_writer_free(j->w);
-  free(j->info);
+  free(j->page_list);
   if (j->spool)
     fclose(j->spool);
   if (j->spool_path[0])
@@ -110,6 +122,7 @@ static void destroy(brj_hbp_job_t *j) {
 
 static bool spool_write(void *ctx, const void *buf, size_t len) {
   brj_hbp_job_t *j = ctx;
+  j->spooled += (off_t)len;
   return fwrite(buf, 1, len, j->spool) == len;
 }
 
@@ -132,6 +145,7 @@ brj_hbp_job_t *brj_hbp_begin(const brj_hbp_cfg_t *cfg,
       cfg->close_timeout_ms > 0 ? cfg->close_timeout_ms : 120000;
   j->canceled = cfg->canceled;
   j->cancel_ctx = cfg->cancel_ctx;
+  j->reuse_pages = cfg->reuse_pages;
   j->s = *s;
   j->copies = copies > 0 ? copies : 1;
   j->collate = collate;
@@ -160,6 +174,21 @@ brj_hbp_job_t *brj_hbp_begin(const brj_hbp_cfg_t *cfg,
     return NULL;
   }
   return j;
+}
+
+// FNV-1a over words, with the high bits folded back in.
+static uint64_t hash_bytes(uint64_t h, const void *buf, size_t len) {
+  const uint8_t *p = buf;
+  h ^= 0xcbf29ce484222325u;
+  for (; len; p += 8) {
+    uint64_t v = 0;
+    size_t n = len < 8 ? len : 8;
+    memcpy(&v, p, n);
+    len -= n;
+    h = (h ^ v) * 0x100000001b3u;
+    h ^= h >> 29;
+  }
+  return h;
 }
 
 bool brj_hbp_start_page(brj_hbp_job_t *j, const cups_page_header2_t *hdr,
@@ -197,8 +226,11 @@ bool brj_hbp_start_page(brj_hbp_job_t *j, const cups_page_header2_t *hdr,
   j->rb = s->row_bytes;
 
   // Duplex: odd pages are fronts. Long-edge backs are turned 180°.
-  int side = s->duplex == BRJ_DUPLEX_NONE ? 0 : (int)(j->pages % 2 + 1);
-  j->turned = s->duplex == BRJ_DUPLEX_LONG && side == 2;
+  j->side = s->duplex == BRJ_DUPLEX_NONE ? 0 : (int)(j->pages % 2 + 1);
+  j->turned = s->duplex == BRJ_DUPLEX_LONG && j->side == 2;
+  j->inked = false;
+  const unsigned about[] = {(unsigned)j->side, dpi, ch, hdr->cupsWidth, hdr->cupsHeight};
+  j->hash = hash_bytes(0, about, sizeof about);
 
   j->white = malloc(hdr->cupsBytesPerLine);
   if (s->exact)
@@ -233,7 +265,9 @@ bool brj_hbp_start_page(brj_hbp_job_t *j, const cups_page_header2_t *hdr,
   }
   memset(j->white, 0xFF, hdr->cupsBytesPerLine);
   j->in_page = true;
-  if (!s->jpeg && !brj_hbp_writer_page_begin(j->w, side, j->turned)) {
+  j->page_start = j->spooled;
+  // A whole page (j->page) may turn out to be a repeat: it starts at its end.
+  if (!j->page && !brj_hbp_writer_page_begin(j->w, j->side, j->turned)) {
     page_free(j);
     set_err(j, "cannot write page %u to the spool file", page_number);
     return false;
@@ -285,6 +319,11 @@ bool brj_hbp_write_line(brj_hbp_job_t *j, unsigned y, const unsigned char *line)
   }
   for (; j->next_y <= y; j->next_y++) {
     const uint8_t *l = j->next_y == y ? line : j->white;
+    if (j->reuse_pages && j->page) {
+      size_t len = (size_t)j->hdr.cupsWidth * j->channels;
+      j->hash = hash_bytes(j->hash, l, len);
+      j->inked = j->inked || memcmp(l, j->white, len) != 0;
+    }
     if (j->page ? !brj_page_line(j->page, l)
                  : !brj_color_line(j->color, l, emit_row, j)) {
       set_err(j, j->page ? "out of memory for page %u"
@@ -328,22 +367,47 @@ static bool emit_rotated(brj_hbp_job_t *j) {
   return true;
 }
 
-// Writes the last of the page and notes where it lies in the spool.
-static bool finish_page(brj_hbp_job_t *j) {
-  if (j->pages == j->info_cap) {
-    unsigned cap = j->info_cap ? 2 * j->info_cap : 16;
-    brj_hbp_page_info_t *q = realloc(j->info, cap * sizeof *q);
+// Room for one more page in the list, zeroed. NULL: out of memory.
+static job_page_t *new_page(brj_hbp_job_t *j) {
+  if (j->pages == j->pages_cap) {
+    unsigned cap = j->pages_cap ? 2 * j->pages_cap : 16;
+    job_page_t *q = realloc(j->page_list, cap * sizeof *q);
     if (!q)
-      return false;
-    j->info = q;
-    j->info_cap = cap;
+      return NULL;
+    j->page_list = q;
+    j->pages_cap = cap;
   }
-  brj_hbp_page_info_t *info = &j->info[j->pages];
-  if (j->s.jpeg) {
-    *info = (brj_hbp_page_info_t){0};
-    if (!brj_hbp_jpeg_page(&j->s, j->page, spool_write, j, &info->len))
-      return false;
-  } else if (!brj_hbp_writer_page_end(j->w, info))
+  j->page_list[j->pages] = (job_page_t){0};
+  return &j->page_list[j->pages];
+}
+
+// Adds the page as a copy of an earlier one with the same raster, if any.
+static bool reuse_page(brj_hbp_job_t *j) {
+  if (!j->reuse_pages || !j->inked || !j->page)
+    return false;
+  for (unsigned i = 0; i < j->pages; i++)
+    if (j->page_list[i].hash == j->hash) {
+      job_page_t *pg = new_page(j);
+      if (!pg)
+        return false;
+      *pg = j->page_list[i];
+      pg->copy = true;
+      j->pages++;
+      return true;
+    }
+  return false;
+}
+
+// Writes the last of the page, which starts at `off` in the spool.
+static bool finish_page(brj_hbp_job_t *j, off_t off) {
+  job_page_t *pg = new_page(j);
+  if (!pg)
+    return false;
+  pg->off = off;
+  if (j->reuse_pages && j->inked && j->page)
+    pg->hash = j->hash;
+  if (j->s.jpeg ? !brj_hbp_jpeg_page(&j->s, j->page, spool_write, j, &pg->part.len)
+                : !brj_hbp_writer_page_end(j->w, &pg->part))
     return false;
   j->pages++;
   return true;
@@ -352,13 +416,20 @@ static bool finish_page(brj_hbp_job_t *j) {
 bool brj_hbp_end_page(brj_hbp_job_t *j) {
   if (!j || j->failed || !j->in_page)
     return false;
+  if (reuse_page(j)) {
+    page_free(j);
+    return true;
+  }
   errno = 0; // a failure without errno is an allocation or encoding one
+  // Pages made row by row (j->color) began in the spool with their header.
+  const off_t off = j->page ? j->spooled : j->page_start;
   const brj_kernel_out_t out = {kernel_row, next_nozzle, j};
   bool ok = j->s.jpeg ? true
-            : j->page ? brj_dots_page(j->dots, j->page, j->turned, &out)
+            : j->page ? brj_hbp_writer_page_begin(j->w, j->side, j->turned) &&
+                            brj_dots_page(j->dots, j->page, j->turned, &out)
                     : brj_color_flush(j->color, emit_row, j) &&
                           (!j->turned || emit_rotated(j));
-  ok = ok && finish_page(j);
+  ok = ok && finish_page(j, off);
   int e = errno;
   page_free(j);
   if (!ok) {
@@ -490,28 +561,37 @@ static send_result_t send_part(brj_hbp_job_t *j, sink_t *k, uint8_t *chunk,
   return SEND_OK;
 }
 
+// Brother's driver sends `t` for these pages only (hbp.md, Page ends).
+static bool has_release(const brj_hbp_settings_t *s) {
+  const int A4 = 1, LETTER = 0;
+  return s->duplex == BRJ_DUPLEX_NONE && !s->borderless &&
+         (s->mode == BRJ_MODE_DRAFT || s->mode == BRJ_MODE_NORMAL) &&
+         (s->layout.size_code == A4 || s->layout.size_code == LETTER);
+}
+
 // How pages end depends on what follows them (hbp.md §4.3).
 static send_result_t send_pages(brj_hbp_job_t *j, sink_t *k, uint8_t *chunk) {
   // JPEG pages carry their own end; they are never two-sided.
-  const bool simplex = j->s.duplex == BRJ_DUPLEX_NONE, jpeg = j->s.jpeg;
+  const bool jpeg = j->s.jpeg, release = !jpeg && has_release(&j->s);
   const unsigned total = j->pages * (unsigned)j->copies;
   for (unsigned i = 0; i < total; i++) {
     unsigned page = page_at(j, i);
-    const brj_hbp_page_info_t *info = &j->info[page];
-    off_t off = 0;
-    for (unsigned p = 0; p < page; p++)
-      off += (off_t)j->info[p].len;
+    const brj_hbp_page_info_t *info = &j->page_list[page].part;
+    off_t off = j->page_list[page].off;
     bool more = i + 1 < total;
-    size_t head = simplex && more && !jpeg ? info->release : info->len;
+    size_t head = release && more ? info->release : info->len;
     send_result_t r = send_part(j, k, chunk, off, head);
-    if (r == SEND_OK && simplex && more && !jpeg) {
+    if (r == SEND_OK && release && more) {
       if (!sink_write(k, "t", 1))
         return write_failed(k);
       r = send_part(j, k, chunk, off + (off_t)head, info->len - head);
     }
     if (r != SEND_OK)
       return r;
-    if (!jpeg && (more || !simplex || j->copies == 1) && !sink_write(k, "\f", 1))
+    // Windows loses the last copy's form feed where a `t` would touch it.
+    bool copy = j->copies > 1 || j->page_list[page].copy;
+    bool lost = !more && copy && release && info->release == info->len;
+    if (!jpeg && !lost && !sink_write(k, "\f", 1))
       return write_failed(k);
   }
   return SEND_OK;
@@ -533,6 +613,13 @@ static send_result_t send_job(brj_hbp_job_t *j, sink_t *k) {
   return r;
 }
 
+static bool blank_back(brj_hbp_job_t *j) {
+  off_t off = j->spooled;
+  j->inked = false;
+  return brj_hbp_writer_page_begin(j->w, 2, j->s.duplex == BRJ_DUPLEX_LONG) &&
+         finish_page(j, off);
+}
+
 // Checks the job is complete and adds the blank back page an odd-page duplex
 // job needs. false: errbuf is set and j is freed.
 static bool prepare_send(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
@@ -546,8 +633,7 @@ static bool prepare_send(brj_hbp_job_t *j, char *errbuf, size_t errlen) {
   else if (j->pages == 0)
     set_err(j, "job has no pages");
   if (!j->failed && j->s.duplex != BRJ_DUPLEX_NONE && j->pages % 2 &&
-      !(brj_hbp_writer_page_begin(j->w, 2, j->s.duplex == BRJ_DUPLEX_LONG) &&
-        finish_page(j)))
+      !blank_back(j))
     set_err(j, "cannot write the blank back page to the spool file");
   if (!j->failed && fflush(j->spool) != 0)
     set_err(j, "cannot write the spool file: %s", strerror(errno));

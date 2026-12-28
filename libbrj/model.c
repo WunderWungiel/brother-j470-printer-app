@@ -75,7 +75,7 @@ static const brj_media_type_t j470dw_media_types[] = {
     {"transparency", 4, 0, BRJ_PAPER_TRANSPARENCY, false, false},
 };
 
-static const int j470dw_resolutions[] = {300, 600};
+static const int j470dw_resolutions[] = {600};
 
 // scan.md §3: square dpi the lease echoes in every mode. 1200 is left out:
 // Grey at 1200 leases 600x1200.
@@ -169,7 +169,8 @@ bool brj_model_custom_size(const char *pwg_name, bool envelope,
   const int w = (p->width + 5) / 10, h = (p->length + 5) / 10;
   const int um_w = w * 100, um_h = h * 100;
   const int side = 2963, top = envelope ? 21963 : side;
-  const int right = pixels(um_w - side - 1), bottom = pixels(um_h - top - 1);
+  const int bottom_margin = envelope ? 21925 : side + 1; // measured: 21922..21929
+  const int right = pixels(um_w - side - 1), bottom = pixels(um_h - bottom_margin);
   *out = (brj_media_size_t){
       .pwg_name = "custom", .width = p->width, .length = p->length, .envelope = envelope,
       .hbp = {.valid = true, .size_code = 0xFF, .custom_width = (uint16_t)(w * 90 / 254),

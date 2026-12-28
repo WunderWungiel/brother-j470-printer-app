@@ -41,6 +41,7 @@ typedef struct brj_hbp_request_s {
   bool slow_drying;  // brother-slow-drying: plain paper that dries slowly
   bool enhance;      // brother-color-enhancement=on, with the values below
   brj_enhance_t enhancement;
+  bool landscape;    // the page was turned from landscape: see filters.h
   int duplex_mode;   // brother-two-sided-mode: 0, 1 or 2 (still less ink)
   bool ink_save;     // brother-ink-save=on
   bool dither;         // brother-halftone=dither
@@ -61,6 +62,7 @@ typedef struct brj_hbp_settings_s {
   int duplex_mode;     // header '2S'
   bool enhance;        // Brother's colour enhancement (filters.h)
   brj_enhance_t enhancement;
+  bool landscape;      // where the enhancement takes its levels from
   bool ink_save;       // Brother's filter (filters.h), not ink_scale
   bool slow_drying;    // prints with the ink of two-sided pages
   brj_colors_t colors; // never AUTO

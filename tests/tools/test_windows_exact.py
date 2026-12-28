@@ -23,7 +23,8 @@ CAPS = os.environ.get("WINDOWS_CAPTURES") or os.path.join(
 BRJ, GENPWG, CMP = (os.environ.get(k) for k in ("BRJ", "GENPWG", "WINCMP"))
 RECAP = "recap470"
 SUITES = ("matrix", "review", "audit470", "verify470", "transfer470", RECAP,
-          "enhance470", "transfer471", "custom470", "head470", "gdi470", "dither470")
+          "enhance470", "transfer471", "custom470", "head470", "gdi470", "dither470",
+          "random470")
 
 
 # ---- a tiny stream, for the comparator's own tests --------------------------

@@ -263,6 +263,7 @@ typedef struct {
   // Native pictures: pages after the first repeat it. The HBP job makes the
   // copies itself.
   bool first_page_only, skip_page;
+  unsigned pages_started;
   // Set when a driver callback failed. PAPPL ignores rwriteline's result,
   // and its image filters call rendjob before marking the job aborted.
   bool failed;
@@ -512,11 +513,10 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
                 papplPrinterGetDeviceURI(printer));
     return false;
   }
-  // PAPPL streams PWG raster input once: we (native) or the device
+  // PAPPL streams raster input (PWG, URF) once: we (native) or the device
   // (pass-through) must make the copies. Pictures (JPEG, PNG) it renders
-  // again for every copy, as further pages; those are for pass-through only.
+  // again for every copy; those are for pass-through only.
   const char *format = papplJobGetFormat(job);
-  bool raster = strcmp(format, "image/pwg-raster") == 0;
   bool picture = strcmp(format, "image/jpeg") == 0 ||
                  strcmp(format, "image/png") == 0;
   brj_job_t *bj = calloc(1, sizeof(*bj));
@@ -550,6 +550,8 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     .enhance = vendor_is(o, pattrs, "brother-color-enhancement", "on"),
     .enhancement = vendor_enhancement(o, pattrs),
     .borderless = margins_zero(&o->media),
+    .landscape = o->orientation_requested == IPP_ORIENT_LANDSCAPE ||
+                 o->orientation_requested == IPP_ORIENT_REVERSE_LANDSCAPE,
     .printer_colors = vendor_is(o, pattrs, "brother-color-match", "printer"),
   };
   if (vendor_is(o, pattrs, "brother-rendering", "auto")) {
@@ -599,6 +601,7 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     bool have_head = s.exact && !s.jpeg && head_data(job, host, &head);
     brj_hbp_cfg_t cfg = {
       .head = have_head ? &head : NULL,
+      .reuse_pages = true,
       .host = host, .port = brj_raw_port,
       .spool_dir = brj_hbp_spool_dir,
       .max_attempts = 3, .retry_delay_ms = 10000,
@@ -615,8 +618,7 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     const char *way = order ? ippGetString(order, 0, NULL) : NULL;
     bool collate =
         !way || strcmp(way, "separate-documents-uncollated-copies") != 0;
-    bj->hbp = brj_hbp_begin(&cfg, &s, raster || picture ? o->copies : 1,
-                            collate);
+    bj->hbp = brj_hbp_begin(&cfg, &s, o->copies, collate);
     bj->first_page_only = picture;
     if (!bj->hbp) {
       papplLogJob(job, PAPPL_LOGLEVEL_ERROR,
@@ -635,7 +637,7 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
                   e->density, e->white_balance, e->brightness, e->contrast, e->red,
                   e->green, e->blue);
   } else if (!start_passthru(job, o, bj, host, port, resource,
-                             raster ? o->copies : 1)) {
+                             picture ? 1 : o->copies)) {
     job_free(bj);
     return false;
   }
@@ -650,7 +652,9 @@ static bool rstartpage(pappl_job_t *job, pappl_pr_options_t *o,
   if (!bj || bj->failed)
     return false;
   bj->lines = 0;
-  bj->skip_page = bj->first_page_only && page > 0;
+  // Not `page`: PAPPL calls every copy of a picture page 0.
+  bj->skip_page = bj->first_page_only && bj->pages_started > 0;
+  bj->pages_started++;
   if (bj->skip_page)
     return true;
   // PAPPL counts pages from 0; libbrj from 1 (and tracks sides itself).

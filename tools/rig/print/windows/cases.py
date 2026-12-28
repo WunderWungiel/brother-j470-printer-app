@@ -79,9 +79,9 @@ def custom_paper(s):
     def px(um):
         return int(um * 150 / 25400 + 0.05) * 4
     w, h = s["w"] * 100, s["l"] * 100
-    top = 21963 if s.get("p14a") == 2 else 2963
+    top, bottom = (21963, 21925) if s.get("p14a") == 2 else (2963, 2964)
     return _paper(f"custom_win_{s['w'] / 10:g}x{s['l'] / 10:g}mm", (px(w), px(h)),
-                  px(w - 2964) - px(2963), px(h - top - 1) - px(top), px(2963), px(top))
+                  px(w - 2964) - px(2963), px(h - bottom) - px(top), px(2963), px(top))
 
 
 def paper_of(s):
@@ -265,7 +265,8 @@ RECAPTURED = {
                  "a 300 dpi page, which the dialog never asks for on this paper"),
     "x-bp60q2": ("media=0x114 q=2" + PHOTO, "except-4Y", ""),
     "x-bp60q3": ("media=0x114 q=3" + PHOTO3, "except-4Y", ""),
-    "x-glq1": ("media=0x107 q=1" + PHOTO, "except-4Y", ""),
+    "x-glq1": ("media=0x107 q=1" + PHOTO, "dots",
+               "one way; Fast in the dialog is q=2, which always prints both ways"),
     "x-inkq1": ("media=0x105 q=1" + PHOTO, "except-4Y", ""),
     "x-inkq2": ("media=0x105 q=2" + PHOTO, "except-4Y", ""),
     "x-inkq3": ("media=0x105 q=3" + PHOTO3, "except-4Y", ""),
@@ -370,8 +371,7 @@ CASES["custom470"] = {
     "k-draft": ("q=1 res=300 paper=256 w=1053 l=1571", "except-4Y", ""),
     "k-gloss": ("paper=256 w=1000 l=1500 media=0x107 q=3 p181=01 p22c=03 p239=03",
         "except-4Y", ""),
-    "k-duplex": ("q=2 paper=256 w=1500 l=2100 duplex=2 pages=2", "dots",
-        "asked for two sides, prints one: no t between the pages"),
+    "k-duplex": ("q=2 paper=256 w=1500 l=2100 duplex=2 pages=2", "except-4Y", ""),
     "k-wide": ("q=2 paper=256 w=2100 l=1300", "except-4Y", ""),
 }
 
@@ -403,6 +403,90 @@ for _mode, _req in _HEAD_MODES.items():
 for _key in ("N0", "N1", "N2", "W", "DC"):
     _HEAD_REQUESTS["missing-" + _key] = "q=2"
 CASES["head470"] = {name: (request, "except-4Y", "") for name, request in _HEAD_REQUESTS.items()}
+
+
+# Random settings and pages (mode fSEED), and jobs that isolate what they found:
+# s thick paper, t envelope heights, v and x page ends, w and x landscape
+# enhancement, y copies.
+CASES["random470"] = {
+    "s_1": ("q=2 p14a=01 mode=f801", "except-4Y", ""),
+    "s_2": ("q=2 p14a=01 duplex=2 pages=2 mode=f802", "except-4Y", ""),
+    "s_3": ("q=2 p14a=01 paper=11 mode=f803", "except-4Y", ""),
+    "s_4": ("q=2 p14a=01 paper=1 color=1 mode=f804", "except-4Y", ""),
+    "s_5": ("q=4 p181=00 p14a=01 paper=274 mode=f805", "except-4Y", ""),
+    "s_6": ("q=2 p14a=01 paper=256 w=1000 l=1500 mode=f806", "except-4Y", ""),
+    "t_1401": ("q=2 color=1 paper=256 w=1000 l=1401 p14a=02 mode=f1401", "except-4Y", ""),
+    "t_1430": ("q=2 color=1 paper=256 w=1000 l=1430 p14a=02 mode=f1430", "except-4Y", ""),
+    "t_1433": ("q=2 color=1 paper=256 w=1000 l=1433 p14a=02 mode=f1433", "except-4Y", ""),
+    "t_1438": ("q=2 color=1 paper=256 w=1000 l=1438 p14a=02 mode=f1438", "except-4Y", ""),
+    "t_1464": ("q=2 color=1 paper=256 w=1000 l=1464 p14a=02 mode=f1464", "except-4Y", ""),
+    "t_1469": ("q=2 color=1 paper=256 w=1000 l=1469 p14a=02 mode=f1469", "except-4Y", ""),
+    "t_1508": ("q=2 color=1 paper=256 w=1000 l=1508 p14a=02 mode=f1508", "except-4Y", ""),
+    "t_1523": ("q=2 color=1 paper=256 w=1000 l=1523 p14a=02 mode=f1523", "except-4Y", ""),
+    "t_2026": ("q=2 color=1 paper=256 w=1000 l=2026 p14a=02 mode=f2026", "except-4Y", ""),
+    "t_2063": ("q=2 color=1 paper=256 w=1000 l=2063 p14a=02 mode=f2063", "except-4Y", ""),
+    "u7_004": ("media=0x105 q=3 p181=01 p22c=00 paper=70 color=1 mode=f11890", "except-4Y", ""),
+    "u7_007": ("q=3 paper=256 w=2036 l=2010 mode=f70869", "except-4Y", ""),
+    "u7_016": ("q=3 paper=256 w=2106 l=3304 color=1 p14a=02 mode=f41124", "except-4Y", ""),
+    "u7_034": ("q=2 paper=256 w=1987 l=1685 p14a=01 mode=f13420", "except-4Y", ""),
+    "u7_043": ("q=2 paper=256 w=1617 l=2182 color=1 p14a=02 mode=f34225", "except-4Y", ""),
+    "u7_049": ("media=0x105 q=3 p181=01 p22c=00 paper=1 mode=f47794", "except-4Y", ""),
+    "v_1": ("media=0x2 q=2 p181=01 pages=2 mode=f901", "except-4Y", ""),
+    "v_10": ("q=2 p56=03 p15e=01 p4c=02 mode=pat", "except-4Y", ""),
+    "v_11": ("q=1 res=300 paper=274 mode=f911", "except-4Y", ""),
+    "v_12": ("q=1 res=300 paper=276 mode=f912", "except-4Y", ""),
+    "v_13": ("media=0x105 q=3 p181=03 p22c=03 p239=03 mode=f913", "except-4Y", ""),
+    "v_14": ("q=1 res=300 paper=281 mode=f914", "except-4Y", ""),
+    "v_15": ("q=1 res=300 paper=281 p4c=02 mode=f915", "except-4Y", ""),
+    "v_16": ("q=1 res=300 paper=281 color=1 p22c=03 p239=03 mode=f916", "except-4Y", ""),
+    "v_2": ("media=0x2 q=3 p181=01 p56=02 mode=f902", "except-4Y", ""),
+    "v_3": ("q=3 pages=2 mode=f903", "except-4Y", ""),
+    "v_4": ("q=4 p181=00 p56=02 mode=f904", "except-4Y", ""),
+    "v_5": ("q=1 res=300 pages=3 p56=02 mode=f905", "except-4Y", ""),
+    "v_6": ("media=0x10f q=2 p181=01 pages=2 mode=f906", "except-4Y", ""),
+    "v_7": ("q=1 res=300 paper=1 color=1 pages=2 mode=pat", "except-4Y", ""),
+    "v_8": ("q=2 paper=1 p56=02 mode=pat", "except-4Y", ""),
+    "v_9": ("q=2 paper=5 p56=02 mode=pat", "except-4Y", ""),
+    "w_1": ("q=2 color=1 p238=01 pages=3 p4c=02 mode=f82677", "except-4Y", ""),
+    "w_2": ("q=2 p238=01 pages=2 p4c=02 mode=f82677", "except-4Y", ""),
+    "w_3": ("q=2 color=1 p238=01 pages=2 paper=11 mode=f4242", "except-4Y", ""),
+    "w_4": ("q=2 color=1 p238=01 pages=2 paper=256 w=931 l=2193 mode=f82677", "except-4Y", ""),
+    "w_5": ("q=2 color=1 p238=01 pages=2 paper=256 w=931 l=2193 p4c=02 mode=f4242", "except-4Y", ""),
+    "w_6": ("q=2 color=1 p238=01 paper=256 w=931 l=2193 p4c=02 mode=f82678", "except-4Y", ""),
+    "x_e1": ("q=2 color=1 p238=01 mode=f82677", "except-4Y", ""),
+    "x_e2": ("q=2 color=1 p238=01 pages=2 mode=f82677", "except-4Y", ""),
+    "x_e3": ("q=2 color=1 p238=01 pages=2 paper=256 w=931 l=2193 p4c=02 mode=f82677", "except-4Y", ""),
+    "x_e4": ("q=2 p238=01 pages=2 paper=256 w=931 l=2193 mode=f82677", "except-4Y", ""),
+    "x_f5b": ("q=2 p56=02 mode=f7", "except-4Y", ""),
+    "x_gap": ("q=2 p56=02 mode=gap", "except-4Y", ""),
+    "x_one": ("q=2 p56=02", "except-4Y", ""),
+    "x_two": ("q=2 p56=02 pages=2", "except-4Y", ""),
+    "y_a": ("q=2 color=1 p22c=00 paper=256 w=931 l=2193 p4c=02 p238=01 p320=0c p321=00 p324=07 p325=00 p32a=02 p32b=00 pages=1 mode=f82677", "except-4Y", ""),
+    "y_b": ("q=2 color=1 p22c=00 paper=256 w=931 l=2193 p4c=02 pages=2 mode=f82677", "except-4Y", ""),
+    "y_c": ("q=2 color=1 p238=01 p320=0c p321=00 p324=07 p325=00 p32a=02 p32b=00 pages=2 mode=f82677", "except-4Y", ""),
+    "y_d": ("q=2 color=1 p238=01 pages=2 mode=f82677", "except-4Y", ""),
+    "y_e": ("q=2 p238=01 pages=2 mode=f82677", "except-4Y", ""),
+    "y_f": ("q=2 color=1 pages=2 mode=f82677", "except-4Y", ""),
+    "y_g": ("q=2 p56=02 mode=f5", "except-4Y", ""),
+    "y_h": ("q=2 p56=02 p15e=01 mode=f5", "except-4Y", ""),
+    "y_i": ("q=2 p56=02 p23a=01 mode=f5", "except-4Y", ""),
+    "y_j": ("q=2 p56=02 p22c=00 mode=f5", "except-4Y", ""),
+    "y_k": ("q=1 res=300 p56=02 mode=f5", "except-4Y", ""),
+    "y_l": ("q=2 paper=1 p56=02 mode=f5", "except-4Y", ""),
+    "y_m": ("q=2 color=1 p56=02 mode=f5", "except-4Y", ""),
+    "y_n": ("q=2 p56=02 p64=01 mode=f5", "except-4Y", ""),
+    "y_o": ("q=2 p56=02 pages=2 mode=f5", "except-4Y", ""),
+    "z1_003": ("q=3 p6cc=01 paper=70 p238=01 p326=f1 p327=ff p322=08 p323=00 p32a=02 p32b=00 p56=02 p64=01 pages=2 mode=f51545", "except-4Y", ""),
+    "z1_009": ("q=2 color=1 p22c=00 paper=256 w=931 l=2193 p4c=02 p238=01 p320=0c p321=00 p324=07 p325=00 p32a=02 p32b=00 pages=2 mode=f82677", "except-4Y", ""),
+    "z1_011": ("q=2 p22c=00 p15e=01 p23a=01 p56=02 mode=f92278", "except-4Y", ""),
+    "z1_013": ("q=1 res=300 p22c=03 p239=03 paper=256 w=1583 l=3028 pages=3 mode=f71779", "except-4Y", ""),
+    "z1_016": ("q=1 res=300 p23a=01 p4c=02 p238=01 p322=13 p323=00 p31e=ec p31f=ff p32a=fe p32b=ff pages=3 mode=f5246", "except-4Y", ""),
+    "z1_019": ("media=0x107 q=3 p181=01 p22c=03 p239=03 p4c=02 pages=3 mode=f58708", "except-4Y", ""),
+    "z1_021": ("q=4 color=1 p181=00 paper=20 p56=02 mode=f22708", "except-4Y", ""),
+    "z1_049": ("q=1 res=300 p22c=03 p239=03 paper=281 p4c=02 p56=02 p64=01 mode=f87066", "except-4Y", ""),
+    "z1_055": ("media=0x105 q=3 p181=01 p22c=03 p239=03 pages=3 mode=f44388", "except-4Y", ""),
+    "z1_057": ("media=0x105 q=3 p181=01 p22c=03 p239=03 paper=265 pages=2 mode=f22724", "except-4Y", ""),
+}
 
 
 CASES["dither470"] = {
@@ -479,7 +563,8 @@ def generator_args(request):
     paper = paper_of(s)
     if not paper or s.get("mode") in ("text", "scale"):
         return None
-    div = 600 // s.get("res", 600)
+    # The driver prints borderless Draft as Normal, on a 600 dpi page.
+    div = 1 if paper.borderless else 600 // s.get("res", 600)
     args = [*paper.page, *paper.area]
     return ([str(v // div) for v in args] + [str(div), s.get("mode", "pat"),
             str(s.get("pages", 1)), "turn" if s.get("p4c") == 2 else "upright"])
@@ -508,6 +593,8 @@ def encoder_options(request):
         o["print-quality"] = {1: "draft", 2: "draft", 3: "normal", 4: "high"}[q]
     if s.get("p14a"):
         o["media-type"] = {1: "stationery-heavyweight", 2: "envelope"}[s["p14a"]]
+    if s.get("p4c") == 2:
+        o["landscape"] = "true"
     if s.get("color") == 1:
         o["print-color-mode"] = "monochrome"
     if s.get("duplex", 1) > 1 and s.get("paper") != 256:  # Windows drops it there
@@ -530,9 +617,7 @@ def encoder_options(request):
         bit = 1 if plain else 2
         both = bool(s["p181"] & bit)
         if not plain:
-            # The driver itself turns both ways on for glossy Fast and matte Normal.
-            if not (q == 2 and media in (0x107, 0x10F) or q == 3 and media == 0x114):
-                o["brother-bidirectional"] = "on" if both else "off"
+            o["brother-bidirectional"] = "on" if both else "off"
         elif both != (q != 4):
             o["brother-bidirectional"] = "on" if both else "off"
     elif plain and q == 4:

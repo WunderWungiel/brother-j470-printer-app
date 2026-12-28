@@ -38,13 +38,14 @@ static int usage(void) {
         "  brother-halftone (diffusion|dither),\n"
         "  brother-transfer (quality|speed), brother-ink-save (on|off),\n"
         "  borderless (true|false), copies,\n"
-        "  collate (true|false),\n"
+        "  collate (true|false), landscape (true|false; the page was turned),\n"
         "  brother-bidirectional (auto|on|off),\n"
         "  brother-color-mode (auto|natural|vivid|none),\n"
         "  brother-color-enhancement (on|off) with brother-density,\n"
         "  brother-white-balance (-2..2), brother-brightness, brother-contrast,\n"
         "  brother-red, brother-green, brother-blue (-20..20),\n"
-        "  brother-slow-drying (on|off), brother-two-sided-mode (normal|1|2),\n"        "  brother-color-match (windows|printer), head=FILE (from `brj head`)\n"
+        "  brother-slow-drying (on|off), brother-two-sided-mode (normal|1|2),\n"
+        "  brother-color-match (windows|printer), head=FILE (from `brj head`)\n"
         "\n"
         "scan: --area is in mm from the glass's top-left corner; OUT's extension\n"
         "  (.pnm .ppm .pgm .pbm .png .jpg .jpeg) picks the format; with %d in OUT\n"
@@ -133,6 +134,8 @@ static bool set_option(const char *kv, brj_hbp_request_t *rq, int *copies,
     ok = *(*head = v) != '\0';
   else if (KEY("borderless"))
     ok = parse_bool(v, "true", "false", &rq->borderless);
+  else if (KEY("landscape"))
+    ok = parse_bool(v, "true", "false", &rq->landscape);
   else if (KEY("collate"))
     ok = parse_bool(v, "true", "false", collate);
   else if (KEY("copies")) {

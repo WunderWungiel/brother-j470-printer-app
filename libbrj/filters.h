@@ -21,10 +21,11 @@ typedef struct {
 
 // Levels and colour strength. Like brj_filter_ink_save; band: lines per band
 // (hbp.md §7.0), of which only the first pixel counts for the levels, as in
-// Brother's driver; grey: the page prints in black only.
+// Brother's driver; grey: the page prints in black only; landscape: the page
+// was turned, and the driver's first pixel is now in the band's last line.
 brj_page_t *brj_filter_enhance(const brj_page_t *in, unsigned dpi, unsigned width,
                                unsigned height, unsigned band, const brj_enhance_t *e,
-                               bool grey);
+                               bool grey, bool landscape);
 
 // The filters the settings ask for, on the page's area. *out: the changed page,
 // for the caller to free, or NULL if there is nothing to do. false: out of

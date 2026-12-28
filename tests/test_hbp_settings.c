@@ -264,10 +264,54 @@ TEST(settings_envelope_hq_falls_back_to_plain) {
 TEST(settings_heavyweight) {
   brj_hbp_request_t rq = req(A4, "stationery-heavyweight");
   brj_hbp_settings_t s;
+  // Brother's driver knows thick paper only in custom sizes; elsewhere it
+  // prints as plain paper, two-sided too (captures random470/s_*).
+  rq.sides = "two-sided-long-edge";
+  ASSERT_TRUE(resolve(&rq, &s));
+  ASSERT_EQ_INT(s.thickness, 0);
+  ASSERT_EQ_INT(s.hbp_media, 0);
+  ASSERT_EQ_INT(s.D, 0x00);
+  ASSERT_EQ_INT(s.duplex, BRJ_DUPLEX_LONG);
+  ASSERT_EQ_INT(s.warning[0], 0);
+  rq = req("custom_t_100x150mm", "stationery-heavyweight");
   ASSERT_TRUE(resolve(&rq, &s));
   ASSERT_EQ_INT(s.thickness, 2);
-  ASSERT_EQ_INT(s.hbp_media, 0);
+  ASSERT_EQ_INT(s.D, 0xFF);
+}
+
+// Brother's driver has no borderless Draft.
+TEST(settings_borderless_draft_is_normal) {
+  brj_hbp_request_t rq = req(A4, "stationery");
+  rq.quality = IPP_QUALITY_DRAFT;
+  rq.borderless = true;
+  brj_hbp_settings_t s;
+  ASSERT_TRUE(resolve(&rq, &s));
   ASSERT_EQ_INT(s.mode, BRJ_MODE_NORMAL);
+  ASSERT_EQ_INT(s.src_dpi, 600);
+  ASSERT_EQ_INT(s.D, 0x00);
+}
+
+// Where the driver itself turns both directions on, "off" does nothing.
+TEST(settings_forced_both_ways) {
+  static const struct {
+    const char *type;
+    ipp_quality_t quality;
+    uint8_t D;
+  } t[] = {{"stationery-inkjet", IPP_QUALITY_NORMAL, 0x00},
+           {"photographic-matte", IPP_QUALITY_NORMAL, 0x00},
+           {"photographic-glossy", IPP_QUALITY_DRAFT, 0x00},
+           {"photographic-high-gloss", IPP_QUALITY_DRAFT, 0x00},
+           {"stationery-inkjet", IPP_QUALITY_DRAFT, 0xFF},
+           {"stationery-inkjet", IPP_QUALITY_HIGH, 0xFF},
+           {"photographic-glossy", IPP_QUALITY_NORMAL, 0xFF}};
+  for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+    brj_hbp_request_t rq = req(A4, t[i].type);
+    rq.quality = t[i].quality;
+    rq.bidirectional = BRJ_BIDI_OFF;
+    brj_hbp_settings_t s;
+    ASSERT_TRUE(resolve(&rq, &s));
+    ASSERT_EQ_INT(s.D, t[i].D);
+  }
 }
 
 TEST(settings_photo_on_plain) {
@@ -600,6 +644,15 @@ TEST(settings_custom_envelope) {
   ASSERT_EQ_INT(s.layout.S[0], 516);
   ASSERT_EQ_INT(s.layout.S[1], 516);
   ASSERT_EQ_INT(s.layout.top_px, 516);
+  // Heights around the driver's rounding step (captures random470/t_*).
+  static const struct { const char *media; unsigned height; } t[] = {
+      {"custom_t_100x152.3mm", 2560}, {"custom_t_100x202.6mm", 3752},
+      {"custom_t_161.7x218.2mm", 4120}};
+  for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+    rq.media = t[i].media;
+    ASSERT_TRUE(resolve(&rq, &s));
+    ASSERT_EQ_INT(s.src_height, t[i].height);
+  }
   // On a sheet that is no envelope the type means nothing.
   rq.media = A4;
   ASSERT_TRUE(resolve(&rq, &s));

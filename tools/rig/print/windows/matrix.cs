@@ -163,9 +163,38 @@ class Matrix {
     return White;
   }
 
+
+  // Mode fSEED: zones of random kinds, sizes and colours.
+  static uint Fz(int x, int y, int W, int H, uint seed, int page) {
+    unchecked {
+    int z = y * 14 / H; uint h = Hash(z * 7 + 3, (int)seed, page);
+    uint kind = h % 13; int x0 = (int)((h >> 8) % (uint)(W / 2)), x1 = x0 + 1 + (int)((h >> 5) % (uint)(W - x0));
+    if ((h >> 28) < 3) x1 = x0 + 1 + (int)(h >> 20 & 63);
+    if ((h >> 28) == 5) { x0 = 0; x1 = W; }
+    if (x1 > W) x1 = W;
+    if (x < x0 || x >= x1) return 0xffffffu;
+    uint c1 = Hash(z, page, (int)seed + 1) & 0xffffffu; int yy = y - z * H / 14, zh = H / 14 + 1;
+    switch (kind) {
+    case 0: case 1: return 0xffffffu;
+    case 2: return c1;
+    case 3: return ((uint)((x - x0) * 255 / (x1 - x0)) << 16) | ((uint)(yy * 255 / zh) << 8) | (c1 & 255);
+    case 4: return Hash(x, y, (int)seed + page) & 0xffffffu;
+    case 5: return Hash(x / 23, y / 17, (int)seed + page) & 0xffffffu;
+    case 6: { uint k = Hash(x / 9, y / 9, (int)seed) & 7; return k == 0 ? 0x000000u : k == 1 ? 0xff0000u : k == 2 ? 0x00ff00u : k == 3 ? 0x0000ffu : 0xffffffu; }
+    case 7: return 0xffffffu - (Hash(x / 11, y / 11, (int)seed) & 0x030303u);
+    case 8: return (Hash(x / 5, y / 7, (int)seed) & 3) == 0 ? 0x000000u : 0xffffffu;
+    case 9: return (uint)((yy * 256 / zh) & 255) * 0x010101u;
+    case 10: return (x + y * 3) % 11 < 2 ? c1 : 0xffffffu;
+    case 11: return yy > zh / 3 && yy < zh / 3 + 5 ? (c1 & 0x3f3f3fu) : 0xffffffu;
+    default: { uint a = (uint)((x - x0) * 255 / (x1 - x0)); return ((c1 >> 16 & 255) * a / 255) << 16 | ((c1 >> 8 & 255) * a / 255) << 8 | (255 - a); }
+    }
+    }
+  }
+
   static uint Pixel(string mode, int x, int y, int W, int H, int s, int page) {
     // xRRGGBB: pat with this first pixel, which colour enhancement measures.
     if (mode[0] == 'x' && x == 0 && y == 0) return Convert.ToUInt32(mode.Substring(1), 16);
+    if (mode[0] == 'f') return Fz(x, y, W, H, uint.Parse(mode.Substring(1)), page);
     switch (mode) {
     case "gap": return Gap(x, y, W, H, s, page);
     case "dtest": return DTest(x, y);

@@ -176,9 +176,15 @@ To keep the service running when you are logged out, run
 
 ```sh
 lpadmin -p MFC-J470DW -E \
-  -v ipp://localhost:8631/ipp/print/MFC-J470DW -m everywhere
+  -v ipp://localhost:8631/ipp/print/MFC-J470DW -m everywhere \
+  -o print-scaling-default=none
 lpoptions -d MFC-J470DW            # optional: make it the default printer
 ```
+
+`print-scaling-default=none` prints pages at their real size, as Windows does.
+If you leave it out, CUPS shrinks every page by about 3% to fit inside the
+margins. With it, a document larger than the paper is cut off at the edges;
+print such a document with `-o print-scaling=fit`.
 
 The service doesn't announce its printers on the network, so CUPS adds none
 by itself; only the queues you add appear.
@@ -290,7 +296,8 @@ brother-j470 add -d MFC-J470DW-InkSave -m brother_mfcj470dw \
 brother-j470 modify -d MFC-J470DW-InkSave \
   -o brother-rendering=native -o brother-ink-save=on
 lpadmin -p MFC-J470DW-InkSave -E \
-  -v ipp://localhost:8631/ipp/print/MFC-J470DW-InkSave -m everywhere
+  -v ipp://localhost:8631/ipp/print/MFC-J470DW-InkSave -m everywhere \
+  -o print-scaling-default=none
 ```
 
 Use your printer's name in the `-v` address. The options must be set with
@@ -307,7 +314,7 @@ These options take effect on `native` jobs:
 | `print-quality` | `draft`, `normal`, `high` | see the next table |
 | `media-type` | `stationery`, `stationery-heavyweight`, `stationery-inkjet`, `photographic-matte`, `photographic-glossy`, `photographic-high-gloss`, `transparency`, `envelope` | print mode and colours, as in Brother's driver; `envelope` is for envelopes of a custom size |
 | paper size | the listed sizes, or a custom one | custom: 88.9×127 mm to 215.9×355.6 mm, the limits of Brother's dialog. By IPP give the dimensions in `media-col`; a custom name in `media` is ignored. Any other size is reported as unsupported and the job prints on the default paper |
-| `printer-resolution` | 300, 600 dpi | 600 dpi gives sharper text |
+| `printer-resolution` | 600 dpi | jobs of 300 dpi are accepted too, but look coarser |
 | `brother-ink-save` | `off`, `on` | solid areas fade and lines and edges stay, as in Brother's Windows driver; with `brother-color-match=printer`, 30% less ink instead |
 | `brother-color-match` | `windows`, `printer` | plain paper: colour tables of Brother's Windows driver, or of the printer's own rendering |
 | `brother-quality` | `standard`, `photographic` | `photographic`: plain paper at 1200×1200 dpi, one direction, slower; on other media the Windows dialog's Photographic: one direction, not the extra passes of `high` |
@@ -322,14 +329,14 @@ These options take effect on `native` jobs:
 | `brother-brightness`, `brother-contrast`, `brother-red`, `brother-green`, `brother-blue` | -20 to 20 | as named |
 
 Colour enhancement changes the page a little even with every number at 0. As in
-Brother's driver, the brightness it aims for depends on the page's top left
-pixel only. It has no effect with `brother-color-match=printer`.
+Brother's driver, the brightness it aims for depends on a few pixels at the
+page's left edge only. It has no effect with `brother-color-match=printer`.
 
 How quality and media combine:
 
 | Media | `draft` | `normal` | `high` |
 |---|---|---|---|
-| plain and heavyweight plain | 600×300 dpi from a 300 dpi page, 3 dot sizes instead of 4 | 600×300 dpi | the same as `normal`, as on Windows; see `brother-quality` |
+| plain and heavyweight plain | 600×300 dpi from a 300 dpi page, 3 dot sizes instead of 4; borderless as `normal` | 600×300 dpi | the same as `normal`, as on Windows; see `brother-quality` |
 | inkjet, matte | as `normal` | 1200×1200 dpi, both directions | the same, one direction |
 | glossy, high-gloss | 1200×1200 dpi, both directions; 4×6 and Photo L 600×1200 dpi | 1200×1200 dpi, one direction | the same in more passes |
 | transparency | as `normal` | 1200×1200 dpi, one direction | as `normal` |
@@ -349,6 +356,8 @@ On the `native` path:
 | Request | Prints as |
 |---|---|
 | borderless on Executive, A5, a custom size, an envelope or transparency | with borders |
+| `stationery-heavyweight` on a listed size | plain paper, as Brother's driver does; no warning |
+| `brother-bidirectional=off` on inkjet or matte at `normal`, or on glossy at `draft` | both directions, as Brother's driver does; no warning |
 | two-sided on anything but plain A4, Letter, Executive or A5, or with borderless | one-sided |
 | a photo or inkjet media type on an envelope, `envelope` on a listed size that is none, or an unknown media type | plain paper |
 
@@ -639,7 +648,11 @@ Try again after the print finishes.
 - **Print dialogs** don't show the rendering way, ink-save or the
   resolution. See [What print dialogs show](#what-print-dialogs-show).
 - **Landscape pages** come out of the tray turned by 180° compared with
-  Windows. The print is the same otherwise.
+  Windows. The print is the same otherwise, except with
+  `brother-color-enhancement`: CUPS doesn't say that a page was turned, so
+  its brightness can differ from Windows.
+- **Greyscale from CUPS** arrives as grey pixels made by CUPS, whose greys
+  differ slightly from those Brother's driver makes from the colours.
 - **Not supported:** USB, fax, other Brother models, and A3 or Tabloid.
 
 ## Other `brj` commands

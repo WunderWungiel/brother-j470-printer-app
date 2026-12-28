@@ -250,6 +250,9 @@ grep -q 'print-color-mode-default (keyword) = color$' <<<"$ATTRS" ||
   fail "print-color-mode-default is not 'color' (CUPS would default to Gray)"
 grep -q 'printer-resolution-default (resolution) = 600dpi$' <<<"$ATTRS" ||
   fail "fresh queue does not advertise a 600 dpi default"
+# With 300 dpi in the list, CUPS would send it for Draft and Normal.
+grep -q 'pwg-raster-document-resolution-supported (resolution) = 600dpi$' <<<"$ATTRS" ||
+  fail "the queue offers another resolution than 600 dpi"
 
 # Borderless is offered (libbrj downgrades sizes that can't do it).
 grep 'media-col-database' <<<"$ATTRS" |
@@ -627,8 +630,8 @@ newest=$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)
 LC_ALL=C grep -aqP 'T\x01s\x01S' "$newest" || fail "a size too large did not print on A4"
 rm "$newest"
 
-# PAPPL hands over each copy of a picture as a page of its own. Two-sided,
-# they must still be two sheets with the picture in front.
+# PAPPL renders a picture again for every copy, always as page 0. The printer
+# must get each copy once, and two-sided ones as sheets with the picture in front.
 python3 -I - "$TMP/dot.png" <<'PY'
 import struct, sys, zlib
 def chunk(t, d):
@@ -637,16 +640,35 @@ rows = b"".join(b"\0" + bytes([20, 90, 200]) * 32 for _ in range(32))
 open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(
     ">IIBBBBB", 32, 32, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 PY
-job_test "$TMP/picture.test" 'ATTR keyword brother-rendering native' \
-  'ATTR keyword sides two-sided-long-edge'
-sed -i 's/ATTR integer copies 1/ATTR integer copies 2/' "$TMP/picture.test"
-ipptool -q -T 60 -f "$TMP/dot.png" -d filetype=image/png "$URI" "$TMP/picture.test" ||
-  fail "printing a picture failed"
-wait_for 30 has_raw $((RAWS + 1)) || fail "the picture did not reach the fake 9100"
+# picture_job SIDES COPIES PAGES: PAGES is what the printer must get.
+picture_job() {
+  job_test "$TMP/picture.test" 'ATTR keyword brother-rendering native' \
+    "ATTR keyword sides $1"
+  sed -i "s/ATTR integer copies 1/ATTR integer copies $2/" "$TMP/picture.test"
+  ipptool -q -T 60 -f "$TMP/dot.png" -d filetype=image/png "$URI" "$TMP/picture.test" ||
+    fail "printing a picture failed"
+  wait_for 30 has_raw $((RAWS + 1)) || fail "the picture did not reach the fake 9100"
+  newest=$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)
+  check_hbp "$newest" "$3"
+  rm "$newest"
+  wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the picture"
+}
+picture_job one-sided 1 1
+picture_job one-sided 3 3
+picture_job two-sided-long-edge 2 4
+picture_job two-sided-long-edge 3 6
+
+# Phones send URF once and ask for the copies.
+"$MKPWG" "$TMP/two.urf" 2
+job_test "$TMP/urf.test" 'ATTR keyword brother-rendering native'
+sed -i 's/ATTR integer copies 1/ATTR integer copies 3/' "$TMP/urf.test"
+ipptool -q -T 60 -f "$TMP/two.urf" -d filetype=image/urf "$URI" "$TMP/urf.test" ||
+  fail "printing URF failed"
+wait_for 30 has_raw $((RAWS + 1)) || fail "the URF job did not reach the fake 9100"
 newest=$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)
-check_hbp "$newest" 4
+check_hbp "$newest" 6
 rm "$newest"
-wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the picture"
+wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the URF job"
 
 # Colour enhancement takes numbers, from the job and from the saved defaults.
 cli modify -d Second -o brother-brightness=-7 -o brother-red=4 ||

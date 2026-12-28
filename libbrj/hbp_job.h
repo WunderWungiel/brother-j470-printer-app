@@ -23,6 +23,9 @@ typedef struct brj_hbp_cfg_s {
   // After the last byte the device keeps the connection open while it works
   // through its buffer: 13-18 s for a two-page job. 0: 120000.
   int close_timeout_ms;
+  // Print a page that repeats an earlier one, not blank, as a copy of it, dot
+  // for dot: CUPS sends copies as further pages. Windows' method only.
+  bool reuse_pages;
   const brj_head_t *head;              // print head data, copied; NULL: none
   bool (*canceled)(void *ctx); void *cancel_ctx; // checked during connect, send and retry
 } brj_hbp_cfg_t;

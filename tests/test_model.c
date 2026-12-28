@@ -39,11 +39,10 @@ TEST(no_a3) {
               NULL);
 }
 
-TEST(res_300_600) {
+TEST(res_600_only) {
   const brj_model_t *m = brj_model_j470dw();
-  ASSERT_EQ_INT(m->num_resolutions, 2);
-  ASSERT_EQ_INT(m->resolutions[0], 300);
-  ASSERT_EQ_INT(m->resolutions[1], 600);
+  ASSERT_EQ_INT(m->num_resolutions, 1);
+  ASSERT_EQ_INT(m->resolutions[0], 600);
 }
 
 TEST(types_count) { ASSERT_EQ_INT(brj_model_j470dw()->num_media_types, 8); }

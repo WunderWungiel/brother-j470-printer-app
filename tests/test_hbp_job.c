@@ -375,6 +375,120 @@ TEST(hbp_job_copies) {
   }
 }
 
+// How the pages of a one-sided job end, as in sequence(), with ink from line
+// `top` to the end of the page.
+static void page_ends(brj_hbp_request_t rq, unsigned top, unsigned pages, int copies,
+                      char *out) {
+  char spool[512], err[256];
+  make_tmpdir(spool, sizeof spool);
+  listener_t l;
+  listener_start(&l, 0);
+  brj_hbp_settings_t s;
+  bool ok = brj_hbp_resolve(brj_model_j470dw(), &rq, &s, err, sizeof err);
+  brj_hbp_cfg_t c = cfg_for(spool, l.port);
+  brj_hbp_job_t *j = ok ? brj_hbp_begin(&c, &s, copies, false) : NULL;
+  ok = j;
+  for (unsigned i = 1; ok && i <= pages; i++)
+    ok = add_page(j, i, 3508, top, 3300, 0, IN_W, INK_BLACK);
+  ok = ok && brj_hbp_finish(j, NULL, 0);
+  listener_stop(&l);
+  hbpd_job_t p;
+  *out = 0;
+  if (!ok || !parse(&l, &p))
+    return;
+  for (size_t i = 0; i < p.num_pages; i++)
+    *out++ = !p.pages[i].form_feed ? '!' : p.pages[i].more_pages ? 't' : '.';
+  *out = 0;
+  hbpd_free(&p);
+  free(l.d);
+  rm_dir(spool);
+}
+
+// `t` is for bordered A4 and Letter in Draft and Normal only. The last copy
+// lacks its form feed only where `t` would come after the page's last feed.
+TEST(hbp_job_page_ends) {
+  const char *a4 = "iso_a4_210x297mm", *plain = "stationery";
+  const struct {
+    brj_hbp_request_t rq;
+    unsigned top;
+    int copies;
+    const char *want;
+  } t[] = {
+      {{.media = a4, .media_type = plain, .quality = IPP_QUALITY_NORMAL}, 3200, 1, "t."},
+      {{.media = a4, .media_type = plain, .quality = IPP_QUALITY_NORMAL}, 3200, 2, "ttt."},
+      {{.media = a4, .media_type = plain, .quality = IPP_QUALITY_DRAFT}, 3200, 2, "ttt."},
+      {{.media = "na_letter_8.5x11in", .media_type = plain, .quality = IPP_QUALITY_NORMAL}, 2900, 2, "ttt."},
+      {{.media = "iso_a5_148x210mm", .media_type = plain, .quality = IPP_QUALITY_NORMAL}, 40, 2, "...."},
+      {{.media = a4, .media_type = plain, .quality = IPP_QUALITY_NORMAL, .photographic = true}, 40, 1, ".."},
+      {{.media = a4, .media_type = plain, .quality = IPP_QUALITY_NORMAL, .borderless = true}, 40, 1, ".."},
+      {{.media = a4, .media_type = "stationery-inkjet", .quality = IPP_QUALITY_NORMAL}, 40, 2, "...."}};
+  for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+    char got[64];
+    page_ends(t[i].rq, t[i].top, 2, t[i].copies, got);
+    ASSERT_EQ_STR(got, t[i].want);
+  }
+}
+
+// The stream of a job with these pages, by number ('0' is blank).
+static uint8_t *job_stream(const char *sides, const char *pages, int copies, bool collate,
+                           bool reuse, size_t *len) {
+  char spool[512];
+  make_tmpdir(spool, sizeof spool);
+  brj_hbp_settings_t s = settings(sides);
+  brj_hbp_cfg_t c = cfg_for(spool, 1);
+  c.reuse_pages = reuse;
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, copies, collate);
+  bool ok = j;
+  for (const char *p = pages; ok && *p; p++)
+    ok = add_page(j, (unsigned)(*p - '0'), 3508, 3000, *p == '0' ? 3000 : 3300, 0, IN_W,
+                  INK_NOISE);
+  FILE *f = tmpfile();
+  if (!ok || !f || !brj_hbp_finish_to_fd(j, fileno(f), NULL, 0))
+    abort();
+  *len = (size_t)lseek(fileno(f), 0, SEEK_END);
+  uint8_t *d = malloc(*len);
+  if (!d || pread(fileno(f), d, *len, 0) != (ssize_t)*len)
+    abort();
+  fclose(f);
+  rm_dir(spool);
+  return d;
+}
+
+// CUPS makes the copies itself: repeated pages must print like copies made
+// here, and like Brother's driver, not with noise of their own.
+TEST(hbp_job_reuses_repeated_pages) {
+  static const struct {
+    const char *sides, *pages, *doc;
+    int copies;
+    bool collate;
+  } t[] = {{NULL, "1212", "12", 2, true},
+           {NULL, "1122", "12", 2, false},
+           {NULL, "111", "1", 3, false},
+           {NULL, "123", "123", 1, false},
+           {"two-sided-long-edge", "12341234", "1234", 2, true},
+           {"two-sided-long-edge", "1212", "12", 2, false},
+           {"two-sided-long-edge", "11", "11", 1, false}}; // front and back
+  for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+    size_t n, m;
+    uint8_t *got = job_stream(t[i].sides, t[i].pages, 1, true, true, &n);
+    uint8_t *want = job_stream(t[i].sides, t[i].doc, t[i].copies, t[i].collate, false, &m);
+    ASSERT_EQ_INT(n, m);
+    ASSERT_TRUE(memcmp(got, want, n) == 0);
+    free(got);
+    free(want);
+  }
+}
+
+// Blank pages repeat in ordinary documents too; they stay pages of their own.
+TEST(hbp_job_does_not_reuse_blank_pages) {
+  size_t n, m;
+  uint8_t *got = job_stream(NULL, "10203", 1, true, true, &n);
+  uint8_t *want = job_stream(NULL, "10203", 1, true, false, &m);
+  ASSERT_TRUE(n == m && memcmp(got, want, n) == 0);
+  free(got);
+  free(want);
+}
+
 static void duplex_job(const char *sides, hbpd_job_t *p, bool *ok) {
   char spool[512];
   make_tmpdir(spool, sizeof spool);

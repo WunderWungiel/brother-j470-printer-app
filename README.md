@@ -53,7 +53,8 @@ systemctl --user edit brother-j470
 systemctl --user enable --now brother-j470
 
 lpadmin -p MFC-J470DW -E \
-  -v ipp://localhost:8631/ipp/print/MFC-J470DW -m everywhere
+  -v ipp://localhost:8631/ipp/print/MFC-J470DW -m everywhere \
+  -o print-scaling-default=none
 ```
 
 Replace `BRWxxxxxxxxxxxx.local` with your printer's name. The

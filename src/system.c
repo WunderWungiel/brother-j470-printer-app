@@ -33,6 +33,22 @@
 
 static char state_file[1024];
 
+// Older versions also offered 300 dpi. PAPPL refuses any change of a printer's
+// defaults while one of them, here the saved resolution, isn't supported.
+static void update_resolution(pappl_printer_t *printer, void *data) {
+  (void)data;
+  pappl_pr_driver_data_t d;
+  if (!papplPrinterGetDriverData(printer, &d))
+    return;
+  for (int i = 0; i < d.num_resolution; i++)
+    if (d.x_resolution[i] == d.x_default && d.y_resolution[i] == d.y_default)
+      return;
+  d.x_default = d.y_default = 600;
+  if (!papplPrinterSetDriverDefaults(printer, &d, 0, NULL))
+    papplLogPrinter(printer, PAPPL_LOGLEVEL_WARN,
+                    "Can't change the saved default resolution to 600 dpi.");
+}
+
 static bool save_state(pappl_system_t *system, void *data) {
   return papplSystemSaveState(system, data);
 }
@@ -411,6 +427,7 @@ static pappl_system_t *create_service_system(int num_options, cups_option_t *opt
   }
   // Saved state from older versions sets the names again after creation.
   papplSystemIteratePrinters(system, hide_printer, NULL);
+  papplSystemIteratePrinters(system, update_resolution, NULL);
   papplSystemSetSaveCallback(system, save_state, state_file);
   // PAPPL only saves on changes made while running, so a printer created
   // here would otherwise keep following BRJ_DEVICE_* until the first edit.

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Writes an N-page (default 1) A4 sRGB 8-bit PWG raster at 300 dpi (or
+// Writes an N-page (default 1) A4 sRGB 8-bit PWG raster (URF, if the name ends
+// in .urf) at 300 dpi (or
 // argv[3] dpi) to argv[1]: a colour gradient, enough for the service smoke test to print
 // through.
 #include <cups/raster.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 int main(int argc, char **argv) {
@@ -20,7 +23,10 @@ int main(int argc, char **argv) {
     perror(argv[1]);
     return 1;
   }
-  cups_raster_t *ras = cupsRasterOpen(fd, CUPS_RASTER_WRITE_PWG);
+  const char *ext = strrchr(argv[1], '.');
+  bool urf = ext && strcmp(ext, ".urf") == 0;
+  cups_raster_t *ras =
+      cupsRasterOpen(fd, urf ? CUPS_RASTER_WRITE_APPLE : CUPS_RASTER_WRITE_PWG);
   if (!ras)
     return 1;
   cups_page_header2_t h;

@@ -55,7 +55,7 @@ TEST(ink_save_keeps_thin_lines) {
 }
 
 static brj_page_t *enhance(const brj_page_t *in, brj_enhance_t e, bool grey) {
-  brj_page_t *p = brj_filter_enhance(in, 300, W, H, 20, &e, grey);
+  brj_page_t *p = brj_filter_enhance(in, 300, W, H, 20, &e, grey, false);
   if (!p)
     abort();
   return p;
@@ -110,6 +110,34 @@ TEST(enhancement_brightness) {
   brj_page_free(p);
   ASSERT_TRUE(light[0] > dark[0] + 10);
   brj_page_free(in);
+}
+
+// The pixel that counts for a band of 20 lines is in its first line on an
+// upright page and in its last on a landscape one: Brother's driver counts
+// before it turns the page (hbp.md §7.7).
+static void corner_pixels(uint8_t first, uint8_t last, bool landscape, uint8_t px[3]) {
+  brj_page_t *in = brj_page_new(W, H, 300, 3);
+  uint8_t line[3 * W];
+  memset(line, 120, sizeof line);
+  for (int y = 0; y < H; y++) {
+    memset(line, y % 20 == 0 ? first : y % 20 == 19 ? last : 200, 3);
+    brj_page_line(in, line);
+  }
+  brj_page_t *p = brj_filter_enhance(in, 300, W, H, 20, &(brj_enhance_t){0}, false, landscape);
+  if (!p)
+    abort();
+  brj_page_rgb(p, 5, W - 1, W, px);
+  brj_page_free(p);
+  brj_page_free(in);
+}
+
+TEST(enhancement_landscape_counts_the_last_line) {
+  uint8_t upright[3], turned[3], other[3];
+  corner_pixels(60, 180, false, upright);
+  corner_pixels(180, 60, true, turned);
+  corner_pixels(60, 180, true, other);
+  ASSERT_TRUE(memcmp(upright, turned, 3) == 0);
+  ASSERT_TRUE(memcmp(upright, other, 3) != 0);
 }
 
 RUN_TESTS()

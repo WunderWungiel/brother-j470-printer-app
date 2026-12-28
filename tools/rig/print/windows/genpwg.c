@@ -124,12 +124,42 @@ static uint32_t lines(int x, int y, int W, int H) {
   return WHITE;
 }
 
+
+  // Mode fSEED: zones of random kinds, sizes and colours.
+  static uint32_t Fz(int x, int y, int W, int H, uint32_t seed, int page) {
+    {
+    int z = y * 14 / H; uint32_t h = hash(z * 7 + 3, (int)seed, page);
+    uint32_t kind = h % 13; int x0 = (int)((h >> 8) % (uint32_t)(W / 2)), x1 = x0 + 1 + (int)((h >> 5) % (uint32_t)(W - x0));
+    if ((h >> 28) < 3) x1 = x0 + 1 + (int)(h >> 20 & 63);
+    if ((h >> 28) == 5) { x0 = 0; x1 = W; }
+    if (x1 > W) x1 = W;
+    if (x < x0 || x >= x1) return 0xffffffu;
+    uint32_t c1 = hash(z, page, (int)seed + 1) & 0xffffffu; int yy = y - z * H / 14, zh = H / 14 + 1;
+    switch (kind) {
+    case 0: case 1: return 0xffffffu;
+    case 2: return c1;
+    case 3: return ((uint32_t)((x - x0) * 255 / (x1 - x0)) << 16) | ((uint32_t)(yy * 255 / zh) << 8) | (c1 & 255);
+    case 4: return hash(x, y, (int)seed + page) & 0xffffffu;
+    case 5: return hash(x / 23, y / 17, (int)seed + page) & 0xffffffu;
+    case 6: { uint32_t k = hash(x / 9, y / 9, (int)seed) & 7; return k == 0 ? 0x000000u : k == 1 ? 0xff0000u : k == 2 ? 0x00ff00u : k == 3 ? 0x0000ffu : 0xffffffu; }
+    case 7: return 0xffffffu - (hash(x / 11, y / 11, (int)seed) & 0x030303u);
+    case 8: return (hash(x / 5, y / 7, (int)seed) & 3) == 0 ? 0x000000u : 0xffffffu;
+    case 9: return (uint32_t)((yy * 256 / zh) & 255) * 0x010101u;
+    case 10: return (x + y * 3) % 11 < 2 ? c1 : 0xffffffu;
+    case 11: return yy > zh / 3 && yy < zh / 3 + 5 ? (c1 & 0x3f3f3fu) : 0xffffffu;
+    default: { uint32_t a = (uint32_t)((x - x0) * 255 / (x1 - x0)); return ((c1 >> 16 & 255) * a / 255) << 16 | ((c1 >> 8 & 255) * a / 255) << 8 | (255 - a); }
+    }
+    }
+  }
+
 static const char *const names[] = {"pat", "blank2", "gap", "dtest", "gapd", "lines"};
+static int fz; static uint32_t fseed;
 enum { PAT, BLANK2, GAP, DTEST, GAPD, LINES, NUM_PATTERNS, FIRST = NUM_PATTERNS };
 
 static uint32_t first; // of kind FIRST
 
 static uint32_t pixel(int kind, int x, int y, int W, int H, int s, int page) {
+  if (fz) return Fz(x, y, W, H, fseed, page);
   if (kind == FIRST && x == 0 && y == 0)
     return first;
   switch (kind) {
@@ -158,6 +188,7 @@ int main(int argc, char **argv) {
   for (int i = 0; ok && i < 7; i++)
     ok = number(argv[2 + i], i < 4 ? 1 : 0, 20000, &v[i]);
   ok = ok && number(argv[10], 1, 99, &pages);
+  if (ok && argv[9][0] == 'f') { fz = 1; fseed = (uint32_t)atoi(argv[9] + 1); argv[9] = "pat"; }
   while (ok && kind < NUM_PATTERNS && strcmp(argv[9], names[kind]) != 0)
     kind++;
   if (ok && kind == NUM_PATTERNS && argv[9][0] == 'x' && strlen(argv[9]) == 7) {
