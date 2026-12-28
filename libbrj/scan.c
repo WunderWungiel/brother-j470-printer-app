@@ -426,6 +426,8 @@ static brj_scan_result_t session(conn_t *c, const brj_model_t *m, const char *ho
   if (!brj_scan_layout(caps, rq->dpi, rq->mode, &rq->area, from_adf, lease.width_px,
                        lease.height_px, &l, c->err, c->errlen))
     return BRJ_SCAN_ERR_INVALID;
+  if (!brj_scan_layout_valid(&l, rq->mode))
+    return fail(c, BRJ_SCAN_ERR_INVALID, "this scan area can't be laid out on a page");
 
   // 7. Scan.
   size_t n = brj_scan_req_start_for(req, sizeof req, profile, rq->dpi, rq->mode, rq->brightness,

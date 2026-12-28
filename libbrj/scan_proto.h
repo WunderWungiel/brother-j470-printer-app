@@ -49,6 +49,10 @@ bool brj_scan_layout(const brj_scan_caps_t *c, int dpi, brj_scan_mode_t m,
                      const brj_scan_area_t *a, bool adf, int lease_w_px, int lease_h_px,
                      brj_scan_layout_t *out, char *err, size_t errlen);
 
+// Whether a page can be built from l. Checked before a scan starts, so that a
+// bad layout never moves paper.
+bool brj_scan_layout_valid(const brj_scan_layout_t *l, brj_scan_mode_t m);
+
 // The adjustment the Windows drivers make themselves, after sending the same
 // brightness and contrast (0..100) to the device. false: none for this mode.
 bool brj_scan_tone_table(brj_scan_profile_t p, brj_scan_mode_t m, int brightness, int contrast,

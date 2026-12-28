@@ -189,6 +189,17 @@ class TestSynthetic(unittest.TestCase):
         # Column 796 of the 848 sent is 239 on the wire, less 2 per step of brightness.
         self.assertEqual(max(rows[3][3:800]), 239 - 40)
 
+    def test_twain_feeder_odd_width(self):
+        # The centred A4 frame asks for 4912 columns, one fewer than the page has.
+        f = self.fake("--adf", "1", "--rows", "20")
+        r = brj_scan(f.port, "--profile", "windows-twain", "--source", "adf", "--mode", "gray",
+                     "--resolution", "600", "--area", "0,0,210,297", "-o", self.path("t.pnm"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(self.path("t.pnm"), "rb") as fh:
+            kind, w, h, data = read_pnm(fh.read())
+        self.assertEqual((kind, w, h), ("P5", 4913, 6968))
+        self.assertEqual(bytes(data)[4912], 255)  # the missing column is white
+
     def test_profile_errors(self):
         r = brj_scan(1, "--profile", "windows", "-o", self.path("w.png"))
         self.assertEqual(r.returncode, 2)

@@ -76,9 +76,7 @@ brj_scan_page_t *brj_scan_page_new_layout(unsigned number, brj_scan_mode_t m, in
                                           const brj_scan_layout_t *l, const uint8_t *tone,
                                           bool from_adf) {
   const brj_scan_px_area_t *a = &l->a;
-  if (a->x2 <= a->x1 || a->y2 <= a->y1 || a->x1 < 0 || a->y1 < 0 || l->width < 1 ||
-      l->height < 1 || l->left < 0 || l->top < 0 || l->used < 1 || l->used > a->x2 - a->x1 ||
-      l->used > l->width - l->left || (m == BRJ_SCAN_LINEART && l->left % 8))
+  if (!brj_scan_layout_valid(l, m))
     return NULL;
   brj_scan_page_t *pg = calloc(1, sizeof *pg);
   if (!pg)

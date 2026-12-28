@@ -183,8 +183,11 @@ static bool twain_layout(const brj_scan_win_t *w, const brj_scan_caps_t *c, int 
     area_msg(err, errlen, a, "is too small");
     return false;
   }
-  *o = (brj_scan_layout_t){.a = {x1, 0, x1 + up16(span), rows}, .width = cols, .height = rows,
-                           .used = cols};
+  // Rounding the centred frame's edges can ask for one column fewer than the
+  // page has. No capture shows what Windows puts there; we leave it white.
+  int sent = up16(span);
+  *o = (brj_scan_layout_t){.a = {x1, 0, x1 + sent, rows}, .width = cols, .height = rows,
+                           .used = cols < sent ? cols : sent};
   return true;
 }
 
@@ -206,6 +209,14 @@ bool brj_scan_layout(const brj_scan_caps_t *c, int dpi, brj_scan_mode_t m,
   if (c->profile == BRJ_SCAN_PROFILE_WIA)
     return wia_layout(&c->win, dpi, m, a, adf, lease_w_px, out, err, errlen);
   return twain_layout(&c->win, c, dpi, a, adf, out, err, errlen);
+}
+
+bool brj_scan_layout_valid(const brj_scan_layout_t *l, brj_scan_mode_t m) {
+  const brj_scan_px_area_t *a = &l->a;
+  return a->x1 >= 0 && a->y1 >= 0 && a->x2 > a->x1 && a->y2 > a->y1 && l->width >= 1 &&
+         l->height >= 1 && l->left >= 0 && l->top >= 0 && l->used >= 1 &&
+         l->used <= a->x2 - a->x1 && l->used <= l->width - l->left &&
+         (m != BRJ_SCAN_LINEART || l->left % 8 == 0);
 }
 
 bool brj_scan_tone_table(brj_scan_profile_t p, brj_scan_mode_t m, int brightness, int contrast,

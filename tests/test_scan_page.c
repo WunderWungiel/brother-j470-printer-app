@@ -561,4 +561,35 @@ TEST(page_layout_colour_never_passes_the_jpeg_through) {
   free(j);
 }
 
+TEST(every_windows_layout_makes_a_page) {
+  // A layout the page refuses would surface only after the paper has moved.
+  const brj_scan_profile_t profiles[] = {BRJ_SCAN_PROFILE_WIA, BRJ_SCAN_PROFILE_TWAIN};
+  const brj_scan_mode_t modes[] = {BRJ_SCAN_GRAY, BRJ_SCAN_LINEART};
+  int refused = 0, made = 0;
+  for (int p = 0; p < 2; p++) {
+    const brj_scan_caps_t *c = brj_model_j470dw_scan(profiles[p])->scan;
+    for (size_t r = 0; r < c->num_resolutions; r++)
+      for (int k = 0; k < 4; k++)
+        for (int w = 300; w <= 21600; w += 25) {
+          int dpi = c->resolutions[r];
+          bool adf = k & 1;
+          brj_scan_mode_t m = modes[k / 2];
+          brj_scan_area_t a = {0, 0, w, 29700};
+          brj_scan_layout_t l;
+          char err[128];
+          if (!brj_scan_layout(c, dpi, m, &a, adf, c->win.area_width * dpi / 1000, 0, &l, err,
+                               sizeof err))
+            continue;
+          brj_scan_page_t *pg = brj_scan_page_new_layout(1, m, dpi, &l, NULL, adf);
+          if (pg)
+            made++;
+          else if (refused++ < 5)
+            printf("  no page: profile %d, %d dpi, width %d, adf %d\n", p, dpi, w, adf);
+          brj_scan_page_free(pg);
+        }
+  }
+  ASSERT_TRUE(made > 10000);
+  ASSERT_EQ_INT(refused, 0);
+}
+
 RUN_TESTS()
