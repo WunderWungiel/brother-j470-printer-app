@@ -332,7 +332,7 @@ class TestEncoderVsBrother(unittest.TestCase):
         # paper the Windows driver, which we follow, mixes other colours than
         # the filter: test_windows_exact.py covers those (hbp.md §7.7).
         # Over-inking cockles plain paper into the head
-        # (docs/acceptance/printing.md, Step 2).
+        # (docs/protocol/hbp.md §4.3).
         checked = 0
         for case, opts in self.cases:
             patches = case["page"] == "cmyk-patches"

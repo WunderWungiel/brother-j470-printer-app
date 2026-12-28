@@ -296,6 +296,6 @@ bool brj_hbp_resolve(const brj_model_t *m, const brj_hbp_request_t *rq,
   s->jpeg = rq->speed_transfer && s->exact && s->duplex == BRJ_DUPLEX_NONE &&
             !s->size.envelope && s->type->paper != BRJ_PAPER_TRANSPARENCY &&
             s->mode != BRJ_MODE_BEST &&
-            (!plain || (s->mode == BRJ_MODE_PHOTO && s->color));
+            (!plain || (s->mode == BRJ_MODE_PHOTO && rq->color));
   return true;
 }

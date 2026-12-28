@@ -5,7 +5,8 @@ happens when things fail. The user-facing behaviour is in the
 [user guide](usage.md); the wire formats are in the protocol notes
 ([HBP](protocol/hbp.md), [scan](protocol/scan.md),
 [buttons](protocol/buttons.md)); what is supported is in
-[compatibility](compatibility.md).
+[compatibility](compatibility.md); building, testing and releasing are in
+[development](development.md).
 
 ## Shape
 
@@ -20,9 +21,9 @@ browser ─HTTP─ PAPPL web UI and /buttons ───────▶ ┘   PAPP
 ```
 
 The design goal is one process and one settings place, no Brother program
-at runtime (the only Brother data is `libbrj/ink_tables.c`), and nothing worse than the printer's own
-driverless printing: removing the service leaves the user where they
-started.
+at runtime (the only Brother data is `libbrj/ink_tables.c`), and nothing worse
+than the printer's own driverless printing: removing the service leaves the
+user where they started.
 
 ## Entry points
 
@@ -73,7 +74,7 @@ from a print dialog. These carriers were tried and do not work:
 option, raster header fields are overwritten by the filters, and PAPPL
 rejects `finishings` values it does not know. The supported way is a second
 printer in the service with its own saved defaults
-([user guide](usage.md#a-second-queue-for-the-other-way)). All printers
+([user guide](usage.md#a-second-printer-with-other-defaults)). All printers
 share the device lock; scanning and buttons follow the default printer.
 
 **Status timer.** PAPPL 1.4.13 stops listening after each wake-up of its
@@ -190,8 +191,8 @@ exit path, and tell the user when the outcome is uncertain.
   request with no reply (30-second stall limit), or a raw connection still
   open 2 minutes after the last byte ends the job with an uncertain-
   delivery message. (The device closes only when it has taken the whole
-  job, which took it more than 10 seconds for a two-page job.) A native cancel during transfer warns of possible
-  partial output. A clean native handoff still says "Check the device for
+  job, which took it more than 10 seconds for a two-page job.) A native cancel
+  during transfer warns of possible partial output. A clean native handoff still says "Check the device for
   physical completion": the raw port gives no completion signal.
 - **Paper out** during a native send: the write waits up to 30 minutes
   without progress for the panel to resume.
@@ -220,86 +221,3 @@ exit path, and tell the user when the outcome is uncertain.
 - **Avahi absent or restarting** affects discovery only; eSCL keeps
   serving and printing is unaffected. If the eSCL port is taken, the
   service logs it and keeps printing.
-
-## Tests and fixtures
-
-`meson test` runs the C unit suites, the Python tool suites and the
-integration suites (`service-smoke`, `escl-service`, `buttons-service`),
-which start the real service against fakes: `fake9100.py` (raw port),
-`fake54921.py` (scanner), `fakeskey.py` (SNMP registrar) and `ippeveprinter` as
-the printer's IPP endpoint. Skipped cases and their reasons are in
-`build/meson-logs/testlog.txt`.
-
-Optional tools; without them the listed checks are skipped:
-
-| Tool | Package (Arch) | Used by |
-|---|---|---|
-| `ippeveprinter`, `ipptool`, and a running Avahi | `cups`, `avahi` | `service-smoke` (skipped as a whole), `passthru` cases against a fake printer |
-| `gs` (Ghostscript) | `ghostscript` | `hbp-encoder` comparison against Brother's captures |
-| `djpeg` | `libjpeg-turbo` | `scandump` JPEG page checks |
-| `scanimage` with the `airscan` backend | `sane`, `sane-airscan` | `escl-service` `test_scanimage_airscan` |
-| private captures under `fixtures/private/` | not distributed | `hbpdump`, `scandump`, `skey-probe`, `hbp-encoder`, `scan-cli` replay cases |
-
-Committed test data is our own: `tests/data/j470dw-printer-attrs.txt` (the
-device's Get-Printer-Attributes reply with the name anonymised; the
-model tables in `libbrj/model.c` cite it) and
-`tests/data/passthru-only-state.conf` (state from the first pass-through
-release, a live migration input).
-
-Brother output stays out of the repository, under the gitignored
-`fixtures/private/`. When it is present, the HBP encoder, compression and
-scan replay suites compare against it; without it those cases are
-skipped. To regenerate it (development only; nothing here is installed):
-
-1. `tools/rig/fetch-brother.sh` downloads Brother's Linux packages into
-   `fixtures/private/brother-pkgs/`, checked against
-   `tools/rig/SHA256SUMS`.
-2. Build the rig images as the headers of `tools/rig/print/Dockerfile`,
-   `tools/rig/scan/Dockerfile` and `tools/rig/skey/Dockerfile` describe.
-3. HBP: `tools/rig/print/capture-matrix.sh` runs Brother's filter offline
-   over the test pages from `tools/rig/print/pages.py` into
-   `fixtures/private/hbp/`.
-4. Scan and buttons: `tools/rig/scan/capture-matrix.sh` and
-   `tools/rig/skey/capture.sh` capture live traffic with the device
-   (`BRJ_DEVICE_HOST`; someone loads paper and presses buttons) into
-   `fixtures/private/scan/` and `fixtures/private/skey/`.
-
-**Colour calibration.** `libbrj/color_calibration.h` is generated, never
-edited. `docs/calibration/stationery-scan.json` holds the measurements,
-`tools/rig/print/fit_scan.py` (needs numpy) fits `stationery-fit.json` to
-them, and `gen-color-table.py` writes the header
-([method and results](acceptance/recovery-and-calibration.md#matching-the-printers-own-rendering-2026-12-25)).
-The fit covers plain colour on stationery and includes the ink limits in
-`libbrj/color.c`; change both together. Only `brother-color-match=printer`
-uses it. After running either script, check that the header is
-unchanged (`git diff --exit-code libbrj/color_calibration.h`) unless the
-measurements changed on purpose.
-
-## Packages and releases
-
-`packaging/build.sh <target>` builds the last commit into a package inside
-that distribution's Docker container, runs the full test suite there, then
-installs the package in a clean container and checks it
-(`packaging/smoke.sh`). `.github/workflows/packages.yml` runs the same
-script for all eight targets. All packages show the setup steps from
-`packaging/arch/brother-j470.install`.
-
-Debian 13 and Ubuntu 24.04 have PAPPL 1.3, so their packages link the
-PAPPL release pinned in `packaging/build-pappl.sh` statically.
-
-To release:
-
-1. Set the new version in `meson.build` and `packaging/arch/PKGBUILD`, and
-   merge it.
-2. Push the tag `v<version>`. GitHub Actions stops if it doesn't match
-   `meson.build`; otherwise it creates a draft release with the packages,
-   the source tarball and `SHA256SUMS`.
-3. Check the draft and publish it.
-4. Download the published source tarball and run
-   `packaging/aur/render.sh <version> <tarball> <outdir>`. Copy the three
-   files into a clone of the AUR repository, build once with `makepkg`,
-   and push.
-
-Debian 13 and Ubuntu 24.04 packages contain PAPPL; release again when
-PAPPL fixes a security problem. Update the version and checksum in
-`packaging/build-pappl.sh` first.

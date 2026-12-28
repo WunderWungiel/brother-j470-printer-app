@@ -359,6 +359,27 @@ CASES["transfer471"] = {
     "j-matte": ("media=0x114 q=3 p181=01 p22c=03 p239=03 p80c=02", "except-4Y", ""),
     "j-trans": ("media=0x2 q=3 p181=01 p22c=03 p239=03 p80c=02", "except-4Y", ""),
 }
+# Speed transfer (JPEG): the header follows paper, quality and colour mode.
+CASES["transfer472"] = {
+    "j00": ("q=4 p181=00 p22c=00 p80c=02 mode=f11", "except-4Y", ""),
+    "j01": ("q=4 p181=00 p22c=03 p239=03 p80c=02 mode=f12", "except-4Y", ""),
+    "j02": ("q=4 p181=00 p22c=04 p239=04 p80c=02 mode=f13", "except-4Y", ""),
+    "j03": ("q=4 p181=00 p15e=01 p80c=02 mode=f14", "except-4Y", ""),
+    "j04": ("q=4 p181=00 p15e=01 p22c=00 p80c=02 mode=f15", "except-4Y", ""),
+    "j05": ("media=0x105 q=4 p181=01 p80c=02 mode=f16", "except-4Y", ""),
+    "j06": ("media=0x105 q=4 p181=01 p22c=00 p80c=02 mode=f17", "except-4Y", ""),
+    "j07": ("media=0x105 q=4 p181=01 p22c=03 p239=03 p15e=01 p80c=02 mode=f18", "unsupported",
+            "slow-drying is for plain paper only here; Windows sets its bit"),
+    "j08": ("media=0x107 q=3 p181=01 p80c=02 mode=f19", "except-4Y", ""),
+    "j09": ("media=0x107 q=3 p181=01 p22c=00 p80c=02 color=1 mode=f20", "except-4Y", ""),
+    "j10": ("media=0x107 q=2 p181=01 p22c=03 p239=03 paper=265 p80c=02 mode=f21", "except-4Y", ""),
+    "j11": ("media=0x10f q=2 p181=01 p22c=03 p239=03 paper=280 p80c=02 mode=f22", "except-4Y", ""),
+    "j12": ("media=0x10f q=2 p181=01 p22c=03 p239=03 paper=272 p80c=02 color=1 mode=f23", "except-4Y", ""),
+    "j13": ("media=0x107 q=3 p181=01 p22c=03 p239=03 paper=265 p80c=02 mode=f24", "except-4Y", ""),
+    "j14": ("media=0x107 q=2 p181=01 p22c=03 p239=03 paper=70 p80c=02 mode=f25", "except-4Y", ""),
+    "j15": ("media=0x114 q=2 p181=01 p80c=02 mode=f26", "except-4Y", ""),
+    "j16": ("q=4 p181=00 p15e=01 p80c=02 color=1 mode=f27", "except-4Y", ""),
+}
 # Custom paper: limits, turned, thickness, other qualities and papers.
 CASES["custom470"] = {
     "k-min": ("q=2 paper=256 w=889 l=1270", "except-4Y", ""),

@@ -264,8 +264,9 @@ static bool scan(jpeg_t *j, const brj_page_t *page, unsigned width, unsigned hei
 static void page_header(jpeg_t *j, const brj_hbp_settings_t *s) {
   uint8_t h[64] = {0x1B, 0x7C, 2, 0, 12};
   size_t n = 5;
-  const bool plain = s->type->paper == BRJ_PAPER_PLAIN;
-  h[n++] = 'R', h[n++] = 3, h[n++] = plain ? 3 : 4;
+  // As for dots, but for 03 06.
+  const bool six = s->R[0] == 3 && s->R[1] == 6;
+  h[n++] = 'R', h[n++] = s->R[0], h[n++] = six ? 4 : s->R[1];
   h[n++] = 'q', h[n++] = 2, h[n++] = 2;
   h[n++] = 'p';
   h[n++] = (uint8_t)s->src_width, h[n++] = (uint8_t)(s->src_width >> 8);
@@ -283,7 +284,12 @@ static void page_header(jpeg_t *j, const brj_hbp_settings_t *s) {
   h[n++] = 'S';
   for (int i = 0; i < 4; i++)
     h[n++] = (uint8_t)s->layout.S[i], h[n++] = (uint8_t)(s->layout.S[i] >> 8);
-  h[n++] = 'h', h[n++] = plain ? 2 : 0;
+  // The printer mixes the colours itself.
+  h[n++] = 'h';
+  h[n++] = (uint8_t)((s->colors == BRJ_COLORS_NONE    ? 4
+                      : s->colors == BRJ_COLORS_VIVID ? 2
+                                                      : 0) |
+                     (s->slow_drying ? 1 : 0));
   h[n++] = 'y', h[n++] = 0;
   h[n++] = 'Y', h[n++] = 0, h[n++] = 0;
   h[n++] = 'X', h[n++] = 0, h[n++] = 0;

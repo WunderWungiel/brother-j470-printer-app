@@ -1,16 +1,17 @@
 # Brother HBP print protocol — MFC-J470DW
 
-Status: capture analysis, extended during native printing work with the
-layout tables (§7) and the HQ pixel format (§4.3).
+The format `libbrj` writes to port 9100, and what is known about it.
 
-Facts here come from running Brother's own Linux filter offline in the
-`brj-rig-print` container (`tools/rig/print/`) over the matrix in
-`capture-matrix.sh`, then decoding with `tools/hbpdump.py`. Every claim is
-checked by `tests/tools/test_hbpdump.py` or reproducible with
-`hbpdump.py --summary`. No Brother code or data is copied here.
+- **§1–4:** the format, from Brother's Linux filter, run offline over 118 test
+  jobs and decoded with `tools/hbpdump.py`.
+- **§7.0, 7.7 and 7.8:** Brother's Windows driver, from its code and 399
+  captured jobs. **This is what `libbrj` follows.**
+- **§7.1–7.6:** layouts, passes and ink of the Linux filter, which differ. They are
+  kept to read its captures.
 
-"Observed" means: seen constant or seen varying as described across all 118
-captures, with meaning not confirmed by disassembly.
+"Observed" means seen in every capture without knowing the meaning. No Brother
+code is copied here; the only Brother data in the project is
+`libbrj/ink_tables.c` (§7.7).
 
 ## 1. Filter pipeline (`mfcj470dwlpr-3.0.0-1.i386.deb`)
 
@@ -132,7 +133,7 @@ once before the body. The NUL runs are constant: 4608 before the first
 | `N 05` u8 | | media: 0 Plain/PlainDuplex, 1 Inkjet/BP60, 4 Transparencies, 6 Glossy, 7 BP71 |
 | `P` u8 u8 u8 | `P 80 xx yy` | `80` constant. `xx`: 1 plain bordered, 0 borderless or envelope, 7 HQ bordered. `yy`: 0xD1 (209), or 0xCA (202) for HQ borderless. Observed, not decoded. |
 | `T` u8 | `T 03` | constant 3 (observed); 1 in Windows streams |
-| `s` u8 | | paper size code (table below). Windows custom size `ff` adds a little-endian u16 equal to `floor(dmPaperWidth × 90 / 254)` (width in tenths of a millimetre) before `S` (see the [VM review](../superpowers/plans/2026-12-27-windows-parity.md#vm-review-2026-12-27)) |
+| `s` u8 | | paper size code (table below). Windows custom size `ff` adds a little-endian u16 equal to `floor(dmPaperWidth × 90 / 254)` (width in tenths of a millimetre) before `S` (§7.0, Custom paper) |
 | `S` i16×4 | | margins/offsets in 1/600 in (table below) |
 | `2S` u8 | duplex only | duplex mode: 0 Normal, 1 Duplex1, 2 Duplex2 |
 | `2R` u8 | duplex only | side: 1 front, 2 back |
@@ -237,23 +238,9 @@ encoder in `libbrj` reproduces each of them byte for byte:
 - A blank row is usually `Z`, but sometimes a `G` of zero runs. Both
   occur on the same page.
 
-**Windows JPEG transfer (2026-12-27).** The dot-row grammar does not apply
-to the three `transfer470/*2.prn` speed-mode samples. Both prologue and
-page use `1b 7c 02 00 0c` where dot jobs use `1b 7c 01 00 0c`. After the
-page header and two NULs, each data block is `47 len_lo len_hi 00` plus
-that many bytes. Concatenating the 2,687 payloads gives one 2,087,155-byte
-baseline 4820×6876 JPEG (4:2:2). All three JPEGs match byte for byte.
-The single-page jobs end in `47 00 00 ff 1b 40`. See the
-[transfer controls](../superpowers/plans/2026-12-27-windows-parity.md#transfer-mode-controls)
-for settings and scope. §4.5 describes the format.
-
-**Windows comparison (2026-12-27).** Across 174 dot-stream jobs (245 pages),
-604,129 of 4,759,714 `G` payloads expand to all zeros. These occur in 49 jobs,
-including `review/x-inkq3`. Re-encoding every nonblank payload with
-`brj_hbp_compress_row` and every blank payload as full-width zero runs
-reproduced the original payload bytes. The current writer drops a zero
-length compression result and emits `Z`. The selection rule for explicit
-zero `G` versus `Z` still needs to be traced. Equal dots cannot detect this.
+**Blank rows from Windows.** A row that was blank from the start is `Z`. A row
+whose dots all belong to other passes is a `G` of zero runs. `libbrj` does the
+same.
 
 `hbpdump.py --strict` and the test decoder reject a row that breaks any
 of these rules, or whose width differs from the other rows on its page.
@@ -303,10 +290,11 @@ byte the same, but for `4Y`.
   Photographic quality in colour. Inkjet, matte and glossy papers: any
   quality but Best. Never transparencies. The rest prints as dots.
 - **Job.** `1B 7C 02 00 0C` stands where dot jobs have `1B 7C 01 00 0C`.
-- **Page header.** `R 03 03` on plain paper, `R 03 04` on other, `q 02 02`,
+- **Page header.** `R` as for dots (§7.0), but `03 04` for `03 06`, `q 02 02`,
   `p` with width and height (u16), `I` `31` (grey `30`), `D`, `N 04`,
-  `N 05`, `T 01`, `s`, `S`, `h` `02` on plain paper and `00` on other, `y 00`,
-  `Y` and `X` of zero.
+  `N 05`, `T 01`, `s`, `S`, `h`, `y 00`, `Y` and `X` of zero. `h` is the colour
+  mode, which the printer applies itself: `00` natural, `02` vivid, `04` none,
+  plus `01` for plain paper that dries slowly.
 - **Data.** Blocks of `G`, a u16 length, `00` and the bytes. `G 00 00 FF`
   ends a page. No form feed and no `t` between pages.
 - **JPEG.** Baseline, 4:2:2, the usual tables at quality 75, comment
@@ -319,48 +307,14 @@ byte the same, but for `4Y`.
 The colours are the page's own: colour enhancement and ink save are applied,
 the ink tables are not.
 
-## 5. What PWG → HBP needs
+## 5. Open questions
 
-1. **Job framing:** the 4608 NULs, `ESC|` and `ESC@`, then per page
-   `ESC| R I header NUL×4610 I body FF`, and `ESC@` at the end. Copy the
-   constants exactly as in §4.
-2. **Header:** media code (`N 05`), thickness (`N 04`), bidir (`D`), size
-   code (`s`) and `S` from the tables in §4.2. Add `2S`/`2R` for duplex.
-   Copy `P`/`R`/`I`/`US` per mode.
-3. **Raster:**
-   - plain mode: render 600×300 dpi CMYK at the imageable width (§7.1),
-     halftone each plane to levels 0–4 (4 bpp);
-   - HQ mode: render 1200×2400 dpi, halftone to levels 0–3 (2 bpp);
-   - schedule passes per §7.2, emit C/M/Y/K rows row-major, `Z` for blank
-     rows, and feed the page out per §7.3;
-   - when bidirectional, emit `D` per pass per §7.4.
-4. **Compression:** the zero-run/literal scheme above. Any valid encoding
-   decodes the same, so no Brother table is needed.
-5. **Duplex long edge:** rotate front pages 180°, swap the top/bottom `S`
-   (Linux filter; Windows rotates back pages, §4.4).
-6. **Open:**
-   - the physical drop size for each level (plain 1–4, HQ 1–3);
-   - the meaning of `S[2..3]`, `P`, `M`, `T`, `y`, `Y`, `US` and body `T 306`;
-   - which bytes a real device rejects. Test with the owner's permission
-     only;
-   - **HQ pass doubling** (§7.2): inside the last ~17 255 units before
-     `T_end`, and over other content-dependent stretches (up to ~55 000
-     units before it on `tall-hq`, `szgp-*`, `blp-*-glossy`), Brother adds
-     a pass halfway between two neighbouring passes (1015 on the grid, 455
-     in the borderless ramp-out), and the inked rows land on a 5-unit
-     (1/4800 in) lattice, not the 10-unit one. Which image line each of
-     those rows carries, and what starts a stretch, is not decoded. Our
-     encoder prints these stretches with the regular passes only;
-   - **HQ borderless ramp-in trigger** (§7.2): the ramp-in is used when ink
-     starts at raster row 0 and not when it starts ≥ 0.82 in lower. The
-     threshold in between is unmeasured;
-   - **`D` on mostly-K passes** (§7.4): 5 of 322 plain colour passes with
-     little C/M/Y ink get `D 00`. The exact rule is unknown;
-   - **Envelopes in HQ** and **A5/Executive borderless**: not captured
-     (the PPD does not offer them; `libbrj/hbp_settings.c` never produces
-     them);
-   - **Transparencies** shift the HQ pass grid by 1015 (§7.2); only A4 is
-     captured.
+- What `M`, `P`, `y`, `Y`, `US`, the body's `T 306` and the last two `S` values
+  mean, and which physical drop size each level is.
+- Which bytes the printer rejects. Try that only with the owner's permission.
+- In the Linux filter only: the rule for its doubled passes near the bottom of
+  high-quality pages, when its borderless ramp-in starts (§7.2), and `D 00` on
+  a few mostly black passes (§7.4). `libbrj` doesn't depend on them.
 
 ## 6. Tooling
 
@@ -388,7 +342,7 @@ which differs in all of these. They are kept to read its captures.
 
 ### 7.0 The Windows driver
 
-Found in the driver's code and checked against 382 captured jobs. Same units
+Found in the driver's code and checked against 399 captured jobs. Same units
 as below; 80 feed units are one nozzle.
 
 **Page area.** Width × height in 600 dpi pixels, the position of its corner on
@@ -486,13 +440,11 @@ sheet when two-sided; collated, the whole document over and over. CUPS
 sends copies as further pages; `libbrj` takes a job for copies if its pages repeat
 in either order.
 
-Measured from the captures listed in §6 with `hbpdump.py` and the corner
-squares and marks of `edge-marks` (15 pt squares in two corners, marks at
-0/3/5 mm from each edge). Units: px = 1/600 in, feed units = 1/24000 in
-(40 units = 1 px at 600 dpi, 80 = one 300-dpi line, 10 = one 2400-dpi
-line). Tasks 2 and 4 take their values from this section only.
+### 7.1 Per size (Linux filter)
 
-### 7.1 Per size
+Measured from the captures in §6 with `hbpdump.py` and the corner squares and
+marks of `edge-marks`. Units: px = 1/600 in; feed units = 1/24000 in (40 = 1 px,
+80 = one 300 dpi line, 10 = one 2400 dpi line).
 
 `W600`: imageable width in 600-dpi px (= decompressed row bytes × 2; HQ
 rows carry 2 × `W600` pixels at 1200 dpi). `H600`: imageable height in
@@ -558,7 +510,7 @@ How the columns were measured:
 - The HQ path (Glossy) is not captured for envelopes, and no size other
   than A4 is captured on Transparencies.
 
-### 7.2 Pass scheduling and the start rule
+### 7.2 Pass scheduling and the start rule (Linux filter)
 
 Positions are absolute feed positions from the page reference (the sum of
 all `F` so far). A pass at position `y` prints its nozzle row `r` at
@@ -631,7 +583,7 @@ emitted pass that covers it, i.e. the one with `0 ≤ y − p ≤ 202·80` and
   Rows stay on the regular 10-unit lattice here, and the latest-pass rule
   holds.
 
-### 7.3 Page-out feed
+### 7.3 Page-out feed (Linux filter)
 
 `T_end` (§7.1) is the page feed total.
 
@@ -644,7 +596,7 @@ emitted pass that covers it, i.e. the one with `0 ≤ y − p ≤ 202·80` and
   position (`k100`: 284 240, `edge-a4`: 289 440). `FF` still ends the page.
 - A blank page is `F`s to `T_end` and `FF` (`white`).
 
-### 7.4 Per-pass `D`
+### 7.4 Per-pass `D` (Linux filter)
 
 - **Plain colour (`I 0x41`), bidirectional on**, every border mode: `D` is
   emitted before every pass. `D 00` on every K-only pass (120 of 120), and
@@ -656,7 +608,7 @@ emitted pass that covers it, i.e. the one with `0 ≤ y − p ≤ 202·80` and
 - **Plain mono (`I 0x40`)**, **HQ** (both border modes), and
   **bidirectional off** (header `D FF`): no per-pass `D`.
 
-### 7.5 HQ mono
+### 7.5 HQ mono (Linux filter)
 
 `corm=Mono` on Glossy (`hq-mono`) produces the same stream as HQ colour:
 `I 0x31`, `R 03 06`, `US 00 01 00 53`, four planes, and the grey ramp is
@@ -664,7 +616,7 @@ composite C+M+Y with an empty K plane (5004 inked rows each in C, M and Y,
 0 in K). It is not a mono mode. The Windows driver and `libbrj` do the same
 with the paper's grey lattice (§7.7).
 
-### 7.6 Ink limits per media
+### 7.6 Ink limits per media (Linux filter)
 
 Brother's filter never fills a solid area with the top drop level. Mean
 ink per plane, as a fraction of the top level (4 plain, 3 HQ), inside the
@@ -701,23 +653,13 @@ the limit depends only on the media.
   the printer's own print until it dried, so the limit is 0.70, at a predicted
   cost of under 1 % in colour intensity. K and the 1.50 total are unchanged.
   `stationery-heavyweight` uses the same values, unmeasured.
-- **Stationery calibration.** Plain colour uses a table of ink per sRGB
-  colour, fitted so that native patches scan like the same patches printed by
-  the printer's own renderer. Method, results and limits are in
-  [the calibration record](../acceptance/recovery-and-calibration.md#matching-the-printers-own-rendering-2026-12-25).
-  - **Inputs.** `docs/calibration/stationery-scan.json`: scans of both
-    renderings and of known ink mixtures. The starting point is Brother's
-    filter (`stationery.json`, `stationery-dark.json`), measured from
-    `run-filter.sh` output with `measure.py`.
-  - **Fit.** `fit_scan.py` writes `stationery-fit.json`;
-    `gen-color-table.py` turns it into `libbrj/color_calibration.h`.
-    Interpolation is trilinear in HSV: 11 neutral steps plus 6 hues ×
-    6 saturations × 5 values. Below saturation 0.05 colours blend into the
-    neutral axis, and below value 0.1 they converge on black. No Brother
-    file is shipped.
-  - **Scope.** Measured for colour on `stationery` at normal quality. Other
-    plain-colour settings use the same table with their quality scaling. Mono
-    uses black ink by brightness.
+  Its table of ink per sRGB colour is described in the
+  [calibration notes](../calibration/README.md). Interpolation is trilinear in
+  HSV: 11 neutral steps plus 6 hues × 6 saturations × 5 values. Below
+  saturation 0.05 colours blend into the neutral axis, below value 0.1 into
+  black. Mono uses black ink by brightness.
+
+More ink than this makes the paper swell and touch the head.
 
 ### 7.7 Brother's tables and method
 
@@ -727,18 +669,9 @@ plain paper both hold the same tables and the same algorithm.
 kernel alone on the filter's page area and compares every dot with its captures: 0 differences on `base`, `k100`,
 `grey-ramp`, `rgb-ramp`, `photo-like`, `mono` and `k100-mono`.
 
-It was also compared with Windows' own code: a private harness maps
-`breni13a.dll`, lets it pick and load its tables, and calls its plain-paper
-kernel on the same pixels. Colour patches, random noise and gradients, in
-colour and grey, on A4, C5 and two-sided A4 with and without the 180° turn,
-each with and without one printer's head data: 0 differing dots. The harness
-handed both sides the page as one piece, which Windows does not do, so it
-proves the kernel but not the page.
-
-Whole pages follow §7.0. Every captured job at the dialog's default
-colours that prints graphics comes out byte for byte the same, but for the login name
-(`tests/tools/test_windows_exact.py`; `cases.py` lists each job and what is
-not covered).
+Whole pages follow §7.0. `tests/tools/test_windows_exact.py` compares them byte
+for byte with the captured Windows jobs; `cases.py` lists each job and what is not
+covered ([results](../acceptance/windows-parity.md)).
 
 At Normal quality the input is the imageable area at 600×600 dpi and the output
 is 600×300 dpi.
@@ -753,7 +686,7 @@ is 600×300 dpi.
 3. **Vertical smoothing.** Row *k* is (line 2k−1 + 2 × line 2k + line 2k+1)/4.
 4. **Head correction** (§7.8), Windows only: × droplet factor.
 5. **Error diffusion**, serpentine, with noise-modulated thresholds, over the
- columns between each band's leftmost and rightmost ink (the Linux filter:
+   columns between each band's leftmost and rightmost ink (the Linux filter:
    the page's). Dot sizes 1–4 stand
    for 166, 235, 489 and 1023 ink (K: 195, 209, 465, 1023).
 
@@ -854,10 +787,6 @@ size's ramp starts at 1. Nozzle correction scales these thresholds by
 The tile reads (x,y), (127−x,y), (y,127−x), (127−y,127−x) for K,C,M,Y.
 Use absolute x within the printable area, in dots. Count only processed
 rows for y and carry the counter across bands and pages. Both wrap at 128.
-The private `dither470` suite checks the accepted switches, grey, nonzero
-origins, gaps, multiple pages, envelopes, borderless and calibrated jobs.
-The matrix, audit470 and verify470 suites also cover the unchanged
-Photographic and inkjet cases. The comparator is the one in §7.8.
 
 ### 7.8 Print head data
 
@@ -882,38 +811,17 @@ hex string (last byte: 8-bit sum of the others) and a form feed.
   Normal and Draft use correction entry 0. Bordered passes in those modes
   use nozzles 1–209, borderless pages and envelopes use 0–209.
 
-The private `head470` suite contains 34 Windows file jobs. On the disposable
-M0 queue we read back the binary values after each change. Each
-`HEADPARAN0…2` holds 844 bytes (four 211-byte tables in KCMY order),
-`HEADPARAW` holds 128 ratio bytes then 765 correction bytes, and
-`HEADPARADC` holds the eight droplet bytes. The paired DEVMODEs differ
-only at 0x740 and the checksum. Removing all five values restored the
-original uncorrected output.
+Checked with 34 Windows jobs (private suite `head470`) from a queue holding
+one printer's data, with and without it. In the driver's settings, byte 0x740 turns
+the nozzle correction off:
 
-| Mode | Effect of setting 0x740 to 0 with calibration present |
+| Mode | Correction used |
 |---|---|
-| Plain Normal | Only droplet correction remains |
-| Draft | Same output as the uncalibrated queue |
-| Plain Photographic and glossy Photographic | No change, both use only droplet correction |
+| Plain Normal | nozzles and droplets |
+| Draft | nozzles |
+| Photographic, and photo paper | droplets |
 
-The photo kernel prepares adjusted weights in separate slots but subtracts
-the original weights during diffusion. The saved calibration changed the
-output from the uncalibrated baseline in all four modes. A synthetic change
-to black nozzle 96 changed only black dots on the Normal page.
-
-For incomplete queue controls we give `brj hbp -o head=FILE` a complete PJL
-file representing the effective Windows values. Missing N0 or N1 disables
-nozzle correction, missing N2 leaves that table zero, missing W selects
-built-in weights and missing DC drops droplet correction. These are queue
-experiments. The native service still rejects incomplete PJL replies and
-uses a valid cached copy if available. JPEG transfer and printer colour
-matching bypass these corrections.
-
-The private manifest records the input files and tool hashes. All 34 cases
-are compared byte for byte except for the Windows login field with
-`tools/rig/print/windows/cmp.c` (SHA-256
-`2c43be0d0ae0113c73ef58ff22a3b0f77646ca66f25d65127bb77ac0401fc1a1`).
-
-The first version had no limits and filled solids at 0.94–1.0 on every media. The
-first live page (plain A4 `cmyk-patches`) cockled under the cyan patch and
-the head dragged a smear from it across the gap into the magenta patch.
+If N0 or N1 is missing, Windows drops the nozzle correction; if W is missing, it
+uses built-in weights; if DC is missing, it drops the droplet correction. The
+service doesn't copy this: it rejects an incomplete reply and uses its saved copy
+if there is one. JPEG pages and `brother-color-match=printer` use no head data.

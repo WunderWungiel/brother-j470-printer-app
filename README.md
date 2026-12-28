@@ -6,13 +6,10 @@ Linux, without Brother's drivers.
 `brother-j470` is a small service that runs as your user and gives you:
 
 - **A print queue.** CUPS sees an IPP Everywhere printer at
-  `localhost:8631`. Jobs go to the printer's own renderer by default, or
-  through Brother's native raster format, which adds 600 dpi, draft and
-  high quality, all seven Brother media types, borderless, duplex and
-  ink-save. It can also
-  [pick the way for each job](docs/usage.md#let-the-driver-choose).
-  Print dialogs show the standard options; the
-  [user guide](docs/usage.md#what-print-dialogs-show) explains the rest.
+  `localhost:8631`. The printer renders the pages itself by default. In
+  [native mode](docs/usage.md#two-ways-to-print), `brother-j470` does it the way
+  Brother's Windows driver does, with 600 dpi text, draft quality, more media
+  types and ink-save.
 - **A scanner** for Simple Scan and other SANE apps, through sane-airscan,
   plus `brj scan` on the command line. Both the glass and the document
   feeder work.
@@ -37,7 +34,7 @@ one for your distribution from the
 | Debian 13, Ubuntu 24.04, Ubuntu 26.04 | `sudo apt install ./<file>.deb` |
 | Fedora 43, Fedora 44 | `sudo dnf install ./<file>.rpm` |
 | openSUSE Tumbleweed, Leap 16 | `sudo zypper install --allow-unsigned-rpm ./<file>.rpm` |
-| Others | [build from source](docs/usage.md#build-and-install) |
+| Others | [build from source](docs/usage.md#build-from-source) |
 
 Outside Arch, updates are manual: download and install the new file.
 
@@ -78,18 +75,16 @@ that needs WSD or the `escl` backend.
 
 ## Documentation
 
-- **[User guide](docs/usage.md):** installing, printing, scanning, the
-  scan buttons, troubleshooting and known limitations. It is also
-  installed as `/usr/share/doc/brother-j470/usage.md`.
+- **[User guide](docs/usage.md):** installing, printing, scanning, the scan
+  buttons, troubleshooting and known limitations. Packages install it as
+  `/usr/share/doc/brother-j470/usage.md`.
+- **[Compatibility](docs/compatibility.md):** what it covers of Brother's Windows
+  software.
 - **For developers:** [architecture](docs/architecture.md),
-  [compatibility with Brother's drivers](docs/compatibility.md), protocol
-  notes for [printing](docs/protocol/hbp.md), [scanning](docs/protocol/scan.md)
-  and [scan buttons](docs/protocol/buttons.md), and the
-  [tests on the real printer](docs/acceptance/README.md).
-
-`meson test -C build` runs the test suite. Tests that need optional tools
-or private captures are skipped, and the reason is recorded in
-`build/meson-logs/testlog.txt`.
+  [development](docs/development.md) (tests, releases), protocol notes for
+  [printing](docs/protocol/hbp.md), [scanning](docs/protocol/scan.md) and the
+  [scan buttons](docs/protocol/buttons.md), and the
+  [checks on the real printer](docs/acceptance/README.md).
 
 ## License
 

@@ -104,6 +104,58 @@ TEST(page_header) {
   free(m.d);
 }
 
+// R is that of dot pages, but for 03 06; h tells the printer how to mix the colours.
+TEST(header_follows_paper_and_colours) {
+  static const struct {
+    const char *media, *type;
+    brj_colors_t colors;
+    bool fast, slow_drying;
+    uint8_t R[2], h;
+  } cases[] = {
+      {"iso_a6_105x148mm", "stationery", BRJ_COLORS_AUTO, false, false, {3, 3}, 2},
+      {"iso_a6_105x148mm", "stationery", BRJ_COLORS_NATURAL, false, false, {3, 3}, 0},
+      {"iso_a6_105x148mm", "stationery", BRJ_COLORS_NONE, false, false, {3, 3}, 4},
+      {"iso_a6_105x148mm", "stationery", BRJ_COLORS_AUTO, false, true, {3, 3}, 3},
+      {"iso_a6_105x148mm", "stationery-inkjet", BRJ_COLORS_AUTO, false, false, {3, 4}, 0},
+      {"iso_a6_105x148mm", "stationery-inkjet", BRJ_COLORS_VIVID, false, false, {3, 4}, 2},
+      {"iso_a6_105x148mm", "photographic-glossy", BRJ_COLORS_NONE, false, false, {3, 4}, 4},
+      {"iso_a6_105x148mm", "photographic-glossy", BRJ_COLORS_AUTO, true, false, {3, 4}, 0},
+      {"na_index-4x6_4x6in", "photographic-glossy", BRJ_COLORS_AUTO, true, false, {2, 3}, 0},
+      {"na_index-4x6_4x6in", "photographic-glossy", BRJ_COLORS_AUTO, false, false, {3, 4}, 0},
+  };
+  for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+    brj_hbp_request_t rq = {.media = cases[i].media, .media_type = cases[i].type,
+                            .color = true, .color_mode = cases[i].colors,
+                            .quality = cases[i].fast ? IPP_QUALITY_DRAFT : IPP_QUALITY_NORMAL,
+                            .photographic = !cases[i].fast,
+                            .slow_drying = cases[i].slow_drying, .speed_transfer = true};
+    brj_hbp_settings_t s;
+    char err[128];
+    ASSERT_TRUE(brj_hbp_resolve(brj_model_j470dw(), &rq, &s, err, sizeof err));
+    ASSERT_TRUE(s.jpeg);
+    mem_t m = print(&s);
+    ASSERT_EQ_INT(m.d[6], cases[i].R[0]);
+    ASSERT_EQ_INT(m.d[7], cases[i].R[1]);
+    size_t at = 16;
+    while (memcmp(m.d + at, "y\0Y\0\0X", 6) != 0)
+      at++;
+    ASSERT_EQ_INT(m.d[at - 2], 'h');
+    ASSERT_EQ_INT(m.d[at - 1], cases[i].h);
+    free(m.d);
+  }
+}
+
+// Mixed from all four inks on paper that dries slowly, but still not colour.
+TEST(plain_greyscale_is_never_jpeg) {
+  brj_hbp_request_t rq = {.media = "iso_a6_105x148mm", .media_type = "stationery",
+                          .quality = IPP_QUALITY_NORMAL, .photographic = true,
+                          .slow_drying = true, .speed_transfer = true};
+  brj_hbp_settings_t s;
+  char err[128];
+  ASSERT_TRUE(brj_hbp_resolve(brj_model_j470dw(), &rq, &s, err, sizeof err));
+  ASSERT_TRUE(!s.jpeg);
+}
+
 TEST(page_is_a_jpeg_in_blocks) {
   brj_hbp_settings_t s = resolve("photographic-glossy", true);
   ASSERT_TRUE(s.jpeg);

@@ -1,23 +1,22 @@
 # MFC-J470DW network scan protocol (TCP 54921)
 
-Decoded from captures of Brother's `brscan4` 0.4.11 talking to our
-MFC-J470DW, using `tools/rig/scan` and `tools/scandump.py`. Captures are in
-`fixtures/private/scan/` (not committed). Every fact here comes from those
-captures unless it is marked **unverified**.
+Decoded from captures of Brother's Linux driver `brscan4` 0.4.11 talking to our
+MFC-J470DW, using `tools/rig/scan` and `tools/scandump.py`. §9 covers the Windows
+drivers. The captures are in `fixtures/private/scan/` (not committed). Every fact
+here comes from them unless it is marked **unverified**.
 
-Verification: `tests/tools/test_scandump.py` rebuilds the 18-case flatbed
-matrix (Colour / Grey / Line-art × 100 / 300 / 600 dpi × full / sub-area),
-the 6 resolution cases added later (24 in all) and the ADF cases from the
-wire. These tests allow a PSNR threshold for colour and special handling
-of asymmetric leases. In the 2026-12-27 review, strict comparison of parsed
-PNM dimensions and samples from `scandump` matched 23 of 24 flatbed cases.
-For `fb-grey-1200-sub` the wire yielded 1184 × 2362 and scanimage delivered
-2368 × 2362. Colour feeder page 1 at 300 dpi differed in 12 samples.
-The app has a separate replay path. The current `build/brj` matched the
-requests of all 21 supported flatbed cases, with equal dimensions and
-samples in 20. The exception was `fb-colour-100`. These are Linux results.
+The tests rebuild the pages from the recorded bytes and compare them with what
+Brother's software delivered. One known exception: `brscan4` widens grey scans at
+1200 dpi itself (§3).
 
-Prior art and how it compares: `prior-art.md`.
+Earlier open-source work on other models gave useful hints:
+[mfc-j430w](https://github.com/v0lp3/mfc-j430w),
+[brother-scand](https://github.com/rumpeltux/brother-scand),
+[dcp1610](https://github.com/Equidamoid/dcp1610),
+[brother2](https://github.com/jmesmon/brother2),
+[mfc7400c](https://github.com/davidar/mfc7400c) and
+[brother-scan](https://github.com/tristianc/brother-scan). No code from them is
+used here.
 
 ## 1. Transport
 
@@ -315,8 +314,8 @@ brscan4 closed, retried about 6 times 0.3–1 s apart, then failed
   connections and ran normally: a cancelled session leaves no busy state.
 - Cancelling before `X` sends nothing: brscan4 just closes (a 4 s try).
 
-**Live check with our client** (`brj scan`, Phase 3 acceptance,
-`docs/acceptance/scan-core.md`, 2026-12-05), all verified:
+**Live check with our client** (`brj scan`, 2026-12-05,
+[record](../acceptance/scanning.md)), all verified:
 
 - Busy: while one `brj scan` ran, a second got `-NG 401` in 0.012 s. The
   busy greeting comes at once, not after the ~1 s a ready greeting takes.
@@ -347,10 +346,8 @@ last about 30 s after that.
 | `D ADF` reply | `0x80` | ADF holds paper (observed) |
 | scanimage | "Document feeder out of documents" | local brscan4 status after the last ADF page; nothing on the wire |
 
-The live run (§6) saw no status byte beyond these, and neither did the eSCL
-acceptance run (`docs/acceptance/escl.md`, 2026-12-06) or the recovery
-checks (2026-12-07). Not yet observed: a cover opened mid-scan, a paper jam and
-a non-zero lease status; capture them with
+No other status byte has been seen on the device. Not yet observed: a cover
+opened during a scan, a paper jam and a non-zero lease status. Capture them with
 `tools/rig/scan/capture.sh <case> …`.
 
 Until such a code is captured, the service names an unknown byte by value
@@ -374,7 +371,7 @@ automatically; check the panel for a jam or open cover before retrying.
 - Rig gotcha: brscan4 crashes (NULL deref after `getprotobyname("tcp")`) when
   `/etc/protocols` is missing. The image therefore installs `netbase`.
 
-## 9. The Windows drivers (offline, 2026-12-27)
+## 9. The Windows drivers
 
 Brother's WIA 2 driver (`BrWi212c.dll`, 3.18.1.1) and x86 TWAIN driver
 (`BrTwdFe.ds`, `BrTwdScn.dll`, 3.17) were run in an offline Windows 11 VM

@@ -2,8 +2,8 @@
 """Generate libbrj/color_calibration.h from the fitted stationery table.
 
 The input is docs/calibration/stationery-fit.json, written by fit_scan.py from
-prints measured on the printer's own scanner (docs/acceptance/
-recovery-and-calibration.md). Its ink fractions are normalised here by the
+prints measured on the printer's own scanner (docs/calibration/
+README.md). Its ink fractions are normalised here by the
 plain-media ink limits in libbrj/color.c, so libbrj can apply the same limits
 after conversion. Only numbers measured by us are stored here.
 """
