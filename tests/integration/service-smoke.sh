@@ -460,7 +460,8 @@ set_rendering printer
 "$MKPWG" "$TMP/page600.pwg" 1 600
 submit "$TMP/page600.pwg" "$PRINT_TEST"
 job_status "$JOB_ID"
-[[ $MESSAGE == 'Sent to the printer. Changes: Reduced 600 dpi to 300 dpi for the printer'"'"'s own rendering.' ]] ||
+# Every job from CUPS is 600 dpi, so only the log says so.
+[[ $MESSAGE != *'600 dpi'* ]] && grep -q 'Reducing 600 dpi to 300 dpi' "$TMP/service.log" ||
   fail "600 dpi pass-through job message is '$MESSAGE'"
 wait_for 20 has_outputs 3 || fail "600 dpi pass-through job did not reach the IPP fake within 20 s"
 newest=$(ls -t "$TMP"/fake-out/* | head -n 1)
@@ -658,6 +659,66 @@ picture_job one-sided 3 3
 picture_job two-sided-long-edge 2 4
 picture_job two-sided-long-edge 3 6
 
+# The printer's own rendering gets the picture once and makes the copies, or
+# two-sided ones would share a sheet.
+OUTPUTS=$(num_output)
+job_test "$TMP/picture.test" 'ATTR keyword brother-rendering printer' \
+  'ATTR keyword sides two-sided-long-edge'
+sed -i 's/ATTR integer copies 1/ATTR integer copies 7/' "$TMP/picture.test"
+ipptool -q -T 60 -f "$TMP/dot.png" -d filetype=image/png "$URI" "$TMP/picture.test" ||
+  fail "passing through a picture failed"
+wait_for 30 has_outputs $((OUTPUTS + 1)) || fail "the picture did not reach the IPP fake"
+wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the passed-through picture"
+newest=$(ls -t "$TMP"/fake-out/* | head -n 1)
+PAGES=$(LC_ALL=C grep -ao 'PwgRaster' "$newest" | wc -l)
+((PAGES == 1)) || fail "the device got $PAGES pages of a picture, not 1"
+grep -q '^ *copies (integer) 7$' "$TMP/fake.log" || fail "the picture's copies were not passed on"
+rm "$newest"
+
+# PAPPL turns a landscape picture before the driver sees the job. Colour
+# enhancement must know: Windows measures other pixels of a turned page.
+python3 -I - "$TMP/land.png" "$TMP/turned.pwg" <<'PY'
+import struct, sys, zlib
+W, H = 3496, 2480  # A6 at 600 dpi, so that nothing is scaled
+def chunk(t, d):
+    return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+cols = [bytes([40 + x * 190 // W, 230 - x * 150 // W, 60 + x % 160]) for x in range(W)]
+rows = (b"\0" + b"".join(cols)) * H
+open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(
+    ">IIBBBBB", W, H, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b""))
+head = bytearray(1796)
+head[:9] = b"PwgRaster"
+for at, values in ((276, (600, 600)), (340, (1,)), (352, (298, 420)), (372, (H, W)),
+                   (384, (8, 24, 3 * H, 0, 19)), (420, (3,))):
+    struct.pack_into(f">{len(values)}I", head, at, *values)
+with open(sys.argv[2], "wb") as f:
+    f.write(b"RaS2" + head)
+    for c in reversed(cols):
+        f.write(b"\0" + (b"\x7f" + c) * (H // 128) + bytes([H % 128 - 1]) + c)
+PY
+# landscape_job ORIENTATION: '' leaves the turn to PAPPL.
+landscape_job() {
+  job_test "$TMP/land.test" 'ATTR keyword brother-rendering native' \
+    'ATTR keyword media iso_a6_105x148mm' 'ATTR keyword print-scaling fill' \
+    'ATTR keyword brother-color-enhancement on' ${1:+"ATTR enum orientation-requested $1"}
+  ipptool -q -T 60 -f "$TMP/land.png" -d filetype=image/png "$URI" "$TMP/land.test" ||
+    fail "printing a landscape picture failed"
+  wait_for 30 has_raw $((RAWS + 1)) || fail "the landscape picture did not reach the fake 9100"
+  newest=$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)
+  "$BRJ" hbp "$TMP/turned.pwg" "$TMP/turned.hbp" -o "head=$HEAD_FILE" \
+    -o media=iso_a6_105x148mm -o brother-color-enhancement=on -o landscape=true >/dev/null ||
+    fail "brj hbp failed on the turned page"
+  cmp "$TMP/turned.hbp" "$newest" || fail "landscape picture (orientation '$1') differs from brj hbp"
+  rm "$newest"
+  wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the landscape picture"
+}
+landscape_job ''
+cp "$TMP/turned.hbp" "$TMP/landscape.hbp"
+landscape_job 4
+"$BRJ" hbp "$TMP/turned.pwg" "$TMP/turned.hbp" -o "head=$HEAD_FILE" \
+  -o media=iso_a6_105x148mm -o brother-color-enhancement=on >/dev/null || fail "brj hbp failed"
+! cmp -s "$TMP/turned.hbp" "$TMP/landscape.hbp" || fail "the landscape test page proves nothing"
+
 # Phones send URF once and ask for the copies.
 "$MKPWG" "$TMP/two.urf" 2
 job_test "$TMP/urf.test" 'ATTR keyword brother-rendering native'
@@ -699,7 +760,23 @@ stop_service
 mkdir -p "$TMP/state1" "$TMP/spool1"
 sed -e "s/@HOST@/127.0.0.1/" -e "s/@PORT@/$FAKE_PORT/" \
   "$ROOT/tests/data/passthru-only-state.conf" >"$TMP/state1/state.conf"
+grep -qi '^printer-resolution-default 300x300dpi$' "$TMP/state1/state.conf" ||
+  fail "the old state.conf no longer has a 300 dpi default"
 start_service "$TMP/state1" "$TMP/spool1"
+# The default of old versions is no longer offered.
+cat >"$TMP/resolution.test" <<'TEST'
+{
+  OPERATION Get-Printer-Attributes
+  GROUP operation-attributes-tag
+  ATTR charset attributes-charset utf-8
+  ATTR language attributes-natural-language en
+  ATTR uri printer-uri $uri
+  ATTR keyword requested-attributes printer-resolution-default
+  STATUS successful-ok
+  EXPECT printer-resolution-default OF-TYPE resolution WITH-VALUE 600dpi
+}
+TEST
+ipptool -q "$URI" "$TMP/resolution.test" || fail "the saved 300 dpi default was not moved to 600 dpi"
 not_announced "$URI"
 ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
   fail "Print-Job to the upgraded service failed"

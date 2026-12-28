@@ -24,4 +24,8 @@ void brj_halve_line(const unsigned char *a, const unsigned char *b,
                     unsigned width, unsigned bytes_per_pixel,
                     unsigned char *out);
 
+// Width and height from the start of a PNG or JPEG file. false: neither, or
+// damaged.
+bool brj_picture_size(const char *path, unsigned *width, unsigned *height);
+
 #endif

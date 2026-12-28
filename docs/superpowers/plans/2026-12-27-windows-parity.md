@@ -2,6 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Status, 2026-12-28:** Tasks 1–10 and 12 are coded. Task 11, the paper check, is open, and with it the
+choice of `brother-rendering` default. The step boxes were not kept; they and "Where we are" show the state
+before the work. Results and limits are in [windows-parity.md](../../acceptance/windows-parity.md), and
+[hbp.md](../../protocol/hbp.md) §7.0 has the corrected rules.
+
 **Goal:** For every setting in Brother's Windows print dialog, send the printer the same page Brother's Windows driver sends for the same pixels.
 
 **Architecture:** The reference is the real driver, running in a Windows 11 VM and printing to a file. 108 original jobs, 37 review jobs and 32 follow-up jobs are stored privately. Task 1 will compare native output against them. Work goes: page geometry, bands and halftone state, stream, then two new kernels (one for Draft, one for Photographic and all photo papers), then options, then dither, which is an engine of its own.

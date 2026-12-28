@@ -388,7 +388,7 @@ which differs in all of these. They are kept to read its captures.
 
 ### 7.0 The Windows driver
 
-Found in the driver's code and checked against 108 captured jobs. Same units
+Found in the driver's code and checked against 382 captured jobs. Same units
 as below; 80 feed units are one nozzle.
 
 **Page area.** Width × height in 600 dpi pixels, the position of its corner on
@@ -482,7 +482,9 @@ feed, except the last page of a job with several copies when it could carry a
 `t` and that place is its very end, after the last feed. A two-sided job with an odd number of pages gets a blank back.
 
 **Copies.** The driver repeats whole pages in the stream: 1 1 2 2, or sheet by
-sheet when two-sided; collated, the whole document over and over.
+sheet when two-sided; collated, the whole document over and over. CUPS
+sends copies as further pages; `libbrj` takes a job for copies if its pages repeat
+in either order.
 
 Measured from the captures listed in §6 with `hbpdump.py` and the corner
 squares and marks of `edge-marks` (15 pt squares in two corners, marks at

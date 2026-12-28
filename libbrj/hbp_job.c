@@ -29,8 +29,8 @@
 typedef struct {
   brj_hbp_page_info_t part;
   off_t off;
-  uint64_t hash; // of its raster; 0: not to be reused
-  bool copy;     // repeats an earlier page
+  uint64_t hash; // of its raster, with cfg.reuse_pages only
+  bool inked;
 } job_page_t;
 
 struct brj_hbp_job_s {
@@ -386,12 +386,11 @@ static bool reuse_page(brj_hbp_job_t *j) {
   if (!j->reuse_pages || !j->inked || !j->page)
     return false;
   for (unsigned i = 0; i < j->pages; i++)
-    if (j->page_list[i].hash == j->hash) {
+    if (j->page_list[i].inked && j->page_list[i].hash == j->hash) {
       job_page_t *pg = new_page(j);
       if (!pg)
         return false;
       *pg = j->page_list[i];
-      pg->copy = true;
       j->pages++;
       return true;
     }
@@ -404,8 +403,8 @@ static bool finish_page(brj_hbp_job_t *j, off_t off) {
   if (!pg)
     return false;
   pg->off = off;
-  if (j->reuse_pages && j->inked && j->page)
-    pg->hash = j->hash;
+  pg->hash = j->hash;
+  pg->inked = j->inked;
   if (j->s.jpeg ? !brj_hbp_jpeg_page(&j->s, j->page, spool_write, j, &pg->part.len)
                 : !brj_hbp_writer_page_end(j->w, &pg->part))
     return false;
@@ -569,10 +568,34 @@ static bool has_release(const brj_hbp_settings_t *s) {
          (s->layout.size_code == A4 || s->layout.size_code == LETTER);
 }
 
-// How pages end depends on what follows them (hbp.md §4.3).
+// Whether the pages are `n` copies of a document, 1 2 1 2 or 1 1 2 2.
+static bool is_copies(const brj_hbp_job_t *j, unsigned n) {
+  const job_page_t *p = j->page_list;
+  const unsigned doc = j->pages / n;
+  bool whole = true, each = true, inked = false;
+  for (unsigned i = 0; i < j->pages; i++) {
+    whole = whole && p[i].hash == p[i % doc].hash;
+    each = each && p[i].hash == p[i / n * n].hash;
+    inked = inked || p[i].inked;
+  }
+  return inked && (whole || each);
+}
+
+// Whether the job prints copies, made here or sent as further pages.
+static bool has_copies(const brj_hbp_job_t *j) {
+  if (j->copies > 1)
+    return true;
+  for (unsigned n = 2; j->reuse_pages && j->s.exact && n <= j->pages; n++)
+    if (j->pages % n == 0 && is_copies(j, n))
+      return true;
+  return false;
+}
+
+// How pages end depends on what follows them (hbp.md §7.0).
 static send_result_t send_pages(brj_hbp_job_t *j, sink_t *k, uint8_t *chunk) {
   // JPEG pages carry their own end; they are never two-sided.
   const bool jpeg = j->s.jpeg, release = !jpeg && has_release(&j->s);
+  const bool copies = release && has_copies(j);
   const unsigned total = j->pages * (unsigned)j->copies;
   for (unsigned i = 0; i < total; i++) {
     unsigned page = page_at(j, i);
@@ -589,8 +612,7 @@ static send_result_t send_pages(brj_hbp_job_t *j, sink_t *k, uint8_t *chunk) {
     if (r != SEND_OK)
       return r;
     // Windows loses the last copy's form feed where a `t` would touch it.
-    bool copy = j->copies > 1 || j->page_list[page].copy;
-    bool lost = !more && copy && release && info->release == info->len;
+    bool lost = !more && copies && info->release == info->len;
     if (!jpeg && !lost && !sink_write(k, "\f", 1))
       return write_failed(k);
   }

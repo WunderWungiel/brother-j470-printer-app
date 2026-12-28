@@ -260,8 +260,8 @@ typedef struct {
   bool have_prev;
   unsigned prev_y;
   unsigned lines;             // lines written to the current page
-  // Native pictures: pages after the first repeat it. The HBP job makes the
-  // copies itself.
+  // Pictures: pages after the first repeat it. The HBP job or the device
+  // makes the copies.
   bool first_page_only, skip_page;
   unsigned pages_started;
   // Set when a driver callback failed. PAPPL ignores rwriteline's result,
@@ -500,6 +500,24 @@ static bool head_data(pappl_job_t *job, const char *host, brj_head_t *h) {
   return have;
 }
 
+// Whether the page was turned from landscape the way Windows turns it. For
+// pictures PAPPL (papplJobFilterImage) decides and turns before rstartjob, and
+// leaves orientation_requested at portrait; this repeats its decision. Windows
+// has nothing like reverse landscape.
+static bool from_landscape(pappl_job_t *job, const pappl_pr_options_t *o, bool picture) {
+  if (!picture)
+    return o->orientation_requested == IPP_ORIENT_LANDSCAPE;
+  int want = ippGetInteger(papplJobGetAttribute(job, "orientation-requested"), 0);
+  pappl_pr_driver_data_t d;
+  if (!want && papplPrinterGetDriverData(papplJobGetPrinter(job), &d))
+    want = (int)d.orient_default;
+  if (want && want != IPP_ORIENT_NONE)
+    return want == IPP_ORIENT_LANDSCAPE;
+  unsigned w, h;
+  return o->header.cupsWidth < o->header.cupsHeight &&
+         brj_picture_size(papplJobGetFilename(job), &w, &h) && w > h;
+}
+
 static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
                       pappl_device_t *device) {
   (void)device;
@@ -515,13 +533,16 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
   }
   // PAPPL streams raster input (PWG, URF) once: we (native) or the device
   // (pass-through) must make the copies. Pictures (JPEG, PNG) it renders
-  // again for every copy; those are for pass-through only.
+  // again for every copy: only the first is used, or two-sided copies would
+  // share sheets.
   const char *format = papplJobGetFormat(job);
   bool picture = strcmp(format, "image/jpeg") == 0 ||
                  strcmp(format, "image/png") == 0;
   brj_job_t *bj = calloc(1, sizeof(*bj));
   if (!bj)
     return false;
+
+  bj->first_page_only = picture;
 
   ipp_t *pattrs = papplPrinterGetDriverAttributes(printer);
   bool native = !vendor_is(o, pattrs, "brother-rendering", "printer");
@@ -550,8 +571,7 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     .enhance = vendor_is(o, pattrs, "brother-color-enhancement", "on"),
     .enhancement = vendor_enhancement(o, pattrs),
     .borderless = margins_zero(&o->media),
-    .landscape = o->orientation_requested == IPP_ORIENT_LANDSCAPE ||
-                 o->orientation_requested == IPP_ORIENT_REVERSE_LANDSCAPE,
+    .landscape = from_landscape(job, o, picture),
     .printer_colors = vendor_is(o, pattrs, "brother-color-match", "printer"),
   };
   if (vendor_is(o, pattrs, "brother-rendering", "auto")) {
@@ -619,7 +639,6 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
     bool collate =
         !way || strcmp(way, "separate-documents-uncollated-copies") != 0;
     bj->hbp = brj_hbp_begin(&cfg, &s, o->copies, collate);
-    bj->first_page_only = picture;
     if (!bj->hbp) {
       papplLogJob(job, PAPPL_LOGLEVEL_ERROR,
                   "Unable to create HBP spool in '%s'.", cfg.spool_dir);
@@ -636,8 +655,7 @@ static bool rstartjob(pappl_job_t *job, pappl_pr_options_t *o,
                   "contrast %d, red %d, green %d, blue %d.",
                   e->density, e->white_balance, e->brightness, e->contrast, e->red,
                   e->green, e->blue);
-  } else if (!start_passthru(job, o, bj, host, port, resource,
-                             picture ? 1 : o->copies)) {
+  } else if (!start_passthru(job, o, bj, host, port, resource, o->copies)) {
     job_free(bj);
     return false;
   }
@@ -674,8 +692,10 @@ static bool rstartpage(pappl_job_t *job, pappl_pr_options_t *o,
   bj->have_prev = false;
   const cups_page_header2_t *h = &o->header;
   if (bj->halve) {
-    job_note(job, bj,
-             "Reduced 600 dpi to 300 dpi for the printer's own rendering.");
+    // Every job from CUPS is 600 dpi, so this is no news for its message.
+    if (bj->pages_started == 1)
+      papplLogJob(job, PAPPL_LOGLEVEL_INFO,
+                  "Reducing 600 dpi to 300 dpi for the printer's own rendering.");
     bj->full_width = o->header.cupsWidth;
     bj->bpp = o->header.cupsBitsPerPixel / 8;
     free(bj->prev);

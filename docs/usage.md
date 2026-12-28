@@ -221,7 +221,7 @@ option (a third value, `auto`, [picks one for you](#let-the-driver-choose)):
 | Best for | photos and colour | sharp text, draft and high quality, special media |
 | 600 dpi input | reduced to 300 dpi | kept |
 | Quality | normal and high | draft, normal and high |
-| Media types | 3; the rest are mapped to the nearest one | all 7 |
+| Media types | 3; the rest are mapped to the nearest one | all 8 |
 | Ink-save | no | yes |
 | Borderless | A4, Letter, A6, 4×6, 5×7, 5×8, Photo L | the same, except on transparency |
 | Two-sided | yes | plain paper, on A4, Letter, Executive or A5 |
@@ -348,7 +348,7 @@ with the nearest setting. The job log has a warning, and the job's status
 message in CUPS and in the web interface lists what changed, for example:
 
 ```
-Sent to the printer. Changes: Reduced 600 dpi to 300 dpi for the printer's own rendering.
+Sent to the printer. Changes: Ignored by the printer's own rendering: ink-save.
 ```
 
 On the `native` path:
@@ -370,7 +370,7 @@ On the `printer` path:
 | `photographic-high-gloss` | `photographic-glossy` |
 | borderless on a size not listed above | with borders |
 | `draft` quality | `normal` |
-| 600 dpi | 300 dpi |
+| 600 dpi, as CUPS sends every job | 300 dpi; only the job log says so |
 | `brother-ink-save`, `brother-quality`, `brother-bidirectional`, `brother-color-mode`, `brother-slow-drying`, `brother-two-sided-mode`, `brother-halftone`, `brother-transfer`, `brother-color-enhancement` | ignored |
 
 ## Scanning
@@ -650,7 +650,8 @@ Try again after the print finishes.
 - **Landscape pages** come out of the tray turned by 180° compared with
   Windows. The print is the same otherwise, except with
   `brother-color-enhancement`: CUPS doesn't say that a page was turned, so
-  its brightness can differ from Windows.
+  its brightness can differ from Windows. Pictures sent straight to the service,
+  without CUPS, are turned as on Windows.
 - **Greyscale from CUPS** arrives as grey pixels made by CUPS, whose greys
   differ slightly from those Brother's driver makes from the colours.
 - **Not supported:** USB, fax, other Brother models, and A3 or Tabloid.

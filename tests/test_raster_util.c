@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#define _POSIX_C_SOURCE 200809L
 #include "test.h"
 #include "raster_util.h"
+#include <stdlib.h>
+#include <unistd.h>
 
 TEST(rotate_2x2_rgb) {
   // [A B / C D] at 3 bytes per pixel.
@@ -79,6 +82,36 @@ TEST(halve_header_rejects_non_8bit) {
   ASSERT_TRUE(cupsRasterInitPWGHeader(&h, pwgMediaForPWG("iso_a4_210x297mm"),
                                       "black_1", 600, 600, "one-sided", NULL));
   ASSERT_TRUE(!brj_halve_header(&h, &o));
+}
+
+static bool size_of(const void *data, size_t len, unsigned *w, unsigned *h) {
+  char path[] = "/tmp/brj-picture-XXXXXX";
+  int fd = mkstemp(path);
+  bool ok = fd >= 0 && write(fd, data, len) == (ssize_t)len &&
+            brj_picture_size(path, w, h);
+  close(fd);
+  unlink(path);
+  return ok;
+}
+
+TEST(picture_size) {
+  static const char png[] = "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x01\x02\0\0\0\x03";
+  // A thumbnail's frame inside APP1 is not the picture's.
+  static const char jpeg[] = "\xff\xd8\xff\xe1\0\x0b\xff\xc0\0\x0b\x08\0\x09\0\x09"
+                             "\xff\xff\xc2\0\x0b\x08\x01\x02\x03\x04";
+  unsigned w = 0, h = 0;
+  ASSERT_TRUE(size_of(png, sizeof png - 1, &w, &h));
+  ASSERT_EQ_INT(w, 0x102);
+  ASSERT_EQ_INT(h, 3);
+  ASSERT_TRUE(size_of(jpeg, sizeof jpeg - 1, &w, &h));
+  ASSERT_EQ_INT(w, 0x304);
+  ASSERT_EQ_INT(h, 0x102);
+  for (size_t n = 0; n < sizeof png - 1; n++)
+    ASSERT_TRUE(!size_of(png, n, &w, &h));
+  for (size_t n = 0; n < sizeof jpeg - 1; n++)
+    ASSERT_TRUE(!size_of(jpeg, n, &w, &h));
+  ASSERT_TRUE(!size_of("GIF89a, and then some more bytes", 32, &w, &h));
+  ASSERT_TRUE(!brj_picture_size(NULL, &w, &h));
 }
 
 RUN_TESTS()

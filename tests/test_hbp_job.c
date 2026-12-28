@@ -465,6 +465,8 @@ TEST(hbp_job_reuses_repeated_pages) {
            {NULL, "1122", "12", 2, false},
            {NULL, "111", "1", 3, false},
            {NULL, "123", "123", 1, false},
+           {NULL, "1010", "10", 2, true}, // the last copy ends in a blank page
+           {NULL, "1100", "10", 2, false},
            {"two-sided-long-edge", "12341234", "1234", 2, true},
            {"two-sided-long-edge", "1212", "12", 2, false},
            {"two-sided-long-edge", "11", "11", 1, false}}; // front and back
@@ -479,14 +481,17 @@ TEST(hbp_job_reuses_repeated_pages) {
   }
 }
 
-// Blank pages repeat in ordinary documents too; they stay pages of their own.
+// Blank pages repeat in ordinary documents too, which are no copies then.
 TEST(hbp_job_does_not_reuse_blank_pages) {
-  size_t n, m;
-  uint8_t *got = job_stream(NULL, "10203", 1, true, true, &n);
-  uint8_t *want = job_stream(NULL, "10203", 1, true, false, &m);
-  ASSERT_TRUE(n == m && memcmp(got, want, n) == 0);
-  free(got);
-  free(want);
+  static const char *const pages[] = {"10203", "10200", "00"};
+  for (size_t i = 0; i < sizeof pages / sizeof *pages; i++) {
+    size_t n, m;
+    uint8_t *got = job_stream(NULL, pages[i], 1, true, true, &n);
+    uint8_t *want = job_stream(NULL, pages[i], 1, true, false, &m);
+    ASSERT_TRUE(n == m && memcmp(got, want, n) == 0);
+    free(got);
+    free(want);
+  }
 }
 
 static void duplex_job(const char *sides, hbpd_job_t *p, bool *ok) {

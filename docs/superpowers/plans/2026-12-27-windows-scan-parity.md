@@ -2,9 +2,14 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Status, 2026-12-28:** Coded as the profiles `windows-wia` and `windows-twain`; `compat` stays the default. All
+542 recorded scans replay exactly, 421 of them also through eSCL, and glass and feeder worked on the real
+scanner. The step boxes were not kept, and the baseline below is from before the work. Results and the checks
+still open are in [windows-parity.md](../../acceptance/windows-parity.md#windows-scan-parity-2026-12-28).
+
 **Goal:** For each Windows API and accepted setting, reproduce the scanner conversation and every delivered pixel on identical response bytes. Test WIA 2 and native TWAIN separately. If they differ, keep separate profiles and document which is selected. Never combine one API's request with the other's image.
 
-**Baseline:** No Windows scan has passed replay. The [Linux measurements](../../protocol/scan.md) distinguish the wire decoder (23/24 flatbed images exact) from the current app (20/21 supported flatbed images exact against scanimage). Before changes, save the app's requests, decoded samples, dimensions, errors and page counts for both sources as the compatibility baseline.
+**Baseline (2026-12-27):** No Windows scan has passed replay. The [Linux measurements](../../protocol/scan.md) distinguish the wire decoder (23/24 flatbed images exact) from the current app (20/21 supported flatbed images exact against scanimage). Before changes, save the app's requests, decoded samples, dimensions, errors and page counts for both sources as the compatibility baseline.
 
 **Tech Stack:** C11, Python 3 (stdlib), the Windows VM, the private scan rig in `tools/rig/scan`.
 
