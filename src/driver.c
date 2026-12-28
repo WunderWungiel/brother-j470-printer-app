@@ -203,9 +203,7 @@ bool brj_driver_cb(pappl_system_t *system, const char *driver_name,
     { "brother-color-enhancement", "off", { "off", "on" } },
     // Native plain paper: like Brother's Windows driver, or like the printer.
     { "brother-color-match", "windows", { "windows", "printer" } },
-    // Keep "printer" until the live text, duplex and media checks for
-    // native default promotion pass (docs/acceptance/README.md).
-    { "brother-rendering", "printer", { "native", "printer", "auto" } },
+    { "brother-rendering", "native", { "native", "printer", "auto" } },
   };
   if (!*driver_attrs)
     *driver_attrs = ippNew();

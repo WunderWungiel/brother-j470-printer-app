@@ -127,8 +127,8 @@ That is the opposite of what mfc-j430w claims. Values observed:
   says `adf=1`, height 0; brscan4 sends `D ADF` (reply `0x80`) and then an
   `X` whose area is **shifted** in x: the 50×50 mm box at 20,20 mm, which is
   `208,211,800,801` @300 on the glass, became `1059,211,1651,801`. The
-  device **fed the page** and scanned that box of it (the owner checked the
-  image against the paper). One capture only, so the x shift (+851 px @300)
+  device **fed the page** and scanned that box of it (the image was
+  checked against the paper). One capture only, so the x shift (+851 px @300)
   has no derived rule (**unverified** beyond this case). Our client refuses
   any sub-area when the scan comes from the feeder, so it does not need the
   rule yet.

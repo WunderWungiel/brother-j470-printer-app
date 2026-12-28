@@ -48,7 +48,7 @@ Inside the service:
 CUPS sends PWG raster to the service's IPP Everywhere printer. PAPPL calls
 the raster callbacks in `src/driver.c`, which pick a path per job from
 `brother-rendering` (job attribute, else the saved default, shipped as
-`printer`). For `auto`, `src/rendering.c` picks from the media, quality,
+`native`). For `auto`, `src/rendering.c` picks from the media, quality,
 borderless and ink-save settings, and the job log gets the choice and its
 reason. The two paths:
 
@@ -59,6 +59,7 @@ reason. The two paths:
   to `ipp://<host>:631/ipp/print`.
 - **Native** (`libbrj/hbp_*`): `hbp_settings` resolves the request against
   the measured layouts and downgrades combinations the device cannot do;
+  `enlarge` brings borderless pages of the paper's size to the size Windows uses;
   `dots` turns pages into dots with the tables and method of Brother's
   Windows driver, once a page is complete; pages for plain paper with
   `brother-color-match=printer` go through `color` (ink amounts) and

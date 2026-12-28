@@ -48,9 +48,9 @@ Predictions come out better than prints: fit 2 was predicted at a mean of 0.3.
 The limit is 0.70 because large solid areas at 0.75 rippled the paper slightly
 more than the printer's own print until they dried.
 
-In a blind comparison of both renderings on one sheet, the owner found the flower
-photo, colour fades and text about equal, and preferred the printer's version of
-a dark picture.
+In a blind comparison of both renderings on one sheet, the flower photo, colour
+fades and text looked about equal, and the printer's version of a dark picture
+looked better.
 
 ## Limits
 

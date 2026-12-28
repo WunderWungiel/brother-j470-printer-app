@@ -527,6 +527,31 @@ TEST(settings_area_origin) {
   ASSERT_EQ_INT(y, -31);
 }
 
+// Only a borderless page of the paper's size is enlarged to Windows' page.
+TEST(settings_enlarged) {
+  const brj_model_t *m = brj_model_j470dw();
+  unsigned w = 0, h = 0;
+  for (size_t i = 0; i < m->num_sizes; i++) {
+    const brj_media_size_t *z = &m->sizes[i];
+    if (!z->hbp_borderless.valid)
+      continue;
+    for (unsigned dpi = 300; dpi <= 600; dpi += 300) {
+      const unsigned pw = z->hbp_borderless.page_w * dpi / 600;
+      const unsigned ph = z->hbp_borderless.page_h * dpi / 600;
+      const unsigned iw = (unsigned)(z->width * (long)dpi / 2540);
+      const unsigned ih = (unsigned)(z->length * (long)dpi / 2540);
+      ASSERT_TRUE(brj_hbp_enlarged(&z->hbp_borderless, iw, ih, dpi, &w, &h));
+      ASSERT_EQ_INT(w, pw);
+      ASSERT_EQ_INT(h, ph);
+      ASSERT_TRUE(brj_hbp_enlarged(&z->hbp_borderless, iw + 1, ih + 1, dpi, &w, &h));
+      ASSERT_TRUE(!brj_hbp_enlarged(&z->hbp_borderless, pw, ph, dpi, &w, &h));
+      ASSERT_TRUE(!brj_hbp_enlarged(&z->hbp_borderless, iw, ih / 2, dpi, &w, &h));
+      ASSERT_TRUE(!brj_hbp_enlarged(&z->hbp, iw, ih, dpi, &w, &h));
+    }
+  }
+  ASSERT_TRUE(w > 0);
+}
+
 TEST(settings_draft) {
   static const brj_hbp_request_t draft = {.media = A4, .color = true,
                                           .quality = IPP_QUALITY_DRAFT};

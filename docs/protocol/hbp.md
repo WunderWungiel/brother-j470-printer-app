@@ -311,7 +311,7 @@ the ink tables are not.
 
 - What `M`, `P`, `y`, `Y`, `US`, the body's `T 306` and the last two `S` values
   mean, and which physical drop size each level is.
-- Which bytes the printer rejects. Try that only with the owner's permission.
+- Which bytes the printer rejects. Ask before trying that.
 - In the Linux filter only: the rule for its doubled passes near the bottom of
   high-quality pages, when its borderless ramp-in starts (§7.2), and `D 00` on
   a few mostly black passes (§7.4). `libbrj` doesn't depend on them.

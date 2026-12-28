@@ -99,6 +99,11 @@ void brj_hbp_set_mode(brj_hbp_settings_t *s, brj_mode_t mode);
 void brj_hbp_area_origin(const brj_hbp_layout_t *l, unsigned in_w,
                          unsigned in_h, unsigned dpi, int *x, int *y);
 
+// Whether a page of in_w x in_h pixels at dpi is to be enlarged: borderless, and
+// of the paper's size. Then *w x *h is the page Windows asks programs for.
+bool brj_hbp_enlarged(const brj_hbp_layout_t *l, unsigned in_w, unsigned in_h,
+                      unsigned dpi, unsigned *w, unsigned *h);
+
 // The values of the colour enhancement: option name without the "brother-",
 // range -most .. most, and place in brj_enhance_t.
 typedef struct {

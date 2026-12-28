@@ -26,12 +26,12 @@ The step-by-step logs of 2026 are in the Git history of this folder.
 | E-mail button with a desktop mail app | That the scan is attached. Browser-based mail drops it. |
 | Windows scan profiles, remaining settings | See the [scanner list](windows-parity.md#still-to-check-on-the-scanner) |
 
-`brother-rendering` stays at `printer` until the first row has passed and the
-owner decides to change it.
+`brother-rendering=native` is the default. Pass the first row before the next
+release.
 
 ## Rules
 
-- Ask the owner before **every** printed sheet and before each scan session.
+- Ask the person at the printer before **every** sheet and each scan session.
 - Check the ink first with `brj status`. Stop if any colour is below 10%.
 - Use a test sheet on the scanner, never a personal document.
 - Record the revision, the settings, the command, and the expected and the

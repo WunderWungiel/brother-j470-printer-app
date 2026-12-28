@@ -41,9 +41,9 @@ What still differs from printing on Windows:
   pick another brightness.
 - **Identical pages** in one document get identical dots. Windows varies them. We
   can't tell such pages from the copies CUPS makes.
-- **Borderless** pages of the paper's size are centred at their real size.
-  Windows gives programs a slightly larger page. Scaling and cropping instead is
-  an open decision.
+- **Borderless.** Windows gives programs a page larger than the paper. CUPS sends
+  one of the paper's size, so we enlarge it to fill Windows' page (bilinear, same
+  proportions, the rest cropped). Pages that already have that size stay as they are.
 - In the pass table for high quality on borderless glossy paper, 65 entries differ
   from the driver's. No capture is affected.
 - Not offered: automatic JPEG transfer, poster and page layout, and Improve
@@ -64,13 +64,13 @@ before each sheet. The jobs were checked in files; `brother-rendering=native` fo
 | 6 | DL envelope | Feed, orientation, clipping |
 | 7 | A4 plain, small text from a desktop app | Sharpness, stroke width |
 
-After that, the owner decides whether `native` becomes the default.
+`native` is the default, so this has to pass before the next release.
 
 ## Scanning
 
 The profiles `windows-wia` and `windows-twain` copy Brother's two scanner drivers;
 the rules are in [scan.md §9](../protocol/scan.md#9-the-windows-drivers).
-**`compat` stays the default** (decided 2026-12-28): it keeps feeder pages near
+**`compat` is the default**: it keeps feeder pages near
 the paper's length and leaves colour JPEGs untouched.
 
 The match ends at the file `brj` or the service writes, compared as PNM or PNG.

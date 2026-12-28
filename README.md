@@ -6,10 +6,9 @@ Linux, without Brother's drivers.
 `brother-j470` is a small service that runs as your user and gives you:
 
 - **A print queue.** CUPS sees an IPP Everywhere printer at
-  `localhost:8631`. The printer renders the pages itself by default. In
-  [native mode](docs/usage.md#two-ways-to-print), `brother-j470` does it the way
-  Brother's Windows driver does, with 600 dpi text, draft quality, more media
-  types and ink-save.
+  `localhost:8631`. Pages are rendered the way Brother's Windows driver does
+  it, with 600 dpi text, draft quality, more media types and ink-save. The
+  printer can also [render them itself](docs/usage.md#two-ways-to-print).
 - **A scanner** for Simple Scan and other SANE apps, through sane-airscan,
   plus `brj scan` on the command line. Both the glass and the document
   feeder work.

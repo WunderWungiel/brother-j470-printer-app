@@ -10,6 +10,7 @@
 #include "hbp_jpeg.h"
 #include "hbp_writer.h"
 #include "dots.h"
+#include "enlarge.h"
 #include "net.h"
 #include "util.h"
 
@@ -60,6 +61,7 @@ struct brj_hbp_job_s {
   unsigned channels, next_y;
   brj_page_t *page;    // s.exact: the whole page
   brj_color_t *color;
+  brj_enlarge_t *enlarge; // borderless pages of the paper's size, else NULL
   brj_halftone_t *ht[4];
   unsigned np;
   size_t rb;           // packed bytes per plane row
@@ -87,6 +89,8 @@ static void page_free(brj_hbp_job_t *j) {
   j->page = NULL;
   brj_color_free(j->color);
   j->color = NULL;
+  brj_enlarge_free(j->enlarge);
+  j->enlarge = NULL;
   for (int i = 0; i < 4; i++) {
     brj_halftone_free(j->ht[i]);
     j->ht[i] = NULL;
@@ -233,16 +237,20 @@ bool brj_hbp_start_page(brj_hbp_job_t *j, const cups_page_header2_t *hdr,
   j->hash = hash_bytes(0, about, sizeof about);
 
   j->white = malloc(hdr->cupsBytesPerLine);
+  unsigned width = hdr->cupsWidth, height = hdr->cupsHeight;
+  bool enlarged = brj_hbp_enlarged(&s->layout, hdr->cupsWidth, hdr->cupsHeight, dpi,
+                                   &width, &height);
+  if (enlarged)
+    j->enlarge = brj_enlarge_new(hdr->cupsWidth, hdr->cupsHeight, width, height, ch);
   if (s->exact)
-    j->page = brj_page_new(hdr->cupsWidth, hdr->cupsHeight, dpi, ch);
+    j->page = brj_page_new(width, height, dpi, ch);
   else
-    j->color = brj_color_new(s, hdr->cupsWidth, hdr->cupsHeight, dpi, ch);
-  bool ok = (j->page || j->color) && j->white;
+    j->color = brj_color_new(s, width, height, dpi, ch);
+  bool ok = (j->page || j->color) && j->white && (j->enlarge || !enlarged);
   if (ok && j->page) {
     int x, y;
     unsigned scale = 600 / dpi;
-    brj_hbp_area_origin(&s->layout, hdr->cupsWidth * scale, hdr->cupsHeight * scale,
-                        600, &x, &y);
+    brj_hbp_area_origin(&s->layout, width * scale, height * scale, 600, &x, &y);
     brj_page_area(j->page, x * (int)s->src_dpi / 600, y * (int)s->src_dpi / 600,
                   s->src_dpi, s->src_width, s->src_height);
   }
@@ -309,6 +317,13 @@ static unsigned next_nozzle(void *ctx) {
   return brj_hbp_writer_next_nozzle(((brj_hbp_job_t *)ctx)->w);
 }
 
+// One line of the page that gets printed.
+static bool page_line(void *ctx, const uint8_t *line) {
+  brj_hbp_job_t *j = ctx;
+  return j->page ? brj_page_line(j->page, line)
+                 : brj_color_line(j->color, line, emit_row, j);
+}
+
 bool brj_hbp_write_line(brj_hbp_job_t *j, unsigned y, const unsigned char *line) {
   if (!j || !line || j->failed || !j->in_page)
     return false;
@@ -324,8 +339,8 @@ bool brj_hbp_write_line(brj_hbp_job_t *j, unsigned y, const unsigned char *line)
       j->hash = hash_bytes(j->hash, l, len);
       j->inked = j->inked || memcmp(l, j->white, len) != 0;
     }
-    if (j->page ? !brj_page_line(j->page, l)
-                 : !brj_color_line(j->color, l, emit_row, j)) {
+    if (j->enlarge ? !brj_enlarge_line(j->enlarge, l, page_line, j)
+                   : !page_line(j, l)) {
       set_err(j, j->page ? "out of memory for page %u"
                           : "cannot write page %u to the spool file",
               j->pages + 1);

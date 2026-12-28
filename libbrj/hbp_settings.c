@@ -88,6 +88,20 @@ void brj_hbp_area_origin(const brj_hbp_layout_t *l, unsigned in_w,
   *y = (l->top_px + dy / 2) * (int)dpi / 600;
 }
 
+bool brj_hbp_enlarged(const brj_hbp_layout_t *l, unsigned in_w, unsigned in_h,
+                      unsigned dpi, unsigned *w, unsigned *h) {
+  if (!l->page_w)
+    return false;
+  // Programs round the paper's size to pixels in different ways.
+  const int most = 8;
+  if (abs((int)(in_w * 600 / dpi) - ((int)l->page_w - BRJ_BLEED)) > most ||
+      abs((int)(in_h * 600 / dpi) - ((int)l->page_h - BRJ_BLEED)) > most)
+    return false;
+  *w = l->page_w * dpi / 600;
+  *h = l->page_h * dpi / 600;
+  return true;
+}
+
 // Brother's modes by paper and quality (§7.0). Draft, normal and high stand for
 // the dialog's Fast, Photographic and Best on glossy paper; on inkjet paper it
 // has only Normal and Photographic, on transparencies one quality.

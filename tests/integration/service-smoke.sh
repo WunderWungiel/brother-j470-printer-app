@@ -290,7 +290,7 @@ grep -q 'brother-quality-supported (1setOf keyword) = standard,photographic$' <<
   grep -q 'brother-color-match-supported (1setOf keyword) = windows,printer$' <<<"$VATTRS" &&
   grep -q 'brother-color-match-default (keyword) = windows$' <<<"$VATTRS" &&
   grep -q 'brother-rendering-supported (1setOf keyword) = native,printer,auto$' <<<"$VATTRS" &&
-  grep -q 'brother-rendering-default (keyword) = printer$' <<<"$VATTRS" ||
+  grep -q 'brother-rendering-default (keyword) = native$' <<<"$VATTRS" ||
   fail "vendor attributes wrong: $VATTRS"
 [[ -s $TMP/state/state.conf ]] || fail "state.conf was not written on first start"
 [[ ! -e $TMP/spool/passthru/brj-job-stale ]] || fail "stale pass-through spool file was not removed"
@@ -375,26 +375,18 @@ job_test() {
 }
 PRINT_TEST="$(dirname "$(command -v ipptool)")/../share/cups/ipptool/print-job.test"
 
-# 4. A fresh queue sends the default job through IPP.
+# 4. A fresh queue prints the default job natively.
 # Print jobs must still use the directories opened and locked at startup.
 ln -sfn "$TMP/invalid-spool" "$TMP/spool-link"
 "$MKPWG" "$TMP/page.pwg"
-ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
-  fail "fresh default Print-Job failed"
-wait_for 20 has_outputs 1 || fail "fresh default job did not reach the IPP fake"
-wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the fresh default job"
-(( $(num_raw) == 0 )) || fail "fresh default job reached the fake 9100"
-
-# An explicit native job overrides the fresh queue's printer default.
-job_test "$TMP/native.test" 'ATTR keyword brother-rendering native'
-submit "$TMP/page.pwg" "$TMP/native.test"
+submit "$TMP/page.pwg" "$PRINT_TEST"
 # A plain native job changes nothing it was asked for: only the handoff note.
 job_status "$JOB_ID"
 [[ $MESSAGE == 'Sent to the printer. Check the device for physical completion.' ]] ||
   fail "plain native job message is '$MESSAGE'"
 wait_for 20 has_raw 1 || fail "no HBP job reached the fake 9100 within 20 s"
 check_hbp "$TMP/raw-out/job-2.hbp" 1
-(($(num_output) == 1)) || fail "the native job also reached the IPP fake"
+(($(num_output) == 0)) || fail "the fresh default job also reached the IPP fake"
 # The driver asked the printer for its head data first, and kept the answer.
 grep -q '^head data: 54 queries$' "$TMP/raw.log" || fail "no print head query"
 HEAD_FILE=$(echo "$TMP"/state/head-*.pjl)
@@ -405,6 +397,13 @@ HEAD_FILE=$(echo "$TMP"/state/head-*.pjl)
 cmp "$TMP/tool.hbp" "$TMP/raw-out/job-2.hbp" ||
   fail "the service and brj hbp encode the same page differently"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the native job"
+
+# An explicit printer job overrides the fresh queue's native default.
+job_test "$TMP/printer.test" 'ATTR keyword brother-rendering printer'
+submit "$TMP/page.pwg" "$TMP/printer.test"
+wait_for 20 has_outputs 1 || fail "the printer job did not reach the IPP fake"
+wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the printer job"
+(($(num_raw) == 1)) || fail "the printer job reached the fake 9100"
 ln -sfn "$TMP/spool" "$TMP/spool-link"
 
 # 4b. PAPPL streams PWG raster and pads or skips a page cut short, so the
@@ -755,7 +754,7 @@ grep -aq JFIF "$newest" || fail "speed transfer did not send a JPEG"
 rm "$newest"
 
 # 6e. A state.conf written by the earliest, pass-through-only service works
-# unchanged: it keeps pass-through (the default), and switches to native on request.
+# unchanged: with no choice saved it prints natively, and by the printer on request.
 stop_service
 mkdir -p "$TMP/state1" "$TMP/spool1"
 sed -e "s/@HOST@/127.0.0.1/" -e "s/@PORT@/$FAKE_PORT/" \
@@ -780,16 +779,17 @@ ipptool -q "$URI" "$TMP/resolution.test" || fail "the saved 300 dpi default was 
 not_announced "$URI"
 ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
   fail "Print-Job to the upgraded service failed"
-wait_for 20 has_outputs 5 || fail "upgraded install did not pass through within 20 s"
-(($(num_raw) == 2)) || fail "the upgraded install's default job reached the fake 9100"
-wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the upgraded install's job"
-set_rendering native
-ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
-  fail "native Print-Job to the upgraded service failed"
 wait_for 20 has_raw 3 || fail "upgraded install did not print natively within 20 s"
 check_hbp "$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)" 1
-(($(num_output) == 5)) || fail "the upgraded install's native job reached the IPP fake"
-wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the upgraded install's native job"
+(($(num_output) == 4)) || fail "the upgraded install's default job reached the IPP fake"
+wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the upgraded install's job"
+set_rendering printer
+ipptool -q -f "$TMP/page.pwg" -d filetype=image/pwg-raster "$URI" print-job.test ||
+  fail "pass-through Print-Job to the upgraded service failed"
+wait_for 20 has_outputs 5 || fail "upgraded install did not pass through within 20 s"
+(($(num_raw) == 3)) || fail "the upgraded install's pass-through job reached the fake 9100"
+wait_for 5 spool_empty "$TMP/spool1" || fail "spool not empty after the upgraded install's pass-through job"
+set_rendering native
 
 # 7. The real device's mDNS name, when one is configured (warning only).
 if [[ -n "${BRJ_DEVICE_HOST:-}" ]] && ! getent hosts "$BRJ_DEVICE_HOST" >/dev/null; then

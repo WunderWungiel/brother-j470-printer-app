@@ -138,7 +138,7 @@ Then run the `lpadmin -p` command above. If your queue has the old name
 The `brother-rendering` option decides who turns a page into dots. A third value,
 `auto`, [picks one for each job](#let-the-driver-choose).
 
-| | `printer` (default) | `native` |
+| | `printer` | `native` (default) |
 |---|---|---|
 | Who renders the page | the printer, from a 300 dpi image | `brother-j470`, as Brother's Windows driver does |
 | Best for | photos and colour | sharp text, draft, special paper |
@@ -150,19 +150,28 @@ The `brother-rendering` option decides who turns a page into dots. A third value
 
 `native` sends the printer the same dots as Brother's Windows driver, including
 its correction for your print head. This was checked against files printed on
-Windows, but **the current version has not been tried on paper yet**. For photos,
-stay with `printer`.
+Windows, but **the current version has not been tried on paper yet**. If a print
+looks wrong, change to `printer`.
+
+Upgrading keeps the way you had before, which was `printer` unless you changed it.
 
 To change the default, open <http://localhost:8631>, go to **Printing Defaults**
 and set **brother-rendering**, or run:
 
 ```sh
-brother-j470 modify -d MFC-J470DW -o brother-rendering=native
+brother-j470 modify -d MFC-J470DW -o brother-rendering=printer    # or native
 ```
 
 Some jobs ignore the setting. Legal paper is always `native`, because the printer
 itself can't do it. A page size without a native layout, or an image that isn't
 8-bit colour or grey at 300 or 600 dpi, always goes the `printer` way.
+
+### Borderless pages
+
+With `native`, a borderless page is enlarged until it reaches past the paper's
+edges, as on Windows, so that no white edge is left. About 4 mm on each side of an
+A4 or 4×6 page is cut off: keep text and faces away from the edges. With
+`printer`, the printer does this its own way.
 
 ### Let the driver choose
 

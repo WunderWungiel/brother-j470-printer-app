@@ -27,7 +27,7 @@ Without these, some checks are skipped; `build/meson-logs/testlog.txt` says whic
 | captures in `fixtures/private/` | not distributed | comparisons with Brother's drivers |
 
 Checks that need the real printer are in the
-[acceptance records](acceptance/README.md). **Ask the owner before every print.**
+[acceptance records](acceptance/README.md). **Ask before every print.**
 
 ## Private captures
 

@@ -454,6 +454,53 @@ static uint8_t *job_stream(const char *sides, const char *pages, int copies, boo
   return d;
 }
 
+// The stream of one borderless black A4 page of w x h pixels.
+static uint8_t *black_page(unsigned w, unsigned h, unsigned dpi, bool printer_colors,
+                           size_t *len) {
+  char spool[512], err[256];
+  make_tmpdir(spool, sizeof spool);
+  const brj_hbp_request_t rq = {.media = A4, .media_type = "stationery", .color = true,
+                                .quality = IPP_QUALITY_NORMAL, .borderless = true,
+                                .printer_colors = printer_colors};
+  brj_hbp_settings_t s;
+  if (!brj_hbp_resolve(brj_model_j470dw(), &rq, &s, err, sizeof err))
+    abort();
+  brj_hbp_cfg_t c = cfg_for(spool, 1);
+  brj_hbp_job_t *j = brj_hbp_begin(&c, &s, 1, true);
+  cups_page_header2_t hdr = {.HWResolution = {dpi, dpi}, .cupsWidth = w, .cupsHeight = h,
+                             .cupsBitsPerColor = 8, .cupsBitsPerPixel = 8,
+                             .cupsBytesPerLine = w, .cupsColorSpace = CUPS_CSPACE_SW};
+  uint8_t *line = calloc(1, w);
+  bool ok = j && line && brj_hbp_start_page(j, &hdr, 1);
+  for (unsigned y = 0; ok && y < h; y++)
+    ok = brj_hbp_write_line(j, y, line);
+  FILE *f = tmpfile();
+  if (!ok || !f || !brj_hbp_end_page(j) || !brj_hbp_finish_to_fd(j, fileno(f), NULL, 0))
+    abort();
+  *len = (size_t)lseek(fileno(f), 0, SEEK_END);
+  uint8_t *d = malloc(*len);
+  if (!d || pread(fileno(f), d, *len, 0) != (ssize_t)*len)
+    abort();
+  fclose(f);
+  free(line);
+  rm_dir(spool);
+  return d;
+}
+
+// Borderless, a page of the paper's size reaches past its edges like the
+// larger one that Windows asks programs for.
+TEST(hbp_job_enlarges_borderless) {
+  for (int colors = 0; colors < 2; colors++) {
+    size_t n, m;
+    uint8_t *paper = black_page(2480, 3508, 300, colors, &n);
+    uint8_t *windows = black_page(2586, 3614, 300, colors, &m);
+    ASSERT_EQ_INT(n, m);
+    ASSERT_TRUE(memcmp(paper, windows, n) == 0);
+    free(paper);
+    free(windows);
+  }
+}
+
 // CUPS makes the copies itself: repeated pages must print like copies made
 // here, and like Brother's driver, not with noise of their own.
 TEST(hbp_job_reuses_repeated_pages) {
