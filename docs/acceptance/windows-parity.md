@@ -64,8 +64,6 @@ before each sheet. The jobs were checked in files; `brother-rendering=native` fo
 | 6 | DL envelope | Feed, orientation, clipping |
 | 7 | A4 plain, small text from a desktop app | Sharpness, stroke width |
 
-`native` is the default, so this has to pass before the next release.
-
 ## Scanning
 
 The profiles `windows-wia` and `windows-twain` copy Brother's two scanner drivers;

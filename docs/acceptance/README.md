@@ -26,8 +26,7 @@ The step-by-step logs of 2026 are in the Git history of this folder.
 | E-mail button with a desktop mail app | That the scan is attached. Browser-based mail drops it. |
 | Windows scan profiles, remaining settings | See the [scanner list](windows-parity.md#still-to-check-on-the-scanner) |
 
-`brother-rendering=native` is the default. Pass the first row before the next
-release.
+`brother-rendering=native` is the default, so the first row matters most.
 
 ## Rules
 
