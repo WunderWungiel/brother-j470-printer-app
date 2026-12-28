@@ -411,7 +411,7 @@ brj scan --area 0,0,100,150 --resolution 600 -o crop.png
 | `--source` | `auto` | `auto`: the feeder if it holds paper, else the glass. `flatbed`: the glass. `adf`: the feeder |
 | `--mode` | `color` | `color`, `gray` or `lineart` (black and white) |
 | `--resolution` | 300 | 100, 150, 200, 300, 400 or 600 dpi |
-| `--area X,Y,W,H` | the whole glass | in mm from the top-left corner of the glass. Glass only |
+| `--area X,Y,W,H` | the whole glass | in mm from the top-left corner of the glass. Glass only, except with a [Windows profile](#windows-scan-profiles) |
 | `--brightness`, `--contrast` | 50 | 0–100; 50 leaves the image unchanged |
 | `--profile` | `compat` | `windows-wia` or `windows-twain`: scan as Brother's Windows drivers do. Experimental: not yet tried on a real scanner |
 | `--host H` | `$BRJ_DEVICE_HOST` | the printer's name |
@@ -433,6 +433,25 @@ folder for each batch.
 Feeder pages come out about 2–5 mm longer than the paper, with a white
 strip at the bottom, because the scanner can't measure the page in
 advance.
+
+### Windows scan profiles
+
+`--profile windows-wia` and `windows-twain` copy Brother's two Windows scanner
+drivers. They are experimental and have not been tried on a real scanner. They
+differ from the notes above:
+
+- **Area.** Both also accept `--area` with the feeder. `windows-twain` accepts
+  only areas that start at `0,0`, and its image is 2 mm (0.08 in) smaller than
+  asked in each direction.
+- **Feeder pages.** Without `--area`, `windows-wia` pages are always 14 in long
+  and `windows-twain` pages slightly shorter, with white below the paper. Give
+  the paper's size as the area to avoid that, for example `--area 0,0,210,297`.
+- **JPEG.** `windows-wia` pages are always compressed again, because the driver
+  adds white margins. `windows-twain` pages are when columns are cut off or
+  added. Use PNG to keep the exact image.
+- **Brightness and contrast** act more strongly, because the Windows drivers
+  adjust the image as well as asking the scanner to. `windows-twain` does so for
+  grey only.
 
 ## Scan buttons
 

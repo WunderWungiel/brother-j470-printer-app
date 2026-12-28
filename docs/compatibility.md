@@ -85,7 +85,7 @@ inkjet Normal equals inkjet Photo.
 | Borderless | A4, Letter, A6, 4×6, 5×7, 5×8 and Photo L. Not yet checked on paper on either path. |
 | A3 / Tabloid | Not offered: the driver data marks A3 not printable. |
 | Poster and other layout profiles | Not offered; applications do layout. |
-| Network scan (TWAIN/WIA) | eSCL for SANE apps and `brj scan`: glass and feeder, colour, grey and line art, 100–600 dpi, scan area on the glass. |
+| Network scan (TWAIN/WIA) | eSCL for SANE apps and `brj scan`: glass and feeder, colour, grey and line art, 100–600 dpi, scan area on the glass. Two optional profiles copy the requests and image processing of Brother's WIA 2 and TWAIN drivers ([usage](usage.md#scanning)). They match 542 captured Windows scans offline and have not been tried on the real scanner ([details](acceptance/windows-parity.md#windows-scan-parity-2026-12-28)). Not offered: 1200 dpi and TWAIN's interpolated resolutions. |
 | ControlCenter scan buttons | File, Image, OCR and E-mail buttons, saving to a folder and running optional commands. |
 | Status Monitor | Printer state, state reasons and the four ink levels in the desktop printer status, polled every 30 s. |
 

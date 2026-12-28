@@ -32,3 +32,21 @@ Set `device` to the full `airscan:` identifier from item 1 so the
 | 10 | Start `brj scan --host BRWxxxxxxxxxxxx.local --source flatbed --resolution 100 -o busy.png`, then try a glass scan in Simple Scan while it runs | Page on the glass, feeder empty | Simple Scan reports that the device is busy after its retries and the first scan finishes | PASS, with a better outcome than expected (2026-12-06). The `brj scan` finished normally, with a 832 × 1161 page in 14.9 s. Meanwhile, the service answered 11 POSTs from sane-airscan, sent about 1 s apart, with 503 and logged “scanner busy”. sane-airscan's retries outlasted the `brj` scan. Its next POST, 0.8 s after `brj` released the scanner, returned 201 after about 11 s (the device was still settling), and Simple Scan received a correct page. So the owner saw a delayed scan instead of a busy error. Simple Scan's busy error would appear only if the other scan outlasted sane-airscan's retries. No unknown device status was logged. |
 | 11 | With the owner's explicit permission, start a 600 dpi glass scan and submit a one-line text file with `lp -d MFC-J470DW-native test.txt` | Page on the glass, feeder empty, one sheet in the print tray | The print starts after the scan ends and the job log says “Waiting for the scanner.” | PASS (2026-12-06), using a one-line PDF instead of the text file. On the first try, CUPS's `texttopdf` filter crashed: a segfault in `_cfFontEmbedEmbPDFSimpleFont` in libcupsfilters 2.2.1.r108, recorded by systemd-coredump. The job never reached the service and nothing printed, so it was cancelled. A PDF made with `ps2pdf` (Helvetica, not embedded) avoids that filter. The run went like this: an eSCL 600 dpi RGB Platen JPEG job was posted at 10:13:15.9Z, and `lp -d MFC-J470DW-native test.pdf` followed 8.6 s later. Service job 2 (passthrough) logged “Waiting for the scanner.” at 10:13:24.575Z. The 1.69 MB page was served at about 10:13:59Z, with NextDocument 404 and DELETE after it. Job 2 completed at 10:14:11.2Z with one impression. The owner saw the scan, then the print, on a reused sheet. |
 | 12 | Leave Simple Scan open and restart the service while idle | Nothing | The scanner reappears in Simple Scan without reopening its device list | PASS (2026-12-06). SIGTERM stopped the service in about 1 s, logging “Shutting down system.”, and it was restarted with the same state and spool. Within seconds, eSCL answered `Idle` and Avahi listed `_uscan._tcp` on loopback port 8632 again. Without touching the device list, the owner clicked Scan in Simple Scan. The service received the POST 13 s after restarting and served a 2480 × 3484 page, then NextDocument 404 and DELETE. Simple Scan did not need to reopen the device. |
+
+## What the client changes
+
+The checks above used the `compat` scan profile. The Windows profiles
+(`BRJ_SCAN_PROFILE`) have been compared with Windows
+[offline only](windows-parity.md#windows-scan-parity-2026-12-28), with
+the test asking the service for PNG directly. Between the service and a saved
+file, these can still change the page:
+
+- **Area.** eSCL areas are in 1/300 in, so an area from an application is rounded
+  to that grid before the service sees it.
+- **Format.** With JPEG, grey pages and any colour page the service had to change
+  are compressed at quality 90. Only PNG carries the exact samples.
+- **Mode.** sane-airscan offers colour and grey only (item 4), so line art needs
+  a direct eSCL request or `brj scan`.
+- **Brightness and contrast.** The service advertises and applies them in the
+  Windows profiles only; in `compat` it ignores them, as before. Whether
+  sane-airscan passes its own controls on to the service has not been checked.

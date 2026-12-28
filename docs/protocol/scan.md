@@ -454,6 +454,9 @@ differences from Windows:
   refused. Windows goes on.
 - `--source auto` with WIA uses a separate connection to look at the feeder.
 - The TWAIN profile refuses an area with an offset.
+- With TWAIN, rounding a centred feeder frame can ask for one column fewer than
+  the page has (A4 at 600 dpi, for example). We leave that column white; no
+  capture shows what Windows does.
 - With no area given, the feeder scans 14 in. Areas in mm are rounded to the
   nearest pixel.
 
@@ -465,5 +468,7 @@ Windows, TWAIN's private set-area call and the real scanner.
 `tools/rig/scan/proxy.py NAME.jsonl --fake-port PORT` records a trace, on
 loopback only. `manifest.py` lists the captures with checksums, and
 `tests/integration/test_windows_scan.py` replays them through `brj scan` and
-eSCL. They stay in `fixtures/private/re/scan`. 42 cases were made after the
-rules above were written and were not used to derive them; 24 are repeats.
+eSCL. The WIA sizes in the manifest are those Windows delivered, so the replay
+does not test how an oversize request is cut down. The captures stay in
+`fixtures/private/re/scan`. 42 cases were made after the rules above were
+written and were not used to derive them; 24 are repeats.

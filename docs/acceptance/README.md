@@ -18,7 +18,7 @@ Device hostnames appear as `BRWxxxxxxxxxxxx.local`, the PC's LCD name as
 [architecture](../architecture.md); what is and is not supported is in
 [compatibility](../compatibility.md).
 
-See also the [Windows parity checks](windows-parity.md) for the current branch’s offline results and pending paper tests.
+See also the [Windows parity checks](windows-parity.md) for the current branch’s offline print and scan results and the pending physical checks.
 
 ## Outstanding hardware checks
 
@@ -43,4 +43,5 @@ is run, record in the matching record above:
 | Pass-through borderless and media selection | Check edge coverage and the physical media selection on supported stock. Keep the existing option mapping and zero-margin IPP evidence. | Deferred for supplies. `passthru_media_type_map` and the zero-margin request are tested. |
 | Scanner contention during a panel copy | Observe scanner status and retry behaviour while a separately coordinated panel copy occupies the device. | Not run. Another scan, print/scan serialization and synthetic contention are covered ([eSCL](escl.md) items 10–11, [scan core](scan-core.md) item 11). |
 | Panel E-mail attachments | Use a desktop handler that accepts attachments. Confirm the saved file and the actual attachment in compose. | Deferred: the only `mailto` handler is a browser, which drops `attach=` ([panel buttons](panel-buttons.md) item 5). |
+| Windows scan profiles | With approval for each session and a test sheet, work through the [list of scanner checks](windows-parity.md#to-check-on-the-real-scanner). | Not run. Both profiles match the Windows captures offline; `compat` stays the default. |
 | Native default promotion | An owner decision, after the live text and duplex regressions on the native path and the media checks above. | Open. `printer` stays the shipped default. Plain A4 colour acceptance, the transport tests and the encoder comparison cover only part of it. |

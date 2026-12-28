@@ -68,3 +68,63 @@ can print only once. CUPS normally repeats the pages.
 Keep `brother-rendering=printer` pending physical acceptance and the
 owner's decision. In particular, recheck native live text, duplex rotation
 and the two special media before reconsidering the default.
+
+# Windows scan parity, 2026-12-28
+
+**Offline only. The real scanner has not been tried with either Windows
+profile.** Brother's WIA 2 and TWAIN drivers ran in an offline virtual machine
+against a fake scanner. Their requests and images were recorded, and each
+recording was then replayed to `brj scan` and to the service. The rules derived
+from them are in [scan.md §9](../protocol/scan.md#9-the-windows-drivers-offline-2026-12-27).
+
+| | WIA 2 | TWAIN | Total |
+|---|---|---|---|
+| Captured scans in the manifest | 376 | 166 | 542 |
+| of these, made after the rules were written | 26 | 16 | 42 |
+| of these, repeats of another scan | 12 | 12 | 24 |
+
+Together they hold 576 pages and two requests that Windows refuses. They cover
+glass and feeder, colour, grey and line art, and 100, 150, 200, 300, 400 and
+600 dpi. Five more captures are left out: four have an incomplete recording, and
+in one the feeder's state contradicts the source, which `brj` refuses.
+
+- **`brj scan`:** all 542 match, in every request byte, sample, page size and
+  page count. Compared as PNM.
+- **eSCL:** 421 match in the same way, compared as PNG. The other 121 have an
+  area that eSCL's 1/300 in units cannot express.
+
+`tests/integration/test_windows_scan.py` repeats this where the private captures
+are present, and is skipped elsewhere. It proves these cases, not every
+combination of settings.
+
+## What an application changes afterwards
+
+The match ends at the file `brj` or the service writes. A colour JPEG page that
+needed no change is the scanner's own data. Any other JPEG is compressed again at
+quality 90, so its samples are not the Windows ones; ask for PNG or PNM to
+compare. What scanning applications then do with the page is listed with the
+[eSCL checks](escl.md#what-the-client-changes).
+
+## Not covered
+
+- 1200 dpi and TWAIN's interpolated resolutions; neither is offered.
+- Cancelling a scan from Windows.
+- The "white data" chunk that the WIA driver accepts. Our parser rejects it.
+- Whether the drivers open `BrLutCm.dat` or `brmfgray.bin`. No capture shows a
+  change that needs them.
+- WIA rows with fewer bytes than asked for. We fill them with white, which is our
+  choice and not a Windows result.
+
+## To check on the real scanner
+
+Each session needs the owner's approval and a test sheet, never a personal
+document. Keep `BRJ_SCAN_PROFILE=compat` until these are settled.
+
+1. The reply to WIA's source request `S`, for both sources and with the feeder
+   empty and loaded.
+2. The reply to TWAIN's lease with `D=SIN`.
+3. Whether `S` with `FB` scans the glass while the feeder holds paper. The app
+   refuses such a scan either way.
+4. The page height for a feeder scan of 14 in.
+5. The same sheet through SANE and Windows, for repeatability. Averages from
+   paper cannot prove an exact match.
