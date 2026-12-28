@@ -40,6 +40,7 @@ Rows are raw (0x40) chunks holding a left-to-right gradient.
                        mode and resolution are the same, else with the chart
 """
 import argparse
+import copy
 import os
 import random
 import socket
@@ -297,21 +298,30 @@ def synth_conn(conn, args):
         return
     send(conn, GREETING_OK)
     buf, dpi = bytearray(), 300
+    feeder = args.adf > 0
     while True:
         req = scandump.parse_requests(read_request(conn, buf))[0]
         if req.type == "Q":
             send(conn, Q_REPLY)
         elif req.type == "I":
             dpi = int(req.fields["R"].split(",")[0])
-            send(conn, lease_reply(dpi, args.adf > 0, req.fields["M"]))
+            send(conn, lease_reply(dpi, feeder, req.fields["M"]))
         elif req.type == "S":
-            # Synthetic source acknowledgement, unverified on hardware.
+            # As the device: 0x80, and the lease names the source asked for
+            # whatever the feeder holds.
+            feeder = "ADF" in req.args
             send(conn, bytes([args.select_reply]))
         elif req.type == "D":
             send(conn, bytes([0x80 if args.adf else 0xC2]))
         elif req.type == "X":
             print("received X", file=sys.stderr, flush=True)
-            if not synth_scan(conn, args, req):
+            if feeder and not args.adf:
+                send(conn, b"\xc2")  # no document
+                return
+            used = copy.copy(args)
+            if not feeder:
+                used.adf = 0
+            if not synth_scan(conn, used, req):
                 return
         elif req.type == "R":
             send(conn, b"\x83")

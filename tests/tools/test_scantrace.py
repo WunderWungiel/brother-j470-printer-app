@@ -57,7 +57,8 @@ class Trace(unittest.TestCase):
         from types import SimpleNamespace
         peer = Peer(b"\x1bS\nFB\n\x80")
         with self.assertRaises(fake.ClientClosed):
-            fake.synth_conn(peer, SimpleNamespace(greeting_delay_ms=0, busy=False, select_reply=0x80))
+            fake.synth_conn(peer, SimpleNamespace(greeting_delay_ms=0, busy=False, adf=0,
+                                                  select_reply=0x80))
         self.assertEqual(peer.sent, fake.GREETING_OK + b"\x80")
 
     def test_incomplete(self):

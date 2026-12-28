@@ -235,6 +235,12 @@ static brj_scan_result_t receive(conn_t *c, const brj_scan_request_t *rq,
         r = fail(c, BRJ_SCAN_ERR_DEVICE, "the scanner ended the scan with no pages");
       break;
     }
+    // After WIA's source request the lease always names the feeder, so an empty
+    // one shows only here (scan.md §9).
+    if (ch.kind == BRJ_CHUNK_UNKNOWN && ch.id == 0xc2 && from_adf && !pg && delivered == 0) {
+      r = fail(c, BRJ_SCAN_ERR_FEEDER_EMPTY, "the document feeder is empty");
+      break;
+    }
     if (ch.kind == BRJ_CHUNK_UNKNOWN) {
       r = fail(c, BRJ_SCAN_ERR_DEVICE, "device reported status 0x%02x", ch.id);
       break;

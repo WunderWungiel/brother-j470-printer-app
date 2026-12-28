@@ -105,6 +105,7 @@ static void serve(fake_t *f, int c, int idx) {
     drain(f, c, false);
     return;
   }
+  int source = f->lease_adf; // what the lease reports: 1 feeder, 2 glass
   while (read_req(f, c)) {
     const uint8_t *q = f->req[f->nreq - 1];
     if (q[1] == 'Q') {
@@ -114,7 +115,7 @@ static void serve(fake_t *f, int c, int idx) {
       int dpi = 0;
       sscanf((const char *)q + 2, "\nR=%d", &dpi);
       char body[96];
-      int n = snprintf(body, sizeof body, "%d,%d,%d,213,%d,%d,%d,", dpi, dpi, f->lease_adf,
+      int n = snprintf(body, sizeof body, "%d,%d,%d,213,%d,%d,%d,", dpi, dpi, source,
                        dpi * 2480 / 300, f->lease_h ? 295 : 0, f->lease_h);
       uint8_t rep[100] = {0x00, (uint8_t)(n + 1), 0};
       memcpy(rep + 3, body, (size_t)n + 1);
@@ -122,9 +123,15 @@ static void serve(fake_t *f, int c, int idx) {
     } else if (q[1] == 'D') {
       write_full(c, &f->d_reply, 1);
     } else if (q[1] == 'S') {
+      // The lease then names the source asked for, with or without paper.
+      source = memcmp(q + 2, "\nADF", 4) == 0 ? 1 : 2;
       write_full(c, &f->s_reply, 1);
     } else if (q[1] == 'X') {
       atomic_store(&f->received_x, true);
+      if (source == 1 && f->lease_adf != 1) { // no document
+        write_full(c, "\xc2", 1);
+        return;
+      }
       size_t n = f->stream_len;
       if (f->close_after && f->close_after < n)
         n = f->close_after;
@@ -1172,21 +1179,49 @@ TEST(scan_wia_source_reply_is_not_judged) {
   free(f);
 }
 
-TEST(scan_windows_wrong_source_is_refused) {
-  for (int p = BRJ_SCAN_PROFILE_WIA; p <= BRJ_SCAN_PROFILE_TWAIN; p++) {
-    for (int adf = 1; adf <= 2; adf++) {
-      fake_t *f = fake_new();
-      f->lease_adf = adf;
-      brj_scan_request_t rq = grey_rq(adf == 1 ? BRJ_SCAN_SRC_FLATBED : BRJ_SCAN_SRC_ADF);
-      brj_scan_opts_t o;
-      brj_scan_opts_default(&o);
-      pages_t pg = {.ok = true};
-      ASSERT_EQ_INT(run_as((brj_scan_profile_t)p, f, &rq, &o, &pg).r,
-                    adf == 1 ? BRJ_SCAN_ERR_FEEDER_LOADED : BRJ_SCAN_ERR_FEEDER_EMPTY);
-      ASSERT_TRUE(!saw_x(f));
-      free(f);
-    }
+TEST(scan_twain_wrong_source_is_refused) {
+  for (int adf = 1; adf <= 2; adf++) {
+    fake_t *f = fake_new();
+    f->lease_adf = adf;
+    brj_scan_request_t rq = grey_rq(adf == 1 ? BRJ_SCAN_SRC_FLATBED : BRJ_SCAN_SRC_ADF);
+    brj_scan_opts_t o;
+    brj_scan_opts_default(&o);
+    pages_t pg = {.ok = true};
+    ASSERT_EQ_INT(run_as(BRJ_SCAN_PROFILE_TWAIN, f, &rq, &o, &pg).r,
+                  adf == 1 ? BRJ_SCAN_ERR_FEEDER_LOADED : BRJ_SCAN_ERR_FEEDER_EMPTY);
+    ASSERT_TRUE(!saw_x(f));
+    free(f);
   }
+}
+
+// Seen on the device (scan.md §9): S FB scans the glass past a loaded feeder.
+TEST(scan_wia_glass_with_a_loaded_feeder) {
+  fake_t *f = fake_new();
+  f->lease_adf = 1;
+  put_row(f, 1, 16, 0);
+  put_page_end(f, 1);
+  put_session_end(f);
+  brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_FLATBED);
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  pages_t pg = {.ok = true};
+  ASSERT_EQ_INT(run_as(BRJ_SCAN_PROFILE_WIA, f, &rq, &o, &pg).r, BRJ_SCAN_OK);
+  ASSERT_TRUE(!pg.adf[0]);
+  free(f);
+}
+
+// ... and after S ADF an empty feeder shows only in the reply to X.
+TEST(scan_wia_empty_feeder) {
+  fake_t *f = fake_new();
+  brj_scan_request_t rq = grey_rq(BRJ_SCAN_SRC_ADF);
+  brj_scan_opts_t o;
+  brj_scan_opts_default(&o);
+  pages_t pg = {.ok = true};
+  run_t r = run_as(BRJ_SCAN_PROFILE_WIA, f, &rq, &o, &pg);
+  ASSERT_EQ_INT(r.r, BRJ_SCAN_ERR_FEEDER_EMPTY);
+  ASSERT_TRUE(strcmp(r.err, "the document feeder is empty") == 0);
+  ASSERT_TRUE(saw_x(f));
+  free(f);
 }
 
 TEST(scan_twain_dialogue) {

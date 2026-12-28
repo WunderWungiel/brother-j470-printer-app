@@ -72,8 +72,8 @@ and the two special media before reconsidering the default.
 # Windows scan parity, 2026-12-28
 
 **The comparison with Windows is offline.** On the real scanner, both profiles
-have been [tried on the glass](#on-the-real-scanner-glass-2026-12-28), not yet
-with the feeder. Brother's WIA 2 and TWAIN drivers ran in an offline virtual machine
+have been tried on the [glass](#on-the-real-scanner-glass-2026-12-28) and with
+the [feeder](#on-the-real-scanner-feeder-2026-12-28). Brother's WIA 2 and TWAIN drivers ran in an offline virtual machine
 against a fake scanner. Their requests and images were recorded, and each
 recording was then replayed to `brj scan` and to the service. The rules derived
 from them are in [scan.md §9](../protocol/scan.md#9-the-windows-drivers-offline-2026-12-27).
@@ -136,16 +136,29 @@ glass and the feeder empty, approved by the owner. The recordings are private
 
 Not tried here: other resolutions, brightness and contrast, TWAIN areas and eSCL.
 
+## On the real scanner: feeder, 2026-12-28
+
+Revision 91dd6a1, recorded in the same way (`re/scan/live2`). Six numbered A4 test
+sheets, the ruler page still on the glass, approved by the owner.
+
+| Scan | Result |
+|---|---|
+| `windows-twain`, glass, feeder loaded | Refused before the scan. Nothing moved. |
+| `windows-wia`, glass, feeder loaded | Not refused, contrary to what we expected: it scanned the ruler page on the glass. The feeder kept its paper. |
+| `windows-wia`, feeder, grey, 100 dpi | Six pages in order, 850×1400 px, white below the paper |
+| `windows-twain`, feeder, grey, 100 dpi | Six pages in order, 819×1392 px |
+| `windows-twain --area 0,0,210,297`, feeder, grey, 600 dpi, one sheet | 4913×6968 px. The scanner sent 4912 columns and the last is white. This size failed before 80db59a. |
+| `windows-wia`, feeder, empty | Nothing to scan. The scanner answered 0xC2 to the start, shown as “device reported status 0xc2”. Fixed since, and repeated: it now says that the feeder is empty. |
+
+All 13 feeder pages equal the separate decode of the recorded bytes. On the
+600 dpi page this covers the columns sent.
+
 ## To check on the real scanner
 
 Each session needs the owner's approval and a test sheet, never a personal
 document. Keep `BRJ_SCAN_PROFILE=compat` until these are settled.
 
-1. The reply to WIA's source request `S` with `ADF`, and with `FB` while the
-   feeder holds paper.
-2. TWAIN from the feeder.
-3. Whether `S` with `FB` scans the glass while the feeder holds paper. The app
-   refuses such a scan either way.
-4. The page height for a feeder scan of 14 in.
-5. The same sheet through SANE and Windows, for repeatability. Averages from
+1. The same sheet through SANE and Windows, for repeatability. Averages from
    paper cannot prove an exact match.
+2. Other resolutions, brightness and contrast, colour and line art from the feeder,
+   TWAIN areas on the glass, and both profiles through eSCL.

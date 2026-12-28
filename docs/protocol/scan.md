@@ -380,10 +380,9 @@ Brother's WIA 2 driver (`BrWi212c.dll`, 3.18.1.1) and x86 TWAIN driver
 (`BrTwdFe.ds`, `BrTwdScn.dll`, 3.17) were run in an offline Windows 11 VM
 against `fake54921.py`, which sent a test chart or the recorded bytes of §4.
 Everything here comes from those traces and images, and from the decompiled
-drivers. On the real scanner, `brj scan` has used both dialogues on the glass
-(2026-12-28): `S` with `FB` answers 0x80, and a lease with `D=SIN` gets the same
-reply as one without. The feeder has not been tried, and the Windows drivers
-themselves have never talked to the scanner.
+drivers. `brj scan` has also used both dialogues with the real scanner, see
+[On the device](#on-the-device-2026-12-28). The Windows drivers themselves have
+never talked to it.
 
 ### Requests
 
@@ -437,6 +436,18 @@ part. The feeder centres it. Pixels are rounded to nearest and the width in
   `DeviceData\GrayCorrect`, which this installation does not. Whether
   `BrLutCm.dat` and `brmfgray.bin` are opened was not traced.
 
+### On the device (2026-12-28)
+
+- `S` answered 0x80 for `FB` and `ADF`, whatever the feeder held.
+- After `S` the lease names the source asked for, not the feeder's state: 2 after
+  `FB` with paper in the feeder, 1 after `ADF` with none.
+- `S` with `FB` scans the glass and leaves paper in the feeder alone.
+- `S` with `ADF` and no paper: `X` is answered with the single byte 0xC2.
+- `D=SIN` changes nothing in the lease. With paper in the feeder it names the
+  feeder, as without `D=SIN`.
+- An `A` height of 14 in is accepted from the feeder; A4 sheets end after about
+  1185 rows at 100 dpi.
+
 ### Status bytes named by the WIA driver
 
 0xC2 no document, 0xC3 document jam, 0xC4 cover open, 0xC5 device busy, 0xC6
@@ -452,8 +463,10 @@ it, and no capture holds one.
 drivers. `compat`, the default, is the brscan4 dialogue of §6. Deliberate
 differences from Windows:
 
-- A glass scan with paper in the feeder, and a feeder scan without paper, are
-  refused. Windows goes on.
+- TWAIN refuses a glass scan with paper in the feeder, and a feeder scan without
+  paper, from the lease. Windows goes on.
+- WIA scans the glass whatever the feeder holds, as Windows does. An empty feeder
+  is reported after `X`, so over eSCL the job starts and then fails.
 - `--source auto` with WIA uses a separate connection to look at the feeder.
 - The TWAIN profile refuses an area with an offset.
 - With TWAIN, rounding a centred feeder frame can ask for one column fewer than
@@ -463,7 +476,7 @@ differences from Windows:
   nearest pixel.
 
 Not covered: 1200 dpi, TWAIN's interpolated resolutions, cancelling from
-Windows, TWAIN's private set-area call and the real scanner.
+Windows and TWAIN's private set-area call.
 
 ### Captures
 

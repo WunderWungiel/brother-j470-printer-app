@@ -214,6 +214,17 @@ class EsclServiceTest(unittest.TestCase):
         self.assertEqual(self.next_document(job)[0], 404)
         self.assertIn(b"ScannerAdfLoaded", self.s.request("GET", STATUS)[2])
 
+    def test_wia_feeder_empty(self):
+        # With this profile the scanner says so only once the scan has begun.
+        self.start(BRJ_SCAN_PROFILE="windows-wia")
+        self.assertNotEqual(self.next_document(self.start_job("Feeder"))[0], 200)
+        self.assertIn(b"ScannerAdfEmpty", self.s.request("GET", STATUS)[2])
+        self.assertIn("the document feeder is empty", self.s.log.read_text())
+        self.s.start_fake("--adf", "1", "--rows", "20")
+        job = self.start_job("Feeder")
+        self.assertEqual(self.next_document(job)[0], 200)
+        self.assertEqual(self.next_document(job)[0], 404)
+
     def test_feeder_drop_mid_next_page_keeps_complete_page(self):
         self.start("--adf", "2", "--rows", "20", "--drop-after-rows", "21")
         job = self.start_job("Feeder")
