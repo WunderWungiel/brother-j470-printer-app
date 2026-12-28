@@ -71,8 +71,9 @@ and the two special media before reconsidering the default.
 
 # Windows scan parity, 2026-12-28
 
-**Offline only. The real scanner has not been tried with either Windows
-profile.** Brother's WIA 2 and TWAIN drivers ran in an offline virtual machine
+**The comparison with Windows is offline.** On the real scanner, both profiles
+have been [tried on the glass](#on-the-real-scanner-glass-2026-12-28), not yet
+with the feeder. Brother's WIA 2 and TWAIN drivers ran in an offline virtual machine
 against a fake scanner. Their requests and images were recorded, and each
 recording was then replayed to `brj scan` and to the service. The rules derived
 from them are in [scan.md §9](../protocol/scan.md#9-the-windows-drivers-offline-2026-12-27).
@@ -115,14 +116,34 @@ compare. What scanning applications then do with the page is listed with the
 - WIA rows with fewer bytes than asked for. We fill them with white, which is our
   choice and not a Windows result.
 
+## On the real scanner: glass, 2026-12-28
+
+Revision ac1ebdb, `brj scan` through a recording proxy, the ruler page on the
+glass and the feeder empty, approved by the owner. The recordings are private
+(`re/scan/live1`).
+
+- **Requests.** The scanner accepted every request. `S` with `FB` answered 0x80.
+  The lease reply was the same in all three profiles, with or without `D=SIN`.
+- **Scans.** `compat`, `windows-wia` and `windows-twain`, each in colour, grey
+  and line art at 100 and 300 dpi: 18 of 18 completed.
+- **Pixels.** Each page equals a separate decode of the recorded bytes by
+  `scandump.py`, placed by the rules of scan.md §9: no pixel differs.
+- **Position.** TWAIN lines up with `compat`. WIA sits 3 px lower and further right at
+  100 dpi and 11 px at 300 dpi, the driver's margin; line art moves right to a
+  whole byte (8 and 16 px).
+- **Area.** `windows-wia --area 20,20,50,50` at 300 dpi gave 591×591 px showing
+  the ruler's 20–70 mm box.
+
+Not tried here: other resolutions, brightness and contrast, TWAIN areas and eSCL.
+
 ## To check on the real scanner
 
 Each session needs the owner's approval and a test sheet, never a personal
 document. Keep `BRJ_SCAN_PROFILE=compat` until these are settled.
 
-1. The reply to WIA's source request `S`, for both sources and with the feeder
-   empty and loaded.
-2. The reply to TWAIN's lease with `D=SIN`.
+1. The reply to WIA's source request `S` with `ADF`, and with `FB` while the
+   feeder holds paper.
+2. TWAIN from the feeder.
 3. Whether `S` with `FB` scans the glass while the feeder holds paper. The app
    refuses such a scan either way.
 4. The page height for a feeder scan of 14 in.

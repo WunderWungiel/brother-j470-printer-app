@@ -413,7 +413,7 @@ brj scan --area 0,0,100,150 --resolution 600 -o crop.png
 | `--resolution` | 300 | 100, 150, 200, 300, 400 or 600 dpi |
 | `--area X,Y,W,H` | the whole glass | in mm from the top-left corner of the glass. Glass only, except with a [Windows profile](#windows-scan-profiles) |
 | `--brightness`, `--contrast` | 50 | 0–100; 50 leaves the image unchanged |
-| `--profile` | `compat` | `windows-wia` or `windows-twain`: scan as Brother's Windows drivers do. Experimental: not yet tried on a real scanner |
+| `--profile` | `compat` | `windows-wia` or `windows-twain`: scan as Brother's Windows drivers do. Experimental: tried on the glass only, not yet with the feeder |
 | `--host H` | `$BRJ_DEVICE_HOST` | the printer's name |
 
 **Formats.** `.jpg` or `.jpeg`, `.png`, and `.pnm`, `.ppm`, `.pgm` or
@@ -437,7 +437,7 @@ advance.
 ### Windows scan profiles
 
 `--profile windows-wia` and `windows-twain` copy Brother's two Windows scanner
-drivers. They are experimental and have not been tried on a real scanner. They
+drivers. They are experimental: tried on the glass, not yet with the feeder. They
 differ from the notes above:
 
 - **Area.** Both also accept `--area` with the feeder. `windows-twain` accepts

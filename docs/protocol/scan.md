@@ -380,8 +380,10 @@ Brother's WIA 2 driver (`BrWi212c.dll`, 3.18.1.1) and x86 TWAIN driver
 (`BrTwdFe.ds`, `BrTwdScn.dll`, 3.17) were run in an offline Windows 11 VM
 against `fake54921.py`, which sent a test chart or the recorded bytes of §4.
 Everything here comes from those traces and images, and from the decompiled
-drivers. **None of it has been checked on the real scanner.** The replies to
-`S` and to a lease with `D=SIN` are the fake's own.
+drivers. On the real scanner, `brj scan` has used both dialogues on the glass
+(2026-12-28): `S` with `FB` answers 0x80, and a lease with `D=SIN` gets the same
+reply as one without. The feeder has not been tried, and the Windows drivers
+themselves have never talked to the scanner.
 
 ### Requests
 
