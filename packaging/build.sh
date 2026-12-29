@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Builds, tests and smoke-tests the package for one distribution, in Docker.
 # Usage: build.sh <target> [outdir]
-#   target: debian13, ubuntu24.04, ubuntu26.04, fedora43, fedora44,
+#   target: debian13, ubuntu24.04, ubuntu26.04, fedora43, fedora44, fedora45,
 #           tumbleweed, leap16 or arch; "source" makes only the source tarball
 #   outdir: where the results go (default: dist/ in this checkout)
 # It packages the last commit, not uncommitted changes.
@@ -26,6 +26,7 @@ case "$TARGET" in
   ubuntu26.04) image=ubuntu:26.04 family=debian ;;
   fedora43)    image=fedora:43 family=rpm ;;
   fedora44)    image=fedora:44 family=rpm ;;
+  fedora45)    image=fedora:45 family=rpm ;;
   tumbleweed)  image=opensuse/tumbleweed family=rpm ;;
   leap16)      image=opensuse/leap:16.0 family=rpm ;;
   arch)        image=archlinux:base-devel family=aur ;;

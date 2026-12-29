@@ -25,7 +25,7 @@ and install it:
 
 ```sh
 sudo apt install ./<file>.deb                             # Debian 13, Ubuntu 24.04 and 26.04
-sudo dnf install ./<file>.rpm                             # Fedora 43 and 44
+sudo dnf install ./<file>.rpm                             # Fedora 43, 44 and 45
 sudo zypper install --allow-unsigned-rpm ./<file>.rpm     # openSUSE Tumbleweed and Leap 16
 ```
 

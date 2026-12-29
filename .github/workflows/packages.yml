@@ -33,6 +33,7 @@ jobs:
           - ubuntu26.04
           - fedora43
           - fedora44
+          - fedora45
           - tumbleweed
           - leap16
           - arch

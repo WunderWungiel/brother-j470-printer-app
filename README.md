@@ -31,7 +31,7 @@ one for your distribution from the
 |---|---|
 | Arch Linux | `brother-j470` from the [AUR](https://aur.archlinux.org/packages/brother-j470) |
 | Debian 13, Ubuntu 24.04, Ubuntu 26.04 | `sudo apt install ./<file>.deb` |
-| Fedora 43, Fedora 44 | `sudo dnf install ./<file>.rpm` |
+| Fedora 43, Fedora 44, Fedora 45 | `sudo dnf install ./<file>.rpm` |
 | openSUSE Tumbleweed, Leap 16 | `sudo zypper install --allow-unsigned-rpm ./<file>.rpm` |
 | Others | [build from source](docs/usage.md#build-from-source) |
 

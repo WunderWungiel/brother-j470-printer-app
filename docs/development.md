@@ -57,7 +57,7 @@ Output of Brother's software stays out of the repository, in the ignored
 
 `packaging/build.sh <target>` builds the last commit in that distribution's
 Docker container, runs the tests, installs the package in a clean container and
-checks it (`packaging/smoke.sh`). GitHub Actions does the same for all eight
+checks it (`packaging/smoke.sh`). GitHub Actions does the same for all nine
 targets.
 
 Debian 13 and Ubuntu 24.04 only have PAPPL 1.3, so their packages contain the
