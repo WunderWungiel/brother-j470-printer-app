@@ -56,6 +56,19 @@ lpadmin -p MFC-J470DW -E \
 Replace `BRWxxxxxxxxxxxx.local` with your printer's name. The
 [user guide](docs/usage.md#find-your-printers-name) shows how to find it.
 
+### Firewall for Scan → to PC
+
+If you use the printer's [Scan → to PC buttons](docs/usage.md#scan-buttons),
+allow incoming **UDP port 54925** from the printer on your PC. A blocked
+port can leave the printer at “Connecting to PC” until it times out.
+Printing and scans started from the PC don't need this rule.
+
+With UFW, replace `192.168.1.100` with your printer's IP address and run
+
+```sh
+sudo ufw allow from 192.168.1.100 to any port 54925 proto udp comment 'Brother Scan to PC'
+```
+
 ### Optional: hide duplicate scanners
 
 Scanning apps may list the scanner up to three times. Use the one on
