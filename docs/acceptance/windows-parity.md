@@ -51,8 +51,8 @@ What still differs from printing on Windows:
 
 ### Paper checklist
 
-**Not started.** On 2026-12-27 black ink was at 6%, and the limit is 10%. Ask
-before each sheet. The jobs were checked in files; `brother-rendering=native` for all.
+**Jobs 1 to 4 and 7 passed; jobs 5 and 6 have not been printed.** Ask before each sheet. The
+jobs were checked in files; `brother-rendering=native` for all.
 
 | | Job | Look at |
 |---|---|---|
@@ -63,6 +63,44 @@ before each sheet. The jobs were checked in files; `brother-rendering=native` fo
 | 5 | 4×6 glossy, borderless | Feed, edge coverage, cropping |
 | 6 | DL envelope | Feed, orientation, clipping |
 | 7 | A4 plain, small text from a desktop app | Sharpness, stroke width |
+
+**Job 1, 2026-12-30** (0.3.1 output, revision 794fa03; A4 plain, normal, native;
+`brj send page.hbp --host BRWxxxxxxxxxxxx.local`; black ink at 6%, on the back of
+a used sheet). Expected a complete page with the frame 10 mm from each edge.
+
+- The page is complete. The margins measure about 9.8 to 10 mm.
+- Text is readable down to 5 pt, black is solid, thin lines in all four colours
+  are unbroken, and the vertical lines are straight.
+- Faint, apparently regular horizontal lines show in the light cyan band. Such
+  lines have been seen on this printer before. It is not known whether the
+  Windows driver or printer rendering produces them too.
+
+**Job 2, 2026-12-30** (revision 794fa03; A4 plain, normal, native, two-sided long
+edge, colour front and grey back; `brj send job2.hbp --host
+BRWxxxxxxxxxxxx.local`; black ink at 6%). Expected the back the right way up,
+both frames 10 mm from each edge and no smearing.
+
+- Both sides printed in order, and the back is the right way up.
+- The margins are right on both sides.
+- Smearing is almost absent: very slight in a few places.
+
+**Job 3, 2026-12-30** (revision 794fa03; A4 plain, draft, native; `brj send
+job3.hbp --host BRWxxxxxxxxxxxx.local`; black ink at 6%, on the back of a used
+sheet). Expected the page of job 1, lighter, with draft's coarser fill.
+
+- The page is complete and the small text is readable.
+- Banding shows in the colour areas, with some slight smearing.
+
+**Job 4, 2026-12-30** (revision 794fa03; A4 plain, normal,
+`brother-quality=photographic`, native; `brj send job4.hbp --host
+BRWxxxxxxxxxxxx.local`; black ink at 5%). Expected denser colour, without heavy
+smearing.
+
+- Colours are very vivid.
+- Very slight smearing. The sheet comes out a little wet, as it does from Windows.
+
+**Job 7, 2026-12-29** (A4 plain, text from a desktop app, on another computer
+with a fresh install, so native): passed.
 
 ## Scanning
 

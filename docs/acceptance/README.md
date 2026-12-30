@@ -17,7 +17,7 @@ The step-by-step logs of 2026 are in the Git history of this folder.
 
 | Check | What to look at |
 |---|---|
-| **Windows-exact native printing** | The [paper checklist](windows-parity.md#paper-checklist). Nothing has been printed since native output was changed to match Windows. |
+| **Windows-exact native printing** | Jobs 5 and 6 of the [paper checklist](windows-parity.md#paper-checklist) (glossy paper and DL envelope). The A4 plain jobs passed on 2026-12-29 and 2026-12-30. |
 | Borderless and photo paper, both paths | Edge coverage, feed, finish, and that the printer uses the right media type. Needs 4×6 glossy paper. |
 | DL envelope, both paths | Orientation, clipping, margins and feed |
 | Cancel while a native job is being sent | Whether the printer ejects the page, waits for the rest, or misreads the next job. It may need a power cycle. |
