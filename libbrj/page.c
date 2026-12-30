@@ -14,6 +14,7 @@ struct brj_page_s {
   span_t *rows; // h
   int x, y;     // the area
   unsigned area_dpi, area_w, area_h;
+  bool landscape;
 };
 
 brj_page_t *brj_page_new(unsigned width, unsigned height, unsigned dpi,
@@ -42,6 +43,10 @@ void brj_page_free(brj_page_t *p) {
   free(p->rows);
   free(p);
 }
+
+void brj_page_set_landscape(brj_page_t *p) { p->landscape = true; }
+
+bool brj_page_landscape(const brj_page_t *p) { return p->landscape; }
 
 bool brj_page_line(brj_page_t *p, const uint8_t *line) {
   if (p->lines >= p->h)

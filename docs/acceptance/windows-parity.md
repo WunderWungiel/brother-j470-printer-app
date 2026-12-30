@@ -37,8 +37,8 @@ What still differs from printing on Windows:
   coarser. Add the queue with `print-scaling-default=none`, or CUPS shrinks the
   page by about 3%.
 - **Greyscale through CUPS** arrives as greys made by CUPS.
-- **Landscape through CUPS** comes out turned by 180°, and colour enhancement can
-  pick another brightness.
+- **Landscape pages** already turned by CUPS can come out rotated 180°,
+  and colour enhancement can pick another brightness.
 - **Identical pages** in one document get identical dots. Windows varies them. We
   can't tell such pages from the copies CUPS makes.
 - **Borderless.** Windows gives programs a page larger than the paper. CUPS sends

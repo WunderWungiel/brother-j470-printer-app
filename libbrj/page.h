@@ -24,6 +24,10 @@ bool brj_page_line(brj_page_t *p, const uint8_t *line);
 // averaged two by two; 300 dpi input is repeated for a 600 dpi area.
 void brj_page_area(brj_page_t *p, int x, int y, unsigned dpi, unsigned width,
                    unsigned height);
+// Marks the page as turned from landscape, which colour enhancement must know
+// (filters.h). A page is upright until then.
+void brj_page_set_landscape(brj_page_t *p);
+bool brj_page_landscape(const brj_page_t *p);
 // Pixels [l, r) of area line y as RGB; white outside the page. rgb[0] is
 // pixel l.
 void brj_page_rgb(const brj_page_t *p, unsigned y, unsigned l, unsigned r,

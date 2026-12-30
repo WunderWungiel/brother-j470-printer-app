@@ -111,7 +111,9 @@ lpoptions -d MFC-J470DW            # optional: make it the default printer
 
 `print-scaling-default=none` prints pages at their real size, as Windows does.
 Without it, CUPS shrinks every page by about 3%. With it, a document larger than
-the paper is cut off; print that one with `-o print-scaling=fit`.
+the paper is cut off. Print that one with `-o print-scaling=fit`.
+For landscape pages, choose Landscape in the application and keep the usual
+paper size. The driver turns wide pages to match the paper feed.
 
 The queue now appears in your desktop's printer settings. Ink levels show up
 after the first job. You can keep a queue that prints straight to the printer,
@@ -534,7 +536,8 @@ Try again after the print finishes.
 - **White lines.** Native solid areas, mostly cyan, may show fine white lines.
 - **Envelopes on the `printer` path** need about 22 mm free at the top and bottom,
   although the printer reports 3 mm.
-- **Landscape pages** from CUPS come out turned by 180° compared with Windows.
+- **Landscape pages** already turned by CUPS can come out rotated 180°
+  compared with Windows.
 - **Greyscale** pages from CUPS have slightly different greys than on Windows.
 - **Not supported:** USB, fax, other Brother models, A3 and Tabloid.
 

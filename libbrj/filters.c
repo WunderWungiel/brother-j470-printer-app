@@ -354,7 +354,8 @@ bool brj_filter_page(const brj_hbp_settings_t *s, const brj_page_t *in,
   *out = NULL;
   if (s->enhance) {
     enhanced = *out = brj_filter_enhance(in, dpi, w, h, s->band_lines, &s->enhancement,
-                                         !s->color || s->grey, s->landscape);
+                                         !s->color || s->grey,
+                                         s->landscape || brj_page_landscape(in));
     if (!enhanced)
       return false;
     in = enhanced;

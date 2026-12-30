@@ -41,6 +41,9 @@ brj_hbp_job_t *brj_hbp_begin(const brj_hbp_cfg_t *cfg,
 // come from libbrj's own page count.
 bool brj_hbp_start_page(brj_hbp_job_t *j, const cups_page_header2_t *hdr,
                         unsigned page_number);
+// After brj_hbp_start_page: the caller turned this page from landscape, the way
+// Windows does. For jobs whose settings don't say so (s.landscape).
+void brj_hbp_page_landscape(brj_hbp_job_t *j);
 // Lines arrive top to bottom; skipped lines are white.
 bool brj_hbp_write_line(brj_hbp_job_t *j, unsigned y, const unsigned char *line);
 bool brj_hbp_end_page(brj_hbp_job_t *j);

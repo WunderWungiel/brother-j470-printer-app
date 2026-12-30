@@ -257,6 +257,7 @@ typedef struct {
   unsigned full_width, bpp;   // full-res pixels, bytes per pixel
   bool have_prev;
   unsigned prev_y;
+  unsigned char *turned;       // wide raster buffered in paper feed order
   unsigned lines;             // lines written to the current page
   // Pictures: pages after the first repeat it. The HBP job or the device
   // makes the copies.
@@ -316,6 +317,7 @@ static void job_free(brj_job_t *bj) {
     return;
   free(bj->prev);
   free(bj->out);
+  free(bj->turned);
   free(bj);
 }
 
@@ -673,32 +675,56 @@ static bool rstartpage(pappl_job_t *job, pappl_pr_options_t *o,
   bj->pages_started++;
   if (bj->skip_page)
     return true;
+  // With print-scaling=none CUPS can send a wide raster for a landscape
+  // PDF. Other clients already turn the pixels, regardless of the IPP
+  // orientation. Leave PAPPL's input header intact while it streams rows.
+  cups_page_header2_t feed = o->header;
+  if (feed.cupsWidth > feed.cupsHeight && o->media.size_width < o->media.size_length) {
+    unsigned bpp = feed.cupsBitsPerPixel / 8;
+    if (!native_raster_ok(&feed) || feed.cupsColorOrder != CUPS_ORDER_CHUNKED ||
+        !feed.cupsHeight || feed.cupsWidth > feed.cupsBytesPerLine / bpp)
+      return job_fail(job, bj, "Can't turn landscape raster on page %u.", page + 1);
+    feed.cupsWidth = o->header.cupsHeight;
+    feed.cupsHeight = o->header.cupsWidth;
+    feed.cupsBytesPerLine = feed.cupsWidth * bpp;
+    feed.PageSize[0] = o->header.PageSize[1];
+    feed.PageSize[1] = o->header.PageSize[0];
+    feed.cupsPageSize[0] = o->header.cupsPageSize[1];
+    feed.cupsPageSize[1] = o->header.cupsPageSize[0];
+    bj->turned = calloc(feed.cupsHeight, feed.cupsBytesPerLine);
+    if (!bj->turned)
+      return job_fail(job, bj, "Out of memory turning page %u.", page + 1);
+  }
   // PAPPL counts pages from 0; libbrj from 1 (and tracks sides itself).
-  if (bj->hbp)
-    return brj_hbp_start_page(bj->hbp, &o->header, page + 1) ||
-           job_fail(job, bj, "Unable to spool page %u for the printer.",
-                    page + 1);
-  bool at600 = o->header.HWResolution[0] == 600 &&
-               o->header.HWResolution[1] == 600;
-  bj->halve = at600 && brj_halve_header(&o->header, &bj->half);
+  if (bj->hbp) {
+    if (!brj_hbp_start_page(bj->hbp, &feed, page + 1))
+      return job_fail(job, bj, "Unable to spool page %u for the printer.",
+                      page + 1);
+    if (bj->turned)
+      brj_hbp_page_landscape(bj->hbp);
+    return true;
+  }
+  bool at600 = feed.HWResolution[0] == 600 &&
+               feed.HWResolution[1] == 600;
+  bj->halve = at600 && brj_halve_header(&feed, &bj->half);
   if (at600 && !bj->halve)
     // The printer's IPP takes 300 dpi only; don't send what it can't print.
     return job_fail(job, bj,
                     "Can't reduce this 600 dpi raster (%u bpp) to 300 dpi for "
                     "the printer's own rendering.",
-                    o->header.cupsBitsPerPixel);
+                    feed.cupsBitsPerPixel);
   bj->have_prev = false;
-  const cups_page_header2_t *h = &o->header;
+  const cups_page_header2_t *h = &feed;
   if (bj->halve) {
     // Every job from CUPS is 600 dpi, so this is no news for its message.
     if (bj->pages_started == 1)
       papplLogJob(job, PAPPL_LOGLEVEL_INFO,
                   "Reducing 600 dpi to 300 dpi for the printer's own rendering.");
-    bj->full_width = o->header.cupsWidth;
-    bj->bpp = o->header.cupsBitsPerPixel / 8;
+    bj->full_width = feed.cupsWidth;
+    bj->bpp = feed.cupsBitsPerPixel / 8;
     free(bj->prev);
     free(bj->out);
-    bj->prev = malloc(o->header.cupsBytesPerLine);
+    bj->prev = malloc(feed.cupsBytesPerLine);
     bj->out = malloc(bj->half.cupsBytesPerLine);
     if (!bj->prev || !bj->out)
       return job_fail(job, bj, "Out of memory.");
@@ -718,6 +744,25 @@ static bool halve_flush(brj_job_t *bj, const unsigned char *line) {
   return brj_passthru_write_line(bj->pt, bj->prev_y / 2, bj->out);
 }
 
+static bool write_feed_line(pappl_job_t *job, brj_job_t *bj, unsigned y,
+                            const unsigned char *line) {
+  bool ok;
+  if (bj->hbp)
+    ok = brj_hbp_write_line(bj->hbp, y, line);
+  else if (!bj->halve)
+    ok = brj_passthru_write_line(bj->pt, y, line);
+  else if (bj->have_prev && y / 2 != bj->prev_y / 2 && !halve_flush(bj, NULL))
+    ok = false;
+  else if (y % 2 == 0 || !bj->have_prev) {
+    memcpy(bj->prev, line, bj->full_width * bj->bpp);
+    bj->prev_y = y;
+    bj->have_prev = true;
+    ok = y % 2 == 0 || halve_flush(bj, NULL);
+  } else
+    ok = halve_flush(bj, line);
+  return ok || job_fail(job, bj, "Unable to spool raster line %u.", y);
+}
+
 static bool rwriteline(pappl_job_t *job, pappl_pr_options_t *o,
                        pappl_device_t *device, unsigned y,
                        const unsigned char *line) {
@@ -728,21 +773,19 @@ static bool rwriteline(pappl_job_t *job, pappl_pr_options_t *o,
   bj->lines++;
   if (bj->skip_page)
     return true;
-  bool ok;
-  if (bj->hbp)
-    ok = brj_hbp_write_line(bj->hbp, y, line);
-  else if (!bj->halve)
-    ok = brj_passthru_write_line(bj->pt, y, line);
-  else if (bj->have_prev && y / 2 != bj->prev_y / 2 && !halve_flush(bj, NULL))
-    ok = false;
-  else if (y % 2 == 0 || !bj->have_prev) {
-    memcpy(bj->prev, line, o->header.cupsBytesPerLine);
-    bj->prev_y = y;
-    bj->have_prev = true;
-    ok = y % 2 == 0 || halve_flush(bj, NULL);
-  } else
-    ok = halve_flush(bj, line);
-  return ok || job_fail(job, bj, "Unable to spool raster line %u.", y);
+  if (!bj->turned)
+    return write_feed_line(job, bj, y, line);
+
+  // Counterclockwise: input (x, y) goes to (y, width - 1 - x).
+  const cups_page_header2_t *h = &o->header;
+  if (y >= h->cupsHeight || y != bj->lines - 1)
+    return job_fail(job, bj, "Unexpected landscape raster line %u.", y);
+  unsigned bpp = h->cupsBitsPerPixel / 8;
+  for (unsigned x = 0; x < h->cupsWidth; x++) {
+    size_t pixel = (size_t)(h->cupsWidth - 1 - x) * h->cupsHeight + y;
+    memcpy(bj->turned + pixel * bpp, line + x * bpp, bpp);
+  }
+  return true;
 }
 
 static bool rendpage(pappl_job_t *job, pappl_pr_options_t *o,
@@ -758,6 +801,14 @@ static bool rendpage(pappl_job_t *job, pappl_pr_options_t *o,
                     "Page %u is incomplete (%u of %u lines); nothing was "
                     "sent to the printer.",
                     page + 1, bj->lines, o->header.cupsHeight);
+  if (bj->turned) {
+    size_t stride = (size_t)o->header.cupsHeight * (o->header.cupsBitsPerPixel / 8);
+    for (unsigned y = 0; y < o->header.cupsWidth; y++)
+      if (job_canceled(job) || !write_feed_line(job, bj, y, bj->turned + y * stride))
+        return false;
+    free(bj->turned);
+    bj->turned = NULL;
+  }
   bool ok;
   if (bj->skip_page)
     ok = true;

@@ -12,12 +12,13 @@
 #include <unistd.h>
 
 int main(int argc, char **argv) {
-  if (argc < 2 || argc > 4) {
-    fprintf(stderr, "usage: mkpwg out.pwg [pages [dpi]]\n");
+  if (argc < 2 || argc > 5 || (argc == 5 && strcmp(argv[4], "landscape"))) {
+    fprintf(stderr, "usage: mkpwg out.pwg [pages [dpi [landscape]]]\n");
     return 2;
   }
   int pages = argc >= 3 ? atoi(argv[2]) : 1;
-  int dpi = argc == 4 ? atoi(argv[3]) : 300;
+  bool wide = argc == 5;
+  int dpi = argc >= 4 ? atoi(argv[3]) : 300;
   int fd = open(argv[1], O_WRONLY | O_CREAT | O_TRUNC, 0644);
   if (fd < 0) {
     perror(argv[1]);
@@ -32,7 +33,13 @@ int main(int argc, char **argv) {
   cups_page_header2_t h;
   unsigned char *line = NULL;
   for (int page = 0; page < pages; page++) {
-    if (!cupsRasterInitPWGHeader(&h, pwgMediaForPWG("iso_a4_210x297mm"),
+    pwg_media_t media = *pwgMediaForPWG("iso_a4_210x297mm");
+    if (wide) {
+      int width = media.width;
+      media.width = media.length;
+      media.length = width;
+    }
+    if (!cupsRasterInitPWGHeader(&h, &media,
                                  "srgb_8", dpi, dpi, "one-sided", NULL) ||
         !cupsRasterWriteHeader2(ras, &h)) {
       fprintf(stderr, "mkpwg: header: %s\n", cupsLastErrorString());
@@ -42,8 +49,12 @@ int main(int argc, char **argv) {
       return 1;
     for (unsigned y = 0; y < h.cupsHeight; y++) {
       for (unsigned x = 0; x < h.cupsWidth; x++) {
-        line[3 * x] = (unsigned char)(x * 255 / h.cupsWidth);
-        line[3 * x + 1] = (unsigned char)(y * 255 / h.cupsHeight);
+        // The same gradient presented sideways, for a counterclockwise turn.
+        unsigned red = wide ? y * 255 / h.cupsHeight : x * 255 / h.cupsWidth;
+        unsigned green = wide ? (h.cupsWidth - 1 - x) * 255 / h.cupsWidth
+                              : y * 255 / h.cupsHeight;
+        line[3 * x] = (unsigned char)red;
+        line[3 * x + 1] = (unsigned char)green;
         line[3 * x + 2] = 128;
       }
       if (cupsRasterWritePixels(ras, line, h.cupsBytesPerLine) !=

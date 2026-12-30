@@ -283,6 +283,14 @@ bool brj_hbp_start_page(brj_hbp_job_t *j, const cups_page_header2_t *hdr,
   return true;
 }
 
+void brj_hbp_page_landscape(brj_hbp_job_t *j) {
+  if (!j || !j->in_page || !j->page)
+    return; // only whole pages are enhanced
+  brj_page_set_landscape(j->page);
+  // The same raster without the turn can print differently: not a copy.
+  j->hash = hash_bytes(j->hash, "turned", 6);
+}
+
 // One device row of ink from the colour pipeline.
 static bool emit_row(void *ctx, const uint8_t *const *ink) {
   brj_hbp_job_t *j = ctx;

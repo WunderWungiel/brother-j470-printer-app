@@ -474,6 +474,17 @@ print(x, y, w, h)' "$newest")
   fail "600 dpi pass-through reached the device as ${xres}x${yres} dpi, ${width}x${height}"
 (($(num_raw) == 2)) || fail "the 600 dpi pass-through job reached the fake 9100"
 wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the 600 dpi pass-through job"
+# A wide page is turned before it is halved: same pixels after the PWG header.
+cp "$newest" "$TMP/upright.pwg"
+"$MKPWG" "$TMP/wide600.urf" 1 600 landscape
+ipptool -q -T 60 -f "$TMP/wide600.urf" -d filetype=image/urf "$URI" "$PRINT_TEST" ||
+  fail "passing through a landscape URF failed"
+wait_for 20 has_outputs 4 || fail "the landscape URF did not reach the IPP fake"
+wait_for 5 spool_empty "$TMP/spool" || fail "spool not empty after the landscape pass-through job"
+newest=$(ls -t "$TMP"/fake-out/* | head -n 1)
+cmp -i 1800 "$TMP/upright.pwg" "$newest" || fail "passed-through landscape URF differs from the upright page"
+cmp -n 8 -i 376 "$TMP/upright.pwg" "$newest" || fail "passed-through landscape URF has another size"
+rm "$newest"
 
 # 6a. Pass-through maps matte to the device's inkjet type and cannot apply
 # draft or ink-save. The device gets the effective options; the queue says so.
@@ -534,6 +545,31 @@ newest=$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)
 "$BRJ" hbp "$TMP/page.pwg" "$TMP/dither.hbp" -o "head=$HEAD_FILE" \
   -o print-quality=draft -o brother-halftone=dither >/dev/null
 cmp "$TMP/dither.hbp" "$newest" || fail "explicit Draft dither differs from CLI"
+rm "$newest"
+
+# CUPS can send a landscape PDF at actual size as a wide URF page.
+# Turning it back to the feed direction must preserve every pixel.
+"$MKPWG" "$TMP/wide.urf" 1 300 landscape
+ipptool -q -T 60 -f "$TMP/wide.urf" -d filetype=image/urf "$URI" "$TMP/dither.test" ||
+  fail "printing landscape URF failed"
+wait_for 20 has_raw 3 || fail "landscape URF missed the raw sink"
+newest=$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)
+cmp "$TMP/dither.hbp" "$newest" || fail "landscape URF differs from pre-rotated PWG"
+rm "$newest"
+# Colour enhancement must know that the driver turned the page: CUPS sends no
+# orientation with such a job.
+job_test "$TMP/wide.test" 'ATTR keyword brother-rendering native' \
+  'ATTR keyword brother-color-enhancement on'
+ipptool -q -T 60 -f "$TMP/wide.urf" -d filetype=image/urf "$URI" "$TMP/wide.test" ||
+  fail "printing an enhanced landscape URF failed"
+wait_for 20 has_raw 3 || fail "enhanced landscape URF missed the raw sink"
+newest=$(ls -t "$TMP"/raw-out/job-*.hbp | head -n 1)
+for turned in true false; do
+  "$BRJ" hbp "$TMP/page.pwg" "$TMP/wide-$turned.hbp" -o "head=$HEAD_FILE" \
+    -o brother-color-enhancement=on -o landscape=$turned >/dev/null || fail "brj hbp failed"
+done
+cmp "$TMP/wide-true.hbp" "$newest" || fail "enhanced landscape URF differs from brj hbp"
+! cmp -s "$TMP/wide-true.hbp" "$TMP/wide-false.hbp" || fail "the enhanced landscape page proves nothing"
 rm "$newest"
 
 # 6c. Deleted printers give up their status slots (MAX_SLOTS in driver.c is
